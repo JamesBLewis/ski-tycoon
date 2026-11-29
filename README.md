@@ -63,7 +63,7 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
 
 ## What is in the game
 
-- **Mountain**: seeded procedural terrain with big flat-shaded facets, three summits, forests and a pre-built village.
+- **Mountain**: seeded procedural terrain with big flat-shaded facets, three summits, snow gum woodland and a pre-built village.
   The **Shape** tool raises, lowers, smooths and levels it; lifts re-plan their towers and runs are re-graded on the new ground.
 - **Lifts**: magic carpet, rope tow, T-bar, double chair, quad chair and gondola. Towers are placed automatically.
   Each lift has its own hours and costs money for every hour it turns.
