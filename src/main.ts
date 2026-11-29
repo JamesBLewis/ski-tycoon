@@ -66,7 +66,7 @@ let playing = false;
 function start(kind: StartKind, resume?: SaveData) {
   if (session) {
     session.rig.dispose();
-    session.world.renderer.dispose();
+    session.world.dispose();
     session.canvas.remove();
   }
   const canvas = document.createElement('canvas');

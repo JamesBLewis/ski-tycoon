@@ -134,12 +134,13 @@ export class Game {
   get isOpen(): boolean { return this.hour >= OPEN_HOUR && this.hour < CLOSE_HOUR; }
   /** Lifts have stopped loading sightseers: everyone heads home. */
   get closing(): boolean { return !this.isOpen; }
-  get isNight(): boolean { return this.hour >= 19.5 || this.hour < 7; }
+  /** Nothing to watch: the mountain is shut and empty, so the clock can race to morning. */
+  get idle(): boolean { return this.skiers.count === 0 && (this.hour >= CLOSE_HOUR + 0.25 || this.hour < OPEN_HOUR - 0.5); }
 
   tick(realDt: number) {
     if (this.speed === 0) return;
     let dt = Math.min(realDt, 0.25) * this.speed;
-    if (this.isNight && this.skiers.count === 0) dt *= NIGHT_SPEEDUP;
+    if (this.idle) dt *= NIGHT_SPEEDUP;
     while (dt > 1e-6) {
       const h = Math.min(dt, 0.1);
       this.step(h);
@@ -234,8 +235,9 @@ export class Game {
 
   private closeDay() {
     const l = this.ledger;
-    const income = l.tickets + l.food + l.rewards;
-    const expenses = -(l.upkeep + l.construction);
+    // Demolition refunds can leave construction net positive for the day: count that as income.
+    const income = l.tickets + l.food + l.rewards + Math.max(0, l.construction);
+    const expenses = -(l.upkeep + Math.min(0, l.construction));
     this.history.push({ day: this.day, guests: this.guestsToday, income, expenses, rating: Math.round(this.rating) });
     if (this.history.length > 14) this.history.shift();
     const profit = l.tickets + l.food + l.upkeep;

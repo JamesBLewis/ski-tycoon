@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { clamp, DEG } from '../core/rng';
 import { DIFF_HEX, MAX_GUESTS, VILLAGE, WORLD_SIZE, type Vec2 } from '../config';
 import { BUILDING_TYPES } from '../sim/buildings';
@@ -30,6 +34,22 @@ const KEYS: LightKey[] = [
   { h: 19.6, ...NIGHT },
   { h: 24, ...NIGHT },
 ];
+
+/** One direction of a tilt-shift blur: sharp across the middle of the screen, soft at top and bottom. */
+const TiltShiftShader = {
+  uniforms: { tDiffuse: { value: null }, dir: { value: new THREE.Vector2(1, 0) }, strength: { value: 1 } },
+  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `
+    uniform sampler2D tDiffuse; uniform vec2 dir; uniform float strength; varying vec2 vUv;
+    void main() {
+      float amount = smoothstep(0.24, 0.5, abs(vUv.y - 0.52)) * strength;
+      vec2 o = dir * amount;
+      vec4 c = texture2D(tDiffuse, vUv) * 0.2270270270;
+      c += (texture2D(tDiffuse, vUv + o * 1.3846153846) + texture2D(tDiffuse, vUv - o * 1.3846153846)) * 0.3162162162;
+      c += (texture2D(tDiffuse, vUv + o * 3.2307692308) + texture2D(tDiffuse, vUv - o * 3.2307692308)) * 0.0702702703;
+      gl_FragColor = c;
+    }`,
+};
 
 export interface Ring {
   x: number;
@@ -77,6 +97,10 @@ export class World {
   private shadowR = 0;
   private lastHour = -1;
   private mobile: boolean;
+  private composer: EffectComposer | null = null;
+  private tilt: ShaderPass[] = [];
+  /** Miniature (tilt-shift) blur. Off by default on phones to keep the frame rate up. */
+  blur: boolean;
   /** Camera look-at point, kept in sync by the camera rig (used to fit shadows). */
   focus = new THREE.Vector3();
   focusDist = 800;
@@ -125,8 +149,23 @@ export class World {
     this.selectRing.renderOrder = 6;
     this.scene.add(this.previewMesh, this.ghost, this.selectRing);
 
+    this.blur = !this.mobile;
     this.syncStructures();
     this.setDaylight(game.hour);
+  }
+
+  /** Build the post-processing chain the first time the blur is switched on. */
+  private ensureComposer(): EffectComposer {
+    if (this.composer) return this.composer;
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
+    const composer = new EffectComposer(this.renderer, target);
+    composer.addPass(new RenderPass(this.scene, this.camera));
+    this.tilt = [new ShaderPass(TiltShiftShader), new ShaderPass(TiltShiftShader)];
+    for (const p of this.tilt) composer.addPass(p);
+    composer.addPass(new OutputPass());
+    this.composer = composer;
+    return composer;
   }
 
   // ---------------------------------------------------------------- static scenery
@@ -410,11 +449,29 @@ export class World {
   }
 
   render() {
-    this.renderer.render(this.scene, this.camera);
+    if (!this.blur) {
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+    const composer = this.ensureComposer();
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    // The closer the camera, the more it looks like a model on a table.
+    const px = 2.6 * this.renderer.getPixelRatio() * clamp(1.25 - this.focusDist / 2400, 0.35, 1);
+    this.tilt[0].uniforms.dir.value.set(px / size.x, 0);
+    this.tilt[1].uniforms.dir.value.set(0, px / size.y);
+    composer.render();
+  }
+
+  dispose() {
+    this.composer?.dispose();
+    this.ground.texture.dispose();
+    this.renderer.dispose();
   }
 
   resize(w: number, h: number) {
     this.renderer.setSize(w, h, false);
+    this.composer?.setPixelRatio(this.renderer.getPixelRatio());
+    this.composer?.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }

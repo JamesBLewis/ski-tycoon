@@ -56,11 +56,12 @@ Add `?start=demo`, `?start=empty` or `?start=random` to the URL to skip the titl
 - **Lifts**: T-bar, double chair, quad chair and gondola. Towers are placed automatically, including on ridge lines to keep the cable clear of the snow.
 - **Runs**: free-form splines with adjustable width, draped on the terrain, with tree clearing and automatic difficulty rating.
 - **Guests**: four skill levels, skiers and snowboarders, with hunger, energy and happiness. They queue, ride, carve turns, fall on runs that are too hard, eat, and go home.
-- **Navigation graph**: lifts, runs and short walks form a directed graph that guests route on.
+- **Navigation graph**: lifts, runs and short walks form a directed graph that guests route on. Runs join where they meet or cross.
 - **Economy**: build costs, upkeep, lift tickets, food sales, a resort rating that drives demand, and ten goals with cash rewards.
 - **Buildings**: lodge, cocoa hut and lookout.
 - **Day and night**: moving sun, dusk, glowing windows at night, and a clock that fast-forwards when the mountain is empty.
 - **Tools**: slope-difficulty overlay, labels, inspector panels, demolish with partial refund, save to browser storage.
+- **Look**: flat-shaded snow with blue shadows and an optional tilt-shift blur (Menu, on by default on desktop).
 - **Demo resort** to watch straight away, plus empty and random mountains.
 
 ## Code map
@@ -99,5 +100,5 @@ src/
 - Weather, snow depth, grooming and snowmaking.
 - Staff, lift breakdowns and ski patrol.
 - Terrain parks, night skiing and terrain editing.
-- Guests do not avoid each other on a run, and runs only connect at their ends (two runs that cross mid-way are not joined).
+- Guests do not avoid each other on a run.
 - Balance is a first pass. Most numbers live in `config.ts`, `sim/lifts.ts`, `sim/buildings.ts` and `sim/game.ts`.

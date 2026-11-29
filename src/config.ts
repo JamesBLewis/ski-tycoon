@@ -23,7 +23,7 @@ export const SKILL_NAMES = ['Beginner', 'Intermediate', 'Advanced', 'Expert'] as
 export const GAME_MIN_PER_SEC = 2;
 export const OPEN_HOUR = 8;
 export const CLOSE_HOUR = 17;
-export const NIGHT_SPEEDUP = 8;
+export const NIGHT_SPEEDUP = 14;
 
 export const START_MONEY = 80000;
 export const MAX_GUESTS = 600;

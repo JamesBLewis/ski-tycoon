@@ -492,6 +492,14 @@ export class UI {
         h('button.btn.light.wide', { onclick: () => this.hooks.newGame('demo') }, 'Load the demo resort'),
         h('button.btn.light.wide', { onclick: () => this.hooks.newGame('empty') }, 'New empty mountain'),
         h('button.btn.light.wide', { onclick: () => this.hooks.newGame('random') }, 'New random mountain'),
+        h('h3', 'Display'),
+        (() => {
+          const b = h('button.btn.light.wide', { onclick: () => {
+            this.world.blur = !this.world.blur;
+            b.textContent = `Miniature blur: ${this.world.blur ? 'on' : 'off'}`;
+          } }, `Miniature blur: ${this.world.blur ? 'on' : 'off'}`);
+          return b;
+        })(),
         h('h3', 'Controls'),
         h('div.keys', { html: '<b>Drag</b> to move · <b>right-drag</b> or <b>two-finger twist</b> to rotate · <b>scroll / pinch</b> to zoom<br><b>WASD</b> move · <b>Q E</b> rotate · <b>Space</b> pause · <b>1 2 3</b> speed<br><b>Enter</b> confirm · <b>Esc</b> cancel · <b>Z</b> undo a run point' }),
         h('h3', 'Goals'),

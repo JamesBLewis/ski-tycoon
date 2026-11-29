@@ -67,3 +67,34 @@ describe('simulation', () => {
     expect(loaded.money).toBe(Math.round(game.money));
   });
 });
+
+describe('network', () => {
+  it('joins runs that cross mid-way', () => {
+    const game = new Game(7);
+    // Two long diagonal runs that cross on the open slope above the village.
+    const a = game.addRun([{ x: -150, z: 120 }, { x: 60, z: 330 }], 26, { free: true });
+    const b = game.addRun([{ x: 110, z: 120 }, { x: -100, z: 330 }], 26, { free: true });
+    expect(a.ok && b.ok).toBe(true);
+    const nodesA = game.graph.nodesOfRun(a.item!.id)!;
+    const nodesB = game.graph.nodesOfRun(b.item!.id)!;
+    expect(nodesA.length).toBe(3);
+    expect(nodesB.length).toBe(3);
+    expect(nodesA[1].out.some((e) => e.kind === 'walk' && e.to === nodesB[1].id)).toBe(true);
+    expect(nodesB[1].out.some((e) => e.kind === 'walk' && e.to === nodesA[1].id)).toBe(true);
+  });
+
+  it('makes playable mountains from other seeds', () => {
+    for (const seed of [1, 2, 3, 99, 4242, 77777]) {
+      const game = new Game(seed);
+      expect(game.terrain.slopeAt(0, 430)).toBeLessThan(5);
+      expect(game.forest.count).toBeGreaterThan(1500);
+      // A gentle lift line exists somewhere near the village.
+      let found = false;
+      for (let a = -1.4; a <= 1.4 && !found; a += 0.2) {
+        const top = { x: Math.sin(a) * 260, z: 430 - 80 - Math.cos(a) * 260 };
+        found = planLift(LIFT_TYPES.double, { x: Math.sin(a) * 80, z: 430 - Math.cos(a) * 80 }, top, game.terrain).valid;
+      }
+      expect(found).toBe(true);
+    }
+  });
+});

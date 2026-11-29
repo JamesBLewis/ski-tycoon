@@ -81,10 +81,23 @@ export class ResortGraph {
       if (l.open) link(base, top, 'lift', l.rideTime + 12, l.id);
     }
 
+    // Where two runs cross mid-way, skiers can switch from one to the other.
+    const crossings: { a: Run; sa: number; b: Run; sb: number }[] = [];
+    for (let i = 0; i < runs.length; i++) {
+      for (let j = i + 1; j < runs.length; j++) {
+        const hit = findCrossing(runs[i], runs[j]);
+        if (hit) crossings.push({ a: runs[i], sa: hit.sa, b: runs[j], sb: hit.sb });
+      }
+    }
+
     // Every run gets a node at its top and bottom plus one wherever something joins it.
     for (const r of runs) {
       const L = r.length;
       const cuts: number[] = [0, L];
+      for (const c of crossings) {
+        if (c.a === r) cuts.push(c.sa);
+        if (c.b === r) cuts.push(c.sb);
+      }
       const consider = (x: number, z: number, radius = LINK_RADIUS) => {
         const near = r.nearest(x, z);
         if (near.dist < radius) cuts.push(near.s);
@@ -177,6 +190,13 @@ export class ResortGraph {
       }
     }
 
+    for (const c of crossings) {
+      const na = this.runNodeNear(c.a.id, c.sa), nb = this.runNodeNear(c.b.id, c.sb);
+      if (!na || !nb || dist(na.x, na.z, nb.x, nb.z) > R) continue;
+      if (nb.s < c.b.length - 12) link(na, nb, 'walk', walkCost(na, nb));
+      if (na.s < c.a.length - 12) link(nb, na, 'walk', walkCost(nb, na));
+    }
+
     for (const n of this.nodes) {
       for (const b of buildings) {
         if (b.open && dist(n.x, n.z, b.x, b.z) < AMENITY_RADIUS) n.amenities.push(b.id);
@@ -260,6 +280,15 @@ export class ResortGraph {
     return list[list.length - 1];
   }
 
+  /** The run node closest to distance s. */
+  private runNodeNear(runId: number, s: number): GNode | undefined {
+    const list = this.runNodes.get(runId);
+    if (!list) return undefined;
+    let best = list[0];
+    for (const n of list) if (Math.abs(n.s - s) < Math.abs(best.s - s)) best = n;
+    return best;
+  }
+
   /** Nearest node from which the village is reachable at all. */
   nearestUsable(x: number, z: number, exclude = -1): GNode {
     let best = this.village, bd = Infinity;
@@ -273,6 +302,32 @@ export class ResortGraph {
     }
     return best;
   }
+}
+
+/**
+ * Closest approach of two runs away from their ends. Returns the distances along each run
+ * if their pistes actually overlap there, otherwise null.
+ */
+function findCrossing(a: Run, b: Run): { sa: number; sb: number } | null {
+  const pa = a.plan, pb = b.plan;
+  const margin = 40;
+  const stepA = pa.length / (pa.n - 1), stepB = pb.length / (pb.n - 1);
+  const i0 = Math.ceil(margin / stepA), i1 = pa.n - 1 - i0;
+  const j0 = Math.ceil(margin / stepB), j1 = pb.n - 1 - j0;
+  let best = Infinity, bi = -1, bj = -1;
+  for (let i = i0; i <= i1; i += 2) {
+    for (let j = j0; j <= j1; j += 2) {
+      const dx = pa.x[i] - pb.x[j], dz = pa.z[i] - pb.z[j];
+      const d = dx * dx + dz * dz;
+      if (d < best) {
+        best = d;
+        bi = i;
+        bj = j;
+      }
+    }
+  }
+  if (bi < 0 || Math.sqrt(best) > (a.width + b.width) * 0.3) return null;
+  return { sa: bi * stepA, sb: bj * stepB };
 }
 
 /** PREF[skill][difficulty]: how much a guest of that skill wants to ski that grade. */
