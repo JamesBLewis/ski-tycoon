@@ -79,7 +79,7 @@ const emptyLedger = (): Ledger => ({ tickets: 0, food: 0, rewards: 0, lifts: 0, 
 export type StaffRole = 'groomers' | 'mechanics' | 'patrol' | 'operators';
 export type Staff = Record<StaffRole, number>;
 /** Daily wage per member of staff. */
-export const WAGES: Staff = { groomers: 240, mechanics: 320, patrol: 260, operators: 150 };
+export const WAGES: Staff = { groomers: 240, mechanics: 320, patrol: 260, operators: 120 };
 export const STAFF_MAX = 8;
 /** While the snowcats work, the empty night passes this much faster (slow enough to watch). */
 const GROOMING_SPEEDUP = 3;
@@ -117,7 +117,7 @@ export class Game {
   readonly patrol: Patrol;
   staff: Staff = { groomers: 1, mechanics: 0, patrol: 0, operators: 3 };
   /** Shuttle buses contracted to run up the valley each day. */
-  buses = 4;
+  buses = 2;
   crew!: Crew;
   tickets!: Tickets;
   traffic!: Traffic;
@@ -131,7 +131,7 @@ export class Game {
   runs: Run[] = [];
   buildings: Building[] = [];
   money = START_MONEY;
-  ticketPrice = 35;
+  ticketPrice = 25;
   /** Game minutes since midnight of day 1. */
   time = 6.6 * 60;
   speed = 1;
@@ -754,7 +754,8 @@ export class Game {
     const grades = new Set(this.runs.map((r) => r.difficulty)).size;
     const food = this.buildings.filter((b) => b.type.food).length;
     const fun = this.buildings.filter((b) => b.type.visit).length - food;
-    this.fairPrice = Math.min(150, 22 + 6 * this.lifts.length + 2.2 * this.runs.length + 3 * Math.min(4, food) + 2 * Math.min(4, fun) + 4 * grades + 3 * this.runs.filter((r) => r.park).length + 2 * this.runs.filter((r) => r.lit).length);
+    const comfy = this.lifts.reduce((n, l) => n + l.upgrades.size, 0);
+    this.fairPrice = Math.min(140, 18 + 3.5 * this.lifts.length + 1.3 * this.runs.length + 2 * Math.min(4, food) + 1.2 * Math.min(4, fun) + 2.5 * grades + 2 * this.runs.filter((r) => r.park).length + 1.5 * this.runs.filter((r) => r.lit).length + 0.6 * Math.min(15, comfy));
   }
 
   // ---------------------------------------------------------------- goals

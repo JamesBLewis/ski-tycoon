@@ -21,7 +21,7 @@ const BASE_SPEED = [8.5, 13, 18, 23];
 const WAVELENGTH = [34, 42, 52, 62];
 const AMPLITUDE = [0.78, 0.66, 0.55, 0.46];
 const SKILL_MIX = [0.34, 0.36, 0.2, 0.1];
-const WALK_SPEED = 4.3;
+const WALK_SPEED = 5.6;
 const GLIDE_SPEED = 7.5;
 export const JACKETS = [0xe5484d, 0xf2a03d, 0xf7d046, 0x3fb68b, 0x2fa3d9, 0x5b6ee1, 0xa35bd6, 0xe86fa8, 0x30c5c0, 0xff7f50, 0x9ccc3c, 0xf25f9c];
 export const HATS = [0xf7d046, 0xe5484d, 0x30c5c0, 0xffffff, 0xa35bd6, 0x3fb68b, 0xff7f50, 0x2fa3d9];
@@ -266,8 +266,9 @@ export class SkierSystem {
     for (const sk of this.pool) {
       if (!sk.alive) continue;
       sk.hunger = Math.min(100, sk.hunger + dt * 0.55);
-      if (sk.state !== St.Inside) sk.bladder = Math.min(100, sk.bladder + dt * 0.42);
-      if (sk.bladder > 90 && sk.state !== St.Inside) {
+      if (sk.state !== St.Inside) sk.bladder = Math.min(100, sk.bladder + dt * 0.3);
+      // Anyone already on their way home will just wait.
+      if (sk.bladder > 90 && sk.state !== St.Inside && sk.mode !== 'home') {
         const heading = sk.mode === 'loo';
         this.joy(sk, -dt * (heading ? 0.06 : 0.22));
         if (!sk.warnedLoo) {
@@ -277,7 +278,7 @@ export class SkierSystem {
         }
       }
       if (sk.state !== St.Inside) sk.energy = Math.max(0, sk.energy - sk.drain * dt);
-      if (sk.hunger > 88 && sk.state !== St.Inside) {
+      if (sk.hunger > 88 && sk.state !== St.Inside && sk.mode !== 'home') {
         // Hungry and on the way to food is bearable; hungry with nowhere to go is not.
         const heading = sk.mode === 'food';
         this.joy(sk, -dt * (heading ? 0.05 : 0.2));

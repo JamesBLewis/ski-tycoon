@@ -32,12 +32,12 @@ export const CAR_SEATS = 5;
 export const LOT_BAYS = 18;
 /** Guests one contracted bus can bring up in a day. */
 export const GUESTS_PER_BUS = 45;
-export const BUS_COST_PER_DAY = 160;
+export const BUS_COST_PER_DAY = 120;
 export const MAX_BUSES = 10;
 /** Where the shuttle pulls in. */
 export const BUS_BAY = { x: 34, z: 524 };
 const MAIN_SPEED = 32, SIDE_SPEED = 18, CRAWL = 8;
-const PARK_TIME = 2.4, BUS_STOP_TIME = 6;
+const PARK_TIME = 5, BUS_STOP_TIME = 6;
 /** Vehicles keep to the left, as they do where this resort is. */
 const LANE = 2.3;
 const PAINT = [0xd94a3d, 0xf4f6f8, 0x2f3a4a, 0x3d7dd9, 0xb8c2cc, 0xf2c94c, 0x2f9c95, 0x8a93a0, 0xf4f6f8, 0x4a5261];

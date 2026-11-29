@@ -373,6 +373,8 @@ describe('staff, tickets and traffic', () => {
     expect(busy.arrivalCapacity).toBe(90);
     expect(busy.skiers.count).toBeLessThanOrEqual(90);
     expect(quiet.skiers.count).toBeGreaterThan(busy.skiers.count);
+    // Eighteen cars all arriving at one gate back up down the road.
+    expect(busy.traffic.delayPeak).toBeGreaterThan(quiet.traffic.delayPeak + 4);
   });
 });
 

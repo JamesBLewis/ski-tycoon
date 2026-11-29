@@ -183,6 +183,8 @@ export function buildDemo(game: Game) {
   game.changed();
   // One operator for every lift, ticket window, lodge and hut.
   game.staff.operators = Math.min(game.crew.beds, game.crew.posts().length);
+  game.buses = 4;
+  game.ticketPrice = Math.round((game.fairPrice * 0.85) / 5) * 5;
   game.crew.settle();
   game.staffingChanged();
   game.money = 60000;

@@ -102,6 +102,7 @@ export class ResortGraph {
       }
       this.bases.push(lot);
     }
+    const inVillage = (x: number, z: number) => dist(x, z, VILLAGE.x, VILLAGE.z) < VILLAGE_RADIUS;
     const reachOf = (v: GNode) => (v.lotId < 0 ? VILLAGE_RADIUS : LOT_RADIUS);
     const basesNear = (x: number, z: number) => this.bases.filter((v) => dist(x, z, v.x, v.z) < reachOf(v));
 
@@ -198,6 +199,8 @@ export class ResortGraph {
         if (dist(top.x, top.z, ob.x, ob.z) < R) link(top, ob, 'walk', walkCost(top, ob));
       }
       for (const v of basesNear(base.x, base.z)) link(v, base, 'walk', walkCost(v, base));
+      // From a car park, guests cut straight across to any lift within a reasonable walk.
+      for (const v of this.bases) if (v.lotId >= 0 && dist(base.x, base.z, v.x, v.z) < LOT_WALK) link(v, base, 'walk', walkCost(v, base));
       for (const v of basesNear(top.x, top.z)) link(top, v, 'walk', walkCost(top, v));
     }
 
@@ -214,6 +217,8 @@ export class ResortGraph {
         if (mg.d < R && mg.node.s < o.length - 12) link(end, mg.node, 'walk', walkCost(end, mg.node));
       }
       for (const n of list) {
+        // Off the snow at the bottom, drivers head straight back to their car park.
+        if (inVillage(n.x, n.z)) for (const v of this.bases) if (v.lotId >= 0 && dist(n.x, n.z, v.x, v.z) < LOT_WALK) link(n, v, 'walk', walkCost(n, v));
         for (const v of basesNear(n.x, n.z)) {
           link(n, v, 'walk', walkCost(n, v));
           for (const l of lifts) {
