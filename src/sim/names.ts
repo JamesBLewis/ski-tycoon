@@ -21,7 +21,7 @@ const BUILDING_NAMES: Record<string, string[]> = {
   carpark: ['Bullocks Flat', 'Friday Flat', 'Perisher Valley', 'Smiggin Holes', 'Guthega', 'Charlotte Pass', 'Windy Corner', 'Mirimbah', 'Hotham Central', 'Dinner Plain', 'Sawpit Gully'],
   lookout: ['Kosciuszko Lookout', 'Rawsons Pass', 'Charlotte Pass Lookout', 'Mt Hotham Summit', 'Mt Buller Summit', 'Mt Stirling', 'Ramshead Lookout'],
 };
-const FIRST = ['Mia', 'Leo', 'Ava', 'Noah', 'Zoe', 'Finn', 'Ivy', 'Kai', 'Ruby', 'Max', 'Nora', 'Eli', 'Lena', 'Hugo', 'Tess', 'Owen', 'Maya', 'Jack', 'Elsa', 'Sam', 'Aria', 'Theo', 'Cleo', 'Luca', 'Anya', 'Ben', 'Freya', 'Otto', 'Wren', 'Milo', 'Sana', 'Raj', 'Yuki', 'Omar', 'Lucia', 'Dev', 'Ines', 'Tomas', 'Priya', 'Jonas', 'Keiko', 'Mateo', 'Sofia', 'Arlo', 'Greta', 'Niko', 'Hana', 'Felix'];
+const FIRST = ['Bazza', 'Shazza', 'Davo', 'Robbo', 'Gazza', 'Kylie', 'Shane', 'Bruce', 'Sheila', 'Matilda', 'Banjo', 'Jarrah', 'Kirra', 'Bindi', 'Tahlia', 'Brodie', 'Jye', 'Lachlan', 'Lachie', 'Hamish', 'Angus', 'Mitch', 'Jono', 'Macca', 'Tazza', 'Jacinta', 'Kayla', 'Chloe', 'Jayden', 'Kane', 'Dazza', 'Tracey', 'Trent', 'Narelle', 'Darren', 'Craig', 'Bec', 'Steph', 'Mick', 'Wayne', 'Lorraine', 'Cheryl', 'Kev', 'Nathan', 'Ash', 'Jess', 'Mel', 'Brendan'];
 const LAST = 'ABCDEFGHJKLMNPRSTVW';
 
 function unused(pool: string[], taken: Set<string>, rng: Rng): string {
