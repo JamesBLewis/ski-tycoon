@@ -1,3 +1,4 @@
+import { lotToWorld, type Lot } from '../sim/lots';
 import * as THREE from 'three';
 import { QUEUE_FENCED_LANES, QUEUE_LANE_GAP, QUEUE_ROW_GAP, QUEUE_ROWS, QUEUE_START, type Lift } from '../sim/lifts';
 import { MeshBuilder } from './meshkit';
@@ -164,23 +165,6 @@ export function buildingModel(type: string, accent = 0xd94a3d): Model {
     for (const y of [10, 12.5]) b.box(7, y, -3.5, 1.6, 0.12, 0.12, PAL.steelDark);
     w.box(7, 15, -3.5, 0.3, 0.3, 0.3, 0xffffff);
     b.box(0, -8, 9.5, 17, 8.3, 8, 0xdfe6f0);
-  } else if (type === 'carpark') {
-    // A ploughed tarmac pad with painted bays, a pay booth and a pair of lamps.
-    b.box(0, -10, 0, 33, 10.3, 23, 0x59616e, 0x646c79);
-    for (const sz of [-11.7, 11.7]) b.box(0, 0.2, sz, 34, 1, 1.4, PAL.snow);
-    for (const sx of [-16.8, 16.8]) b.box(sx, 0.2, 0, 1.4, 1, 20, PAL.snow);
-    for (let i = 0; i <= 9; i++) {
-      for (const sz of [-6.4, 6.4]) b.box(-13.5 + i * 3, 0.3, sz, 0.14, 0.05, 5.4, 0xdfe5ec);
-    }
-    b.box(13.6, 0.3, -9.2, 2.4, 2.6, 2.4, accent, PAL.snow);
-    w.box(13.6, 1.5, -7.95, 1.3, 0.9, 0.14, 0xffffff);
-    for (const sx of [-15.2, 15.2]) {
-      b.cyl(sx, 0.3, 0, 0.16, 7, 5, PAL.steelDark);
-      b.box(sx - Math.sign(sx) * 0.9, 7.1, 0, 2, 0.22, 0.6, PAL.steelDark);
-      w.box(sx - Math.sign(sx) * 1.3, 6.95, 0, 0.9, 0.16, 0.5, 0xffffff);
-    }
-    b.cyl(-13.6, 0.3, -9.4, 0.14, 3.6, 5, PAL.steelDark);
-    b.box(-13.6, 3.1, -9.4, 1.5, 1.5, 0.14, 0x3d7dd9);
   } else if (type === 'cafe') {
     chalet(m, { sx: 9, sz: 7, wallH: 3.8, roofH: 2.6, chimney: false });
     // A glazed front, a terrace and a pair of parasols.
@@ -208,6 +192,40 @@ export function buildingModel(type: string, accent = 0xd94a3d): Model {
     b.cyl(2.6, 3.8, -3, 0.2, 1.5, 5, PAL.steelDark);
     b.box(2.6, 5.3, -3, 0.5, 0.5, 1.1, PAL.steelDark);
   }
+  return m;
+}
+
+/** Street furniture for a car park, in world space: lamps down the back and the lanes, and a pay machine by the way in. */
+export function lotProps(lot: Lot, place: (x: number, z: number) => number, accent = 0x3d7dd9): Model {
+  const m = newModel();
+  const put = (lx: number, lz: number, rot = 0) => {
+    const p = lotToWorld(lot, lx, lz);
+    const y = place(p.x, p.z);
+    m.body.at(p.x, y, p.z, lot.rot + rot);
+    m.glow.at(p.x, y, p.z, lot.rot + rot);
+  };
+  const L = lot.layout;
+  const back = -lot.d / 2 + 0.8, front = lot.d / 2 - 0.8;
+  // Lamps along the back kerb, and down the outside of each lane.
+  const n = Math.max(1, Math.round(lot.w / 26));
+  for (let i = 0; i <= n; i++) {
+    put(-lot.w / 2 + 0.8 + ((lot.w - 1.6) * i) / n, back);
+    lamp(m, 0, 0);
+  }
+  for (const x of [-lot.w / 2 + 0.8, lot.w / 2 - 0.8]) {
+    for (let z = back + 24; z < front - 8; z += 24) {
+      put(x, z);
+      lamp(m, 0, 0);
+    }
+  }
+  // Pay machine and sign at the way in.
+  put(L.inX - 4.4, front - 6, Math.PI / 2);
+  m.body.box(0, -1, 0, 1.1, 2.9, 0.8, accent, PAL.snow);
+  m.glow.box(0, 1.2, 0.42, 0.7, 0.5, 0.06, 0xffffff);
+  put(L.inX - 4.4, front - 2);
+  m.body.cyl(0, -1, 0, 0.12, 4.6, 5, PAL.steelDark);
+  m.body.box(0, 3.4, 0, 1.4, 1.4, 0.14, accent);
+  m.glow.box(0, 3.4, 0.08, 0.6, 0.8, 0.04, 0xffffff);
   return m;
 }
 

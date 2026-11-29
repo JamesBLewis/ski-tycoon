@@ -1,5 +1,6 @@
 import type { Vec2 } from '../config';
 import type { Terrain } from '../world/terrain';
+import { footBox, type Box, type Footprint } from './snap';
 
 export interface BuildingType {
   key: string;
@@ -22,8 +23,8 @@ export interface BuildingType {
   radius: number;
   /** Guests go inside (lodges, huts, lookouts). */
   visit: boolean;
-  /** Guests who can arrive by car because of it. */
-  parking: number;
+  /** The ground it covers, for snapping and for keeping clear of its neighbours. */
+  foot: Footprint;
   /** Needs a member of staff on site before it can serve anyone. */
   staffed: boolean;
   /** Sells lift tickets. */
@@ -40,38 +41,34 @@ export const TOILET_MAX = 8;
 export const BUILDING_TYPES: Record<string, BuildingType> = {
   lodge: {
     key: 'lodge', name: 'Lodge', blurb: 'A big restaurant. Hungry guests eat, rest and warm up.',
-    cost: 16000, upkeep: 38, capacity: 26, stay: 9, price: 16, food: true, relief: 1, energy: 22, joy: 6, radius: 17, visit: true, parking: 0, staffed: true, tickets: false,
+    cost: 16000, upkeep: 38, capacity: 26, stay: 9, price: 16, food: true, relief: 1, energy: 22, joy: 6, radius: 17, visit: true, foot: { w: 30, d: 22, oz: 1.5 }, staffed: true, tickets: false,
   },
   hut: {
     key: 'hut', name: 'Cocoa Hut', blurb: 'A small snack stop. Put one up the mountain.',
-    cost: 4500, upkeep: 10, capacity: 7, stay: 4.5, price: 7, food: true, relief: 0.65, energy: 8, joy: 4, radius: 8, visit: true, parking: 0, staffed: true, tickets: false,
+    cost: 4500, upkeep: 10, capacity: 7, stay: 4.5, price: 7, food: true, relief: 0.65, energy: 8, joy: 4, radius: 8, visit: true, foot: { w: 13, d: 11, oz: 1 }, staffed: true, tickets: false,
   },
   cafe: {
     key: 'cafe', name: 'Café', blurb: 'Coffee and cake. Quick, popular, and happiest next to a lift.',
-    cost: 7000, upkeep: 12, capacity: 10, stay: 4, price: 9, food: true, relief: 0.7, energy: 12, joy: 5, radius: 8, visit: true, parking: 0, staffed: true, tickets: false,
+    cost: 7000, upkeep: 12, capacity: 10, stay: 4, price: 9, food: true, relief: 0.7, energy: 12, joy: 5, radius: 8, visit: true, foot: { w: 12, d: 14, oz: 3 }, staffed: true, tickets: false,
   },
   lookout: {
     key: 'lookout', name: 'Lookout', blurb: 'A viewing deck. The higher it sits, the happier it makes guests.',
-    cost: 3000, upkeep: 4, capacity: 10, stay: 3.5, price: 0, food: false, relief: 0, energy: 0, joy: 5, radius: 8, visit: true, parking: 0, staffed: false, tickets: false,
+    cost: 3000, upkeep: 4, capacity: 10, stay: 3.5, price: 0, food: false, relief: 0, energy: 0, joy: 5, radius: 8, visit: true, foot: { w: 10, d: 10, oz: 0 }, staffed: false, tickets: false,
   },
-};
-BUILDING_TYPES.carpark = {
-  key: 'carpark', name: 'Car Park', blurb: 'Room for 90 more guests to drive up. It has to sit beside a road.',
-  cost: 6500, upkeep: 5, capacity: 0, stay: 0, price: 0, food: false, relief: 0, energy: 0, joy: 0, radius: 17, visit: false, parking: 90, staffed: false, tickets: false,
 };
 BUILDING_TYPES.toilet = {
   key: 'toilet', name: 'Toilets', blurb: 'Everyone needs one eventually. Free to use... unless you decide otherwise.',
-  cost: 2600, upkeep: 4, capacity: 6, stay: 2.4, price: 0, food: false, relief: 0, energy: 0, joy: 0, radius: 7, visit: true, parking: 0, staffed: false, tickets: false, toilet: true,
+  cost: 2600, upkeep: 4, capacity: 6, stay: 2.4, price: 0, food: false, relief: 0, energy: 0, joy: 0, radius: 7, visit: true, foot: { w: 12, d: 11, oz: 1.5 }, staffed: false, tickets: false, toilet: true,
 };
 BUILDING_TYPES.kiosk = {
   key: 'kiosk', name: 'Ticket Kiosk', blurb: 'Two more ticket windows. Put one wherever guests arrive, and the morning queue halves.',
-  cost: 3200, upkeep: 6, capacity: 0, stay: 0, price: 0, food: false, relief: 0, energy: 0, joy: 0, radius: 7, visit: false, parking: 0, staffed: true, tickets: true,
+  cost: 3200, upkeep: 6, capacity: 0, stay: 0, price: 0, food: false, relief: 0, energy: 0, joy: 0, radius: 7, visit: false, foot: { w: 12, d: 15, oz: 3.5 }, staffed: true, tickets: true,
 };
 BUILDING_TYPES.staffbase = {
   key: 'staffbase', name: 'Staff Base', blurb: 'Bunks and a snowmobile garage for eight more operators. Build it near the lifts they open.',
-  cost: 9000, upkeep: 9, capacity: 0, stay: 0, price: 0, food: false, relief: 0, energy: 0, joy: 0, radius: 12, visit: false, parking: 0, staffed: false, tickets: false,
+  cost: 9000, upkeep: 9, capacity: 0, stay: 0, price: 0, food: false, relief: 0, energy: 0, joy: 0, radius: 12, visit: false, foot: { w: 26, d: 19, oz: 4 }, staffed: false, tickets: false,
 };
-export const BUILDING_ORDER = ['lodge', 'cafe', 'hut', 'toilet', 'lookout', 'kiosk', 'staffbase', 'carpark'];
+export const BUILDING_ORDER = ['lodge', 'cafe', 'hut', 'toilet', 'lookout', 'kiosk', 'staffbase'];
 
 export interface BuildingData {
   id: number;
@@ -120,6 +117,11 @@ export class Building {
   /** Open and with somebody behind the counter. */
   get serving(): boolean {
     return this.open && this.staffed;
+  }
+
+  /** The ground it stands on. */
+  get box(): Box {
+    return footBox(this.type.foot, this.x, this.z, this.rot);
   }
 
   /** Where guests walk to (just in front of the door). */

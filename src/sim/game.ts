@@ -14,8 +14,10 @@ import { Patrol } from './patrol';
 import { Crew, CREW_LEAD } from './crew';
 import { Tickets } from './tickets';
 import { Wildlife } from './wildlife';
-import { BUS_COST_PER_DAY, GUESTS_PER_BUS, MAX_BUSES, Traffic } from './traffic';
-import { MAIN_ROAD, nearestOnNetwork, nearestOnPath, PARKING_REACH, planRoad, Road, ROAD_WIDTH, type RoadData } from './roads';
+import { BUS_COST_PER_DAY, CAR_SEATS, GUESTS_PER_BUS, MAX_BUSES, Traffic } from './traffic';
+import { boxesOverlap, insideLot, Lot, lotCost, lotGrade, lotLayout, LOT_MAX_D, LOT_MAX_GRADE, LOT_MAX_W, LOT_MIN_D, LOT_MIN_W, LOT_ROAD_REACH, type LotData, type LotSpec } from './lots';
+import { footBox, type Box } from './snap';
+import { MAIN_ROAD, nearestOnNetwork, nearestOnPath, planRoad, Road, ROAD_WIDTH, type RoadData } from './roads';
 import { MADE_SNOW_MAX, PARK_COST, Run, SNOWMAKING_RATE, WINCH_COST, planRun, runCost, type RunData, type RunUpgrade } from './runs';
 import { CLOSED_COVER, SKY_NAMES, Weather, type WeatherData } from './weather';
 import { SkierSystem, St, type Skier } from './skiers';
@@ -30,7 +32,7 @@ export interface DaySummary {
   rating: number;
 }
 export interface Issue {
-  kind: 'run' | 'lift' | 'building';
+  kind: 'run' | 'lift' | 'building' | 'lot';
   id: number;
   text: string;
 }
@@ -66,6 +68,7 @@ export interface SaveData {
   /** Earthworks: [vertex, height change, ...]. */
   terrain?: number[];
   buses?: number;
+  lots?: LotData[];
 }
 
 const TREE_COST = 12;
@@ -163,6 +166,8 @@ export class Game {
   private fullDay = 0;
   private jamDay = 0;
   roads: Road[] = [];
+  /** Car parks: cleared, sealed ground beside a road, painted with as many bays as fit. */
+  lots: Lot[] = [];
 
   constructor(readonly seed: number) {
     this.terrain = new Terrain(seed);
@@ -272,6 +277,7 @@ export class Game {
     if (this.isOpen) {
       let upkeep = 0;
       for (const b of this.buildings) if (b.open) upkeep += b.type.upkeep;
+      for (const l of this.lots) if (l.open) upkeep += l.upkeep;
       if (upkeep) this.spend(upkeep * hours, 'upkeep');
       // Floodlights burn power while guests are out after dark.
       if (this.dark) for (const r of this.runs) if (r.lit) this.spend(r.lightRunCost * hours, 'energy');
@@ -573,6 +579,7 @@ export class Game {
     if (Math.hypot(x - DEPOT.x, z - DEPOT.z) < 34) return true;
     for (const l of this.lifts) if (Math.hypot(l.a.x - x, l.a.z - z) < 20 || Math.hypot(l.b.x - x, l.b.z - z) < 20) return true;
     for (const b of this.buildings) if (Math.hypot(b.x - x, b.z - z) < b.type.radius + 12) return true;
+    for (const l of this.lots) if (insideLot(l, x, z, 8)) return true;
     return false;
   }
 
@@ -603,6 +610,10 @@ export class Game {
       if (broken || nearestOnPath(r.samples, x, z).dist > reach) continue;
       if (!planRoad(r.pts, t, this.roadNetwork).valid) broken = 'That would make the road too steep to drive';
     }
+    for (const l of this.lots) {
+      if (broken || !insideLot(l, x, z, reach)) continue;
+      if (lotGrade(l, t) > LOT_MAX_GRADE) broken = `That would tip ${l.name} too steep to park on`;
+    }
     if (broken) {
       t.restore(res);
       return { ok: false, reason: broken };
@@ -623,7 +634,7 @@ export class Game {
     return [MAIN_ROAD, ...this.roads.map((r) => r.samples)];
   }
 
-  nearRoad(x: number, z: number, reach = PARKING_REACH): boolean {
+  nearRoad(x: number, z: number, reach = LOT_ROAD_REACH): boolean {
     return nearestOnNetwork(this.roadNetwork, x, z).dist < reach;
   }
 
@@ -655,13 +666,136 @@ export class Game {
   }
 
   /** Car parks that are open and still have a road to them. */
-  get carParks(): Building[] {
-    return this.buildings.filter((b) => b.type.parking > 0 && b.open && this.nearRoad(b.x, b.z));
+  get carParks(): Lot[] {
+    return this.lots.filter((l) => l.open && l.connected);
+  }
+
+  /** Guests who can come by car: five to a car, one car to a bay. */
+  get parkingCapacity(): number {
+    return this.carParks.reduce((sum, l) => sum + l.bays * CAR_SEATS, 0);
   }
 
   /** How many guests can get to the resort at once: by shuttle bus, plus everyone who can park. */
   get arrivalCapacity(): number {
-    return this.buses * GUESTS_PER_BUS + this.carParks.reduce((sum, b) => sum + b.type.parking, 0);
+    return this.buses * GUESTS_PER_BUS + this.parkingCapacity;
+  }
+
+  lotById(id: number) { return this.lots.find((l) => l.id === id); }
+
+  /** The ground that is spoken for: every building's and car park's footprint. */
+  footprints(skipLot = -1, skipBuilding = -1): Box[] {
+    const out: Box[] = [];
+    for (const b of this.buildings) if (b.id !== skipBuilding) out.push(b.box);
+    for (const l of this.lots) if (l.id !== skipLot) out.push({ x: l.x, z: l.z, rot: l.rot, hw: l.w / 2, hd: l.d / 2 });
+    return out;
+  }
+
+  /** Does any road (or the valley road) pass through this box, grown by `pad`? */
+  private roadThrough(box: Box, pad: number): boolean {
+    const spec = { x: box.x, z: box.z, rot: box.rot, w: box.hw * 2, d: box.hd * 2 };
+    for (const path of this.roadNetwork) {
+      for (let i = 0; i < path.length - 1; i++) {
+        const a = path[i], b = path[i + 1];
+        const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 2));
+        for (let k = 0; k <= n; k++) if (insideLot(spec, a.x + ((b.x - a.x) * k) / n, a.z + ((b.z - a.z) * k) / n, pad)) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Check a car park: size, slope, a road at both driveways, and nothing already in the way. */
+  planLot(spec: LotSpec, skipId = -1): { valid: boolean; reason: string; cost: number; bays: number } {
+    const layout = lotLayout(spec.w, spec.d);
+    const bays = layout.bays.length;
+    const old = this.lotById(skipId);
+    const area = lotCost(spec.w, spec.d, bays) - (old ? old.cost : 0);
+    const trees = this.forest.countInBox(spec, 3) * TREE_COST;
+    const out = { valid: false, reason: '', cost: Math.max(0, area) + trees, bays };
+    const fail = (reason: string) => ({ ...out, reason });
+    if (spec.w < LOT_MIN_W - 0.01 || spec.d < LOT_MIN_D - 0.01 || bays < 3) return fail('Too small for a car park');
+    if (spec.w > LOT_MAX_W + 0.01 || spec.d > LOT_MAX_D + 0.01) return fail('Too big: split it into two car parks');
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => ({
+      x: spec.x + u * (spec.w / 2) * Math.cos(spec.rot) + v * (spec.d / 2) * Math.sin(spec.rot),
+      z: spec.z - u * (spec.w / 2) * Math.sin(spec.rot) + v * (spec.d / 2) * Math.cos(spec.rot),
+    }));
+    if (corners.some((c) => !this.terrain.inBounds(c.x, c.z, 6))) return fail('Too close to the edge of the map');
+    const lot = new Lot({ id: -1, name: '', open: true, ...spec });
+    const net = this.roadNetwork;
+    if (nearestOnNetwork(net, lot.entry().x, lot.entry().z).dist > LOT_ROAD_REACH || nearestOnNetwork(net, lot.exit().x, lot.exit().z).dist > LOT_ROAD_REACH) {
+      return fail('The front has to sit along a road, for the way in and the way out');
+    }
+    const box = { x: spec.x, z: spec.z, rot: spec.rot, hw: spec.w / 2, hd: spec.d / 2 };
+    if (this.roadThrough(box, ROAD_WIDTH / 2 - 1)) return fail('A road runs through it');
+    const grade = lotGrade(spec, this.terrain);
+    if (grade > LOT_MAX_GRADE) return fail(`Too steep to park on (${Math.round(grade)}°). Level the ground first`);
+    if (Math.hypot(spec.x - VILLAGE.x, spec.z - VILLAGE.z) < VILLAGE_RADIUS * 0.55 + Math.max(spec.w, spec.d) / 2) return fail('Too close to the village square');
+    for (const o of this.footprints(skipId)) if (boxesOverlap(box, o, 1)) return fail('Something is already built there');
+    for (const l of this.lifts) {
+      for (const p of [l.a, l.b]) if (insideLot(spec, p.x, p.z, 9)) return fail('Too close to a lift station');
+    }
+    for (const r of this.runs) {
+      for (const b of layout.bays.concat({ x: 0, z: 0, rot: 0, aisle: 0 })) {
+        const w = { x: spec.x + b.x * Math.cos(spec.rot) + b.z * Math.sin(spec.rot), z: spec.z - b.x * Math.sin(spec.rot) + b.z * Math.cos(spec.rot) };
+        if (r.nearest(w.x, w.z).dist < r.width * 0.5 + 3) return fail('Keep the car park off the ski runs');
+      }
+      for (let i = 0; i < r.plan.n; i += 3) if (insideLot(spec, r.plan.x[i], r.plan.z[i], r.width * 0.5)) return fail('Keep the car park off the ski runs');
+    }
+    return { ...out, valid: true };
+  }
+
+  addLot(spec: LotSpec, opts: { free?: boolean; data?: LotData } = {}): BuildResult<Lot> {
+    const plan = this.planLot(spec);
+    if (!plan.valid && !opts.data) return { ok: false, reason: plan.reason };
+    if (!opts.free && plan.cost > this.money) return { ok: false, reason: `Not enough money ($${plan.cost.toLocaleString()} needed)` };
+    const lot = new Lot(opts.data ?? { id: this.nextId++, name: buildingName('carpark', this.takenNames(), this.rng), open: true, ...spec });
+    this.forest.clearBox(lot, 3);
+    if (!opts.free) this.spend(plan.cost, 'construction');
+    this.lots.push(lot);
+    this.changed();
+    return { ok: true, reason: '', item: lot };
+  }
+
+  /** Grow or shrink a car park. The paint is redone to fit; only new ground is paid for. */
+  resizeLot(id: number, spec: LotSpec): BuildResult<Lot> {
+    const lot = this.lotById(id);
+    if (!lot) return { ok: false, reason: 'No such car park' };
+    const plan = this.planLot(spec, id);
+    if (!plan.valid) return { ok: false, reason: plan.reason };
+    if (plan.cost > this.money) return { ok: false, reason: `Not enough money ($${plan.cost.toLocaleString()} needed)` };
+    const before = lot.cost;
+    Object.assign(lot, { x: spec.x, z: spec.z, rot: spec.rot, w: spec.w, d: spec.d });
+    lot.relayout();
+    this.forest.clearBox(lot, 3);
+    if (plan.cost > 0) this.spend(plan.cost, 'construction');
+    else if (lot.cost < before) this.earn(Math.round((before - lot.cost) * REFUND), 'construction');
+    this.changed();
+    return { ok: true, reason: '', item: lot };
+  }
+
+  removeLot(id: number) {
+    const lot = this.lotById(id);
+    if (!lot) return;
+    this.lots = this.lots.filter((l) => l !== lot);
+    this.earn(Math.round(lot.cost * REFUND), 'construction');
+    this.changed();
+  }
+
+  setLotOpen(id: number, open: boolean) {
+    const lot = this.lotById(id);
+    if (!lot || lot.open === open) return;
+    lot.open = open;
+    this.changed();
+  }
+
+  /** Work out which car parks still have a road at both driveways, and where those meet it. */
+  private connectLots() {
+    const net = this.roadNetwork;
+    for (const l of this.lots) {
+      const a = nearestOnNetwork(net, l.entry().x, l.entry().z), b = nearestOnNetwork(net, l.exit().x, l.exit().z);
+      l.connected = a.dist <= LOT_ROAD_REACH + 0.5 && b.dist <= LOT_ROAD_REACH + 0.5;
+      l.inAccess = { x: a.x, z: a.z };
+      l.outAccess = { x: b.x, z: b.z };
+    }
   }
 
   /** Guests who would come today if only they could get here. */
@@ -808,7 +942,7 @@ export class Game {
   buildingById(id: number) { return this.buildings.find((b) => b.id === id); }
   inVillage(p: Vec2): boolean { return Math.hypot(p.x - VILLAGE.x, p.z - VILLAGE.z) < VILLAGE_RADIUS; }
   private takenNames(): Set<string> {
-    return new Set([...this.lifts.map((l) => l.name), ...this.runs.map((r) => r.name), ...this.buildings.map((b) => b.name)]);
+    return new Set([...this.lifts.map((l) => l.name), ...this.runs.map((r) => r.name), ...this.buildings.map((b) => b.name), ...this.lots.map((l) => l.name)]);
   }
 
   // ---------------------------------------------------------------- building
@@ -908,15 +1042,13 @@ export class Game {
     const type = BUILDING_TYPES[typeKey];
     const site = planBuilding(type, x, z, this.terrain);
     if (!site.valid) return { ok: false, reason: site.reason };
-    for (const b of this.buildings) {
-      if (Math.hypot(b.x - x, b.z - z) < b.type.radius + type.radius) return { ok: false, reason: 'Too close to another building' };
+    const box = footBox(type.foot, x, z, rot);
+    if (!opts.data) {
+      for (const o of this.footprints()) if (boxesOverlap(box, o, 1)) return { ok: false, reason: 'Too close to something already built' };
+      if (this.roadThrough(box, ROAD_WIDTH / 2)) return { ok: false, reason: 'That is on the road' };
     }
     for (const l of this.lifts) {
       if (Math.hypot(l.a.x - x, l.a.z - z) < type.radius + 9 || Math.hypot(l.b.x - x, l.b.z - z) < type.radius + 9) return { ok: false, reason: 'Too close to a lift station' };
-    }
-    if (type.parking && !opts.data) {
-      if (!this.nearRoad(x, z)) return { ok: false, reason: 'A car park has to sit beside a road' };
-      if (this.runs.some((r) => r.nearest(x, z).dist < r.width * 0.5 + type.radius * 0.7)) return { ok: false, reason: 'Keep the car park off the ski runs' };
     }
     if (!opts.free && type.cost > this.money) return { ok: false, reason: `Not enough money ($${type.cost.toLocaleString()} needed)` };
     const data: BuildingData = opts.data ?? {
@@ -984,6 +1116,8 @@ export class Game {
 
   /** Structures changed: rebuild the navigation graph and tell the views. */
   changed() {
+    this.connectLots();
+    this.traffic.syncLots();
     this.crew.sync();
     this.tickets.sync();
     this.rebuildGraph();
@@ -993,7 +1127,7 @@ export class Game {
 
   private rebuildGraph() {
     this.refreshStates();
-    this.graph.build(this.lifts, this.runs, this.buildings);
+    this.graph.build(this.lifts, this.runs, this.buildings, this.carParks);
     this.updateFairPrice();
     this.findIssues();
   }
@@ -1013,7 +1147,7 @@ export class Game {
       r.closingSoon = false;
     }
     const g = new ResortGraph();
-    g.build(this.lifts, this.runs, this.buildings);
+    g.build(this.lifts, this.runs, this.buildings, this.carParks);
     this.dayGraph = g;
     this.lifts.forEach((l, i) => {
       l.accepting = states[i][0];
@@ -1047,8 +1181,8 @@ export class Game {
       if (p.kind === 'lift') issues.push({ kind: 'lift', id: p.id, text });
       else if (p.id >= 0) issues.push({ kind: 'building', id: p.id, text });
     }
-    for (const b of this.buildings) {
-      if (b.type.parking && b.open && !this.nearRoad(b.x, b.z)) issues.push({ kind: 'building', id: b.id, text: `${b.name}: no road reaches it, so nobody can park here` });
+    for (const l of this.lots) {
+      if (l.open && !l.connected) issues.push({ kind: 'lot', id: l.id, text: `${l.name}: no road reaches its driveways, so nobody can park here` });
     }
     for (const r of this.runs) {
       const nodes = g.nodesOfRun(r.id)!;
@@ -1078,6 +1212,7 @@ export class Game {
       nextId: this.nextId, history: this.history,
       lifts: this.lifts.map((l) => l.toData()), runs: this.runs.map((r) => r.toData()), buildings: this.buildings.map((b) => b.toData()),
       staff: { ...this.staff }, roster: this.roster, weather: this.weather.toData(), roads: this.roads.map((r) => r.toData()), terrain: this.terrain.edits(), buses: this.buses,
+      lots: this.lots.map((l) => l.toData()),
     };
   }
 
@@ -1090,7 +1225,11 @@ export class Game {
     for (const r of data.roads ?? []) g.addRoad(r.pts, { free: true, data: r });
     for (const l of data.lifts) g.addLift(l.type, l.a, l.b, { free: true, data: l });
     for (const r of data.runs) g.addRun(r.pts, r.width, { free: true, data: r });
-    for (const b of data.buildings) g.addBuilding(b.type, b.x, b.z, b.rot, { free: true, data: b });
+    for (const l of data.lots ?? []) g.addLot(l, { free: true, data: l });
+    for (const b of data.buildings) {
+      if (b.type === 'carpark') g.lots.push(migrateCarPark(g, b));
+      else if (BUILDING_TYPES[b.type]) g.addBuilding(b.type, b.x, b.z, b.rot, { free: true, data: b });
+    }
     g.money = data.money;
     g.ticketPrice = data.ticketPrice;
     g.time = data.time;
@@ -1112,6 +1251,13 @@ export class Game {
     g.rebuildGraph();
     return g;
   }
+}
+
+/** Saves from before car parks were laid out as lots: turn the old square pad into a lot facing its road. */
+function migrateCarPark(g: Game, b: BuildingData): Lot {
+  const near = nearestOnNetwork(g.roadNetwork, b.x, b.z);
+  const rot = near.dist > 0.5 ? Math.atan2(near.x - b.x, near.z - b.z) : b.rot;
+  return new Lot({ id: b.id, name: b.name, open: b.open, x: b.x, z: b.z, rot, w: 34.6, d: 25.2 });
 }
 
 function corridor(a: Vec2, b: Vec2): Vec2[] {

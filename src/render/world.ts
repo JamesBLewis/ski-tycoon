@@ -1,3 +1,5 @@
+import { Lot, type LotSpec } from '../sim/lots';
+import { disposeLotMesh, lotMesh } from './lots';
 import type { BirdKind, Species } from '../sim/wildlife';
 import { ROAD_WIDTH, type RoadPlan } from '../sim/roads';
 import * as THREE from 'three';
@@ -16,7 +18,7 @@ import type { Terrain } from '../world/terrain';
 import { GroundTexture } from './ground';
 import { MeshBuilder } from './meshkit';
 import {
-  anchorGeometry, birdGeometry, boxGeometry, buildingModel, busGeometry, emuGeometry, kangarooGeometry, wombatGeometry, carGeometry, carrierGeometry, snowmobileGeometry, floodlightGeometry, kickerGeometry, liftStructure, markerGeometry, PAL,
+  anchorGeometry, birdGeometry, lotProps, boxGeometry, buildingModel, busGeometry, emuGeometry, kangarooGeometry, wombatGeometry, carGeometry, carrierGeometry, snowmobileGeometry, floodlightGeometry, kickerGeometry, liftStructure, markerGeometry, PAL,
   patrolGeometry, railGeometry, skierParts, snowcatModel, snowGunGeometry, treeGeometry, villageModel, type Model,
 } from './models';
 import type { PatrolSprite } from '../sim/patrol';
@@ -79,6 +81,8 @@ export class World {
   private structMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
   private glowMat = new THREE.MeshBasicMaterial({ color: 0x33415a });
   private cars: THREE.InstancedMesh | null = null;
+  private lotViews = new Map<number, THREE.Mesh>();
+  private lotPreview: THREE.Mesh | null = null;
   private roadCars!: THREE.InstancedMesh;
   private roadBuses!: THREE.InstancedMesh;
   private sleds!: THREE.InstancedMesh;
@@ -455,36 +459,25 @@ export class World {
       g.rotation.y = b.rot;
     }
 
-    // Parked cars: every bay gets one, shuffled, and only as many as there are guests are drawn.
+    // Car parks: each one painted to fit its size (and draped over the ground as it now lies).
+    for (const mesh of this.lotViews.values()) disposeLotMesh(mesh);
+    this.lotViews.clear();
+    for (const lot of game.lots) {
+      const mesh = lotMesh(lot, (x, z) => this.terrain.heightAt(x, z));
+      this.scene.add(mesh);
+      this.lotViews.set(lot.id, mesh);
+      this.addModel(this.structures, lotProps(lot, (x, z) => this.terrain.heightAt(x, z)));
+    }
+
+    // Parked cars: one instance per bay, drawn only where traffic says a car is standing.
     if (this.cars) {
       this.scene.remove(this.cars);
       this.cars.dispose();
       this.cars = null;
     }
-    const lots = game.buildings.filter((b) => b.type.parking > 0);
-    if (lots.length) {
-      const bays: { x: number; y: number; z: number; rot: number; key: number }[] = [];
-      for (const b of lots) {
-        const c = Math.cos(b.rot), s = Math.sin(b.rot);
-        for (let i = 0; i < 9; i++) {
-          for (const row of [-1, 1]) {
-            const lx = -12 + i * 3, lz = row * 6.4;
-            const key = Math.abs(Math.sin(b.id * 12.9898 + i * 78.233 + row * 37.7) * 43758.5453) % 1;
-            bays.push({ x: b.x + lx * c + lz * s, y: b.y + 0.3, z: b.z - lx * s + lz * c, rot: b.rot + (row > 0 ? Math.PI : 0), key });
-          }
-        }
-      }
-      bays.sort((a, b) => a.key - b.key);
-      const paint = [0xd94a3d, 0xf4f6f8, 0x2f3a4a, 0x3d7dd9, 0xb8c2cc, 0xf2c94c, 0x2f9c95, 0x8a93a0, 0xf4f6f8, 0x4a5261];
-      const m = new THREE.InstancedMesh(carGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), bays.length);
-      bays.forEach((bay, i) => {
-        this.dummy.position.set(bay.x, bay.y, bay.z);
-        this.dummy.rotation.set(0, bay.rot, 0);
-        this.dummy.scale.set(1, 1, 1);
-        this.dummy.updateMatrix();
-        m.setMatrixAt(i, this.dummy.matrix);
-        m.setColorAt(i, this.tmpC.setHex(paint[Math.floor(bay.key * 997) % paint.length]));
-      });
+    const bayCount = game.lots.reduce((n, l) => n + l.bays, 0);
+    if (bayCount) {
+      const m = new THREE.InstancedMesh(carGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), bayCount);
       m.castShadow = true;
       m.frustumCulled = false;
       m.count = 0;
@@ -641,9 +634,27 @@ export class World {
     }
 
     if (this.cars) {
-      let parked = 0;
-      for (const n of this.game.traffic.parked.values()) parked += n;
-      this.cars.count = Math.min(this.cars.instanceMatrix.count, parked);
+      const paint = [0xd94a3d, 0xf4f6f8, 0x2f3a4a, 0x3d7dd9, 0xb8c2cc, 0xf2c94c, 0x2f9c95, 0x8a93a0, 0xf4f6f8, 0x4a5261];
+      const p = { x: 0, z: 0 };
+      let n = 0;
+      for (const lot of this.game.lots) {
+        const bays = this.game.traffic.bays.get(lot.id);
+        if (!bays) continue;
+        for (let i = 0; i < bays.length && n < this.cars.instanceMatrix.count; i++) {
+          if (bays[i] !== 2) continue;
+          lot.bayPos(i, p);
+          this.dummy.position.set(p.x, this.terrain.heightAt(p.x, p.z) + 0.2, p.z);
+          this.dummy.rotation.set(0, lot.rot + lot.layout.bays[i].rot, 0);
+          this.dummy.scale.set(1, 1, 1);
+          this.dummy.updateMatrix();
+          this.cars.setMatrixAt(n, this.dummy.matrix);
+          this.cars.setColorAt(n, this.tmpC.setHex(paint[(lot.id * 7 + i * 13) % paint.length]));
+          n++;
+        }
+      }
+      this.cars.count = n;
+      this.cars.instanceMatrix.needsUpdate = true;
+      if (this.cars.instanceColor) this.cars.instanceColor.needsUpdate = true;
     }
 
     // Chairs and cabins.
@@ -1081,6 +1092,21 @@ export class World {
   clearPreviews() {
     this.previewMesh.visible = false;
     this.ghost.visible = false;
+    this.showLotPreview(null);
+  }
+
+  /** A car park being laid out: painted as it would be, washed green or red. `replaces` hides the one being resized. */
+  showLotPreview(spec: LotSpec | null, valid = true, replaces = -1) {
+    for (const [id, mesh] of this.lotViews) mesh.visible = !spec || id !== replaces;
+    if (this.lotPreview) {
+      disposeLotMesh(this.lotPreview);
+      this.lotPreview = null;
+    }
+    if (!spec) return;
+    const lot = new Lot({ id: -1, name: '', open: true, ...spec });
+    this.lotPreview = lotMesh(lot, (x, z) => this.terrain.heightAt(x, z), valid ? 'rgba(61,220,132,0.28)' : 'rgba(255,93,93,0.45)', 0.4);
+    this.lotPreview.renderOrder = 3;
+    this.scene.add(this.lotPreview);
   }
 
   /** Flat rings on the snow, used to highlight selections and snap targets. */

@@ -3,7 +3,8 @@ import { buildDemo, DEMO_SEED } from '../src/sim/demo';
 import { Game } from '../src/sim/game';
 import { LIFT_TYPES, LIFT_UPGRADES } from '../src/sim/lifts';
 import { BUS_CAPACITY, planRoad } from '../src/sim/roads';
-import { LOT_BAYS } from '../src/sim/traffic';
+import { CAR_SEATS } from '../src/sim/traffic';
+import { lotFromRoad } from '../src/sim/snap';
 import { St } from '../src/sim/skiers';
 
 const until = (game: Game, hour: number, day = game.day) => {
@@ -194,12 +195,14 @@ describe('roads and parking', () => {
     buildDemo(game);
     game.money = 1e6;
     expect(game.carParks.length).toBe(2);
+    expect(game.carParks.map((l) => l.bays)).toEqual([18, 18]);
     expect(game.arrivalCapacity).toBe(BUS_CAPACITY + 180);
 
     // Nowhere to park away from a road.
     const spot = { x: -330, z: 430 };
     expect(game.nearRoad(spot.x, spot.z)).toBe(false);
-    expect(game.addBuilding('carpark', spot.x, spot.z, 0).ok).toBe(false);
+    expect(lotFromRoad(game.roadNetwork, spot, { x: spot.x + 40, z: spot.z - 20 })).toBeNull();
+    expect(game.addLot({ x: spot.x, z: spot.z, rot: 0, w: 41, d: 19.8 }).ok).toBe(false);
     // A road must branch off the network, and cannot go straight up a steep face.
     expect(planRoad([{ x: -330, z: 300 }, { x: -330, z: 200 }], game.terrain, game.roadNetwork).valid).toBe(false);
     const start = { x: -330, z: 557 };
@@ -213,10 +216,24 @@ describe('roads and parking', () => {
     const road = game.addRoad(pts!);
     expect(road.ok).toBe(true);
     expect(game.money).toBeLessThan(before);
-    const end = pts![2];
-    const lot = game.addBuilding('carpark', end.x + 26, end.z, 0);
-    expect(lot.ok).toBe(true);
-    expect(game.arrivalCapacity).toBe(BUS_CAPACITY + 270);
+    // Lay a car park along the new road, off its last stretch.
+    let lot: ReturnType<typeof game.addLot> | null = null;
+    const r = road.item!.samples;
+    for (let i = r.length - 4; i > 4 && !lot?.ok; i -= 2) {
+      for (const side of [1, -1]) {
+        const p = r[i], q = r[i - 3];
+        const tx = (p.x - q.x) / Math.hypot(p.x - q.x, p.z - q.z), tz = (p.z - q.z) / Math.hypot(p.x - q.x, p.z - q.z);
+        const a = { x: p.x - tz * side * 8, z: p.z + tx * side * 8 };
+        const spec = lotFromRoad(game.roadNetwork, a, { x: a.x - tx * 41 - tz * side * 20, z: a.z - tz * 41 + tx * side * 20 });
+        if (!spec) continue;
+        lot = game.addLot(spec);
+        if (lot.ok) break;
+      }
+    }
+    expect(lot?.ok).toBe(true);
+    const extra = lot!.item!.bays * CAR_SEATS;
+    expect(extra).toBeGreaterThan(40);
+    expect(game.arrivalCapacity).toBe(BUS_CAPACITY + 180 + extra);
 
     // Guests drive up, ski, and go home to their cars.
     until(game, 12);
@@ -228,10 +245,11 @@ describe('roads and parking', () => {
     // Roads survive a save, and a car park that loses its road stops counting.
     const again = Game.fromSave(JSON.parse(JSON.stringify(game.toSave())));
     expect(again.roads.length).toBe(1);
-    expect(again.arrivalCapacity).toBe(BUS_CAPACITY + 270);
+    expect(again.lots.length).toBe(3);
+    expect(again.arrivalCapacity).toBe(BUS_CAPACITY + 180 + extra);
     game.removeRoad(road.item!.id);
     expect(game.arrivalCapacity).toBe(BUS_CAPACITY + 180);
-    expect(game.issues.some((i) => i.kind === 'building' && i.id === lot.item!.id)).toBe(true);
+    expect(game.issues.some((i) => i.kind === 'lot' && i.id === lot!.item!.id)).toBe(true);
   });
 });
 
@@ -358,12 +376,12 @@ describe('staff, tickets and traffic', () => {
         if (v.kind === 'bus') sawBus = true;
         else sawCar = true;
       }
-      for (const n of game.traffic.parked.values()) maxParked = Math.max(maxParked, n);
+      for (const l of game.lots) maxParked = Math.max(maxParked, game.traffic.parkedIn(l.id) - l.bays);
     }
     expect(sawBus && sawCar).toBe(true);
     expect(peakVehicles).toBeGreaterThan(3);
     expect(peakVehicles).toBeLessThan(40);
-    expect(maxParked).toBeLessThanOrEqual(LOT_BAYS);
+    expect(maxParked).toBeLessThanOrEqual(0);
     expect(game.skiers.count).toBeGreaterThan(150);
     // Every ticket was sold over a counter, and the kiosks by the car parks took their share.
     const sold = game.tickets.desks.reduce((n, d) => n + d.soldToday, 0);
@@ -374,7 +392,7 @@ describe('staff, tickets and traffic', () => {
     // By the small hours every car has gone home.
     until(game, 4, 2);
     expect(game.traffic.vehicles.length).toBe(0);
-    expect([...game.traffic.parked.values()].reduce((a, b) => a + b, 0)).toBe(0);
+    expect(game.traffic.parkedTotal).toBe(0);
   });
 
   it('jams when one small car park has to take everybody', () => {
@@ -384,10 +402,10 @@ describe('staff, tickets and traffic', () => {
     buildDemo(busy);
     // No buses, and one of the two car parks shut: every guest drives to the same gate.
     busy.setBuses(0);
-    busy.setBuildingOpen(busy.carParks[1].id, false);
+    busy.setLotOpen(busy.carParks[1].id, false);
     until(quiet, 10.5);
     until(busy, 10.5);
-    expect(busy.arrivalCapacity).toBe(90);
+    expect(busy.arrivalCapacity).toBe(busy.carParks[0].bays * CAR_SEATS);
     expect(busy.skiers.count).toBeLessThanOrEqual(90);
     expect(quiet.skiers.count).toBeGreaterThan(busy.skiers.count);
     // Eighteen cars all arriving at one gate back up down the road.

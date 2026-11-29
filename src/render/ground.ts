@@ -1,4 +1,5 @@
-import { nearestOnNetwork, PARKING_REACH, ROAD_WIDTH } from '../sim/roads';
+import { SIDE_LANE } from '../sim/lots';
+import { ROAD_WIDTH } from '../sim/roads';
 import * as THREE from 'three';
 import { DEG } from '../core/rng';
 import { LINK_RADIUS, slopeClass, VILLAGE, VILLAGE_RADIUS, WORLD_SIZE } from '../config';
@@ -141,11 +142,18 @@ export class GroundTexture {
     ctx.setLineDash([5 * k, 7 * k]);
     for (const r of this.game.roads) road(r.samples.map((p) => [p.x, p.z] as [number, number]), 0.7, '#cfd6e0');
     ctx.setLineDash([]);
-    // Footpaths from each car park to its road.
-    for (const b of this.game.buildings) {
-      if (!b.type.parking) continue;
-      const near = nearestOnNetwork(this.game.roadNetwork, b.x, b.z);
-      if (near.dist < PARKING_REACH) road([[b.x, b.z], [near.x, near.z]], 8, '#5d6573');
+    // Car parks: a ploughed apron round each one, and the two driveways out to its road.
+    for (const l of this.game.lots) {
+      ctx.save();
+      ctx.translate(this.px(l.x), this.px(l.z));
+      ctx.rotate(-l.rot);
+      ctx.fillStyle = '#e3e9f2';
+      ctx.fillRect((-l.w / 2 - 3) * k, (-l.d / 2 - 3) * k, (l.w + 6) * k, (l.d + 6) * k);
+      ctx.restore();
+      if (!l.connected) continue;
+      const e = l.entry(), x = l.exit();
+      road([[l.inAccess.x, l.inAccess.z], [e.x, e.z]], SIDE_LANE, '#5d6573');
+      road([[l.outAccess.x, l.outAccess.z], [x.x, x.z]], SIDE_LANE, '#5d6573');
     }
 
     if (this.showSlope) {

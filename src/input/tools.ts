@@ -5,13 +5,16 @@ import { BUILDING_TYPES, planBuilding, siteHeight } from '../sim/buildings';
 import type { Game } from '../sim/game';
 import { LIFT_TYPES, planLift, type LiftPlan } from '../sim/lifts';
 import { nearestOnNetwork, planRoad, ROAD_MAX_GRADE, ROAD_SNAP, ROAD_WIDTH } from '../sim/roads';
+import { insideLot, type LotSpec } from '../sim/lots';
+import { lotFromRoad, resizeLot, snapStructure } from '../sim/snap';
+import { CAR_SEATS } from '../sim/traffic';
 import { newRunSample, planRun, runCost, RUN_DEFAULT_WIDTH, RUN_MAX_WIDTH, RUN_MIN_WIDTH, type RunPlan } from '../sim/runs';
 import type { Ring, World } from '../render/world';
 import type { CameraRig } from './camera';
 
-export type ToolKind = 'select' | 'lift' | 'run' | 'road' | 'building' | 'bulldoze' | 'terrain';
+export type ToolKind = 'select' | 'lift' | 'run' | 'road' | 'building' | 'lot' | 'bulldoze' | 'terrain';
 export interface Selection {
-  kind: 'lift' | 'run' | 'building' | 'skier' | 'road';
+  kind: 'lift' | 'run' | 'building' | 'skier' | 'road' | 'lot';
   id: number;
 }
 export interface Chip {
@@ -39,6 +42,8 @@ export class Tools {
   confirmLabel = 'Build';
   runWidth = RUN_DEFAULT_WIDTH;
   sculptMode: SculptMode = 'level';
+  /** Line new buildings up with roads and their neighbours. */
+  snap = true;
   private brush: Vec2 | null = null;
   onChange: () => void = () => {};
 
@@ -51,6 +56,14 @@ export class Tools {
   private bPos: Vec2 | null = null;
   private bRot = 0;
   private bPinned = false;
+  /** Where the building actually goes once snapped, and what it snapped to. */
+  private bPlaced: { x: number; z: number; rot: number; to: 'road' | 'structure' | null } | null = null;
+  private lotA: Vec2 | null = null;
+  private lotB: Vec2 | null = null;
+  private lotPinned = false;
+  /** Resizing an existing car park rather than laying out a new one. */
+  lotEditId = -1;
+  private lotSpec: LotSpec | null = null;
   private doomed: Selection | null = null;
 
   constructor(private game: Game, private world: World, private rig: CameraRig, private dom: HTMLElement) {
@@ -61,7 +74,7 @@ export class Tools {
   get active(): boolean { return this.kind !== 'select'; }
   get canUndo(): boolean { return (this.kind === 'run' || this.kind === 'road') && this.runPts.length > 0; }
   get hasDraft(): boolean {
-    return !!(this.liftA || this.runPts.length || this.bPos || this.doomed);
+    return !!(this.liftA || this.runPts.length || this.bPos || this.doomed || this.lotA || this.lotB);
   }
 
   setTool(kind: ToolKind, sub?: string) {
@@ -83,6 +96,11 @@ export class Tools {
     this.runPlan = null;
     this.bPos = null;
     this.bPinned = false;
+    this.bPlaced = null;
+    this.lotA = this.lotB = null;
+    this.lotPinned = false;
+    this.lotEditId = -1;
+    this.lotSpec = null;
     this.doomed = null;
     this.brush = null;
     this.world.clearPreviews();
@@ -101,7 +119,8 @@ export class Tools {
   validate() {
     const s = this.selection, g = this.game;
     if (!s) return;
-    const gone = (s.kind === 'lift' && !g.liftById(s.id)) || (s.kind === 'run' && !g.runById(s.id)) || (s.kind === 'building' && !g.buildingById(s.id));
+    const gone = (s.kind === 'lift' && !g.liftById(s.id)) || (s.kind === 'run' && !g.runById(s.id)) || (s.kind === 'building' && !g.buildingById(s.id))
+      || (s.kind === 'lot' && !g.lotById(s.id));
     if (gone) this.select(null);
     else this.updateRings();
   }
@@ -116,6 +135,9 @@ export class Tools {
     } else if (s?.kind === 'building') {
       const b = g.buildingById(s.id);
       if (b) rings.push({ x: b.x, z: b.z, r: b.type.radius + 4, color });
+    } else if (s?.kind === 'lot') {
+      const l = g.lotById(s.id);
+      if (l) rings.push({ x: l.x, z: l.z, r: Math.hypot(l.w, l.d) / 2 + 3, color });
     } else if (s?.kind === 'run' && this.doomed) {
       const r = g.runById(s.id);
       if (r) rings.push({ x: r.plan.x[0], z: r.plan.z[0], r: 10, color }, { x: r.plan.x[r.plan.n - 1], z: r.plan.z[r.plan.n - 1], r: 10, color });
@@ -172,7 +194,32 @@ export class Tools {
         this.bPinned = true;
         break;
       }
+      case 'lot': {
+        if (!p) break;
+        if (this.lotEditId >= 0 || this.lotA) {
+          this.lotB = { x: p.x, z: p.z };
+          this.lotPinned = true;
+        } else if (lotFromRoad(this.game.roadNetwork, p, p)) {
+          this.lotA = { x: p.x, z: p.z };
+          this.lotB = null;
+        } else {
+          this.game.toast('Start a car park beside a road: its way in and way out open onto it', 'bad');
+        }
+        break;
+      }
     }
+    this.refresh();
+  }
+
+  /** Grow or shrink a car park that is already built. */
+  resizeLot(id: number) {
+    this.setTool('lot');
+    this.lotEditId = id;
+    this.refresh();
+  }
+
+  setSnap(on: boolean) {
+    this.snap = on;
     this.refresh();
   }
 
@@ -194,6 +241,9 @@ export class Tools {
     } else if (this.kind === 'building') {
       if (this.bPinned) return;
       this.bPos = { x: p.x, z: p.z };
+    } else if (this.kind === 'lot') {
+      if (this.lotPinned || (!this.lotA && this.lotEditId < 0)) return;
+      this.lotB = { x: p.x, z: p.z };
     }
     this.refresh();
   }
@@ -282,6 +332,7 @@ export class Tools {
     }
     if (liftHit >= 0) return { kind: 'lift', id: liftHit };
     if (!p) return null;
+    for (const l of g.lots) if (insideLot(l, p.x, p.z)) return { kind: 'lot', id: l.id };
     for (const b of g.buildings) {
       if (Math.hypot(b.x - p.x, b.z - p.z) < b.type.radius + 2) return { kind: 'building', id: b.id };
     }
@@ -323,8 +374,9 @@ export class Tools {
     }
   }
 
+  /** Turn the building: by quarter turns when it is snapped to something, eighths when free. */
   rotate() {
-    this.bRot += Math.PI / 4;
+    this.bRot += this.bPlaced?.to ? Math.PI / 2 : Math.PI / 4;
     this.refresh();
   }
 
@@ -351,8 +403,20 @@ export class Tools {
       if (res.ok) g.toast('The road is open. Car parks can go alongside it.', 'good');
       else g.toast(res.reason, 'bad');
       if (res.ok) this.reset();
-    } else if (this.kind === 'building' && this.bPos) {
-      const res = g.addBuilding(this.buildingType, this.bPos.x, this.bPos.z, this.bRot);
+    } else if (this.kind === 'lot' && this.lotSpec) {
+      const editing = this.lotEditId;
+      const res = editing >= 0 ? g.resizeLot(editing, this.lotSpec) : g.addLot(this.lotSpec);
+      if (res.ok) g.toast(editing >= 0 ? `${res.item!.name} now has ${res.item!.bays} bays` : `${res.item!.name} is open: ${res.item!.bays} bays`, 'good');
+      else g.toast(res.reason, 'bad');
+      if (res.ok) {
+        this.reset();
+        if (editing >= 0) {
+          this.setTool('select');
+          this.select({ kind: 'lot', id: editing });
+        }
+      }
+    } else if (this.kind === 'building' && this.bPos && this.bPlaced) {
+      const res = g.addBuilding(this.buildingType, this.bPlaced.x, this.bPlaced.z, this.bPlaced.rot);
       if (res.ok) g.toast(`${res.item!.name} is open`, 'good');
       else g.toast(res.reason, 'bad');
       if (res.ok) this.reset();
@@ -363,6 +427,7 @@ export class Tools {
       else if (d.kind === 'run') g.removeRun(d.id);
       else if (d.kind === 'building') g.removeBuilding(d.id);
       else if (d.kind === 'road') g.removeRoad(d.id);
+      else if (d.kind === 'lot') g.removeLot(d.id);
       this.updateRings();
     }
     this.world.ground.setBuildZones(this.kind === 'lift' || this.kind === 'run');
@@ -375,6 +440,7 @@ export class Tools {
     if (sel.kind === 'lift') g.removeLift(sel.id);
     else if (sel.kind === 'run') g.removeRun(sel.id);
     else if (sel.kind === 'building') g.removeBuilding(sel.id);
+    else if (sel.kind === 'lot') g.removeLot(sel.id);
   }
 
   // ---------------------------------------------------------------- preview
@@ -398,11 +464,13 @@ export class Tools {
       w.setRings(b ? [{ x: b.x, z: b.z, r: SCULPT_RADIUS, color: g.terrainLocked(b.x, b.z) ? 0xff5d5d : 0x3ddc84 }] : []);
     }
     else if (this.kind === 'building') this.refreshBuilding();
+    else if (this.kind === 'lot') this.refreshLot();
     else if (this.kind === 'bulldoze') {
       const d = this.doomed;
-      if (!d) this.status = 'Tap a lift, run, building or road to demolish it';
+      if (!d) this.status = 'Tap a lift, run, building, car park or road to demolish it';
       else {
-        const name = d.kind === 'road' ? 'this road' : d.kind === 'lift' ? g.liftById(d.id)?.name : d.kind === 'run' ? g.runById(d.id)?.name : g.buildingById(d.id)?.name;
+        const name = d.kind === 'road' ? 'this road' : d.kind === 'lift' ? g.liftById(d.id)?.name : d.kind === 'run' ? g.runById(d.id)?.name
+          : d.kind === 'lot' ? g.lotById(d.id)?.name : g.buildingById(d.id)?.name;
         this.status = `Demolish ${name}? You get 30% of its cost back.`;
         this.canConfirm = true;
         this.confirmLabel = 'Demolish';
@@ -410,6 +478,7 @@ export class Tools {
     }
     if (this.kind !== 'lift' && this.kind !== 'run' && this.kind !== 'road') w.showLiftPreview(null);
     if (this.kind !== 'building') w.showBuildingGhost(null);
+    if (this.kind !== 'lot') w.showLotPreview(null);
     if (this.cost > g.money && !this.problem && this.cost > 0) {
       this.problem = `Not enough money (${money(this.cost)} needed)`;
       this.canConfirm = false;
@@ -520,22 +589,54 @@ export class Tools {
     this.cost = type.cost;
     if (!this.bPos) {
       this.status = `${type.name}: tap where to build it`;
+      this.bPlaced = null;
       w.showBuildingGhost(null);
       return;
     }
-    const site = planBuilding(type, this.bPos.x, this.bPos.z, g.terrain);
+    const placed = this.snap
+      ? snapStructure(type.foot, this.bPos.x, this.bPos.z, this.bRot, g.roadNetwork, g.footprints())
+      : { x: this.bPos.x, z: this.bPos.z, rot: this.bRot, to: null };
+    this.bPlaced = placed;
+    const site = planBuilding(type, placed.x, placed.z, g.terrain);
     this.status = `${type.name} · ${type.blurb}`;
     this.problem = site.valid ? '' : site.reason;
-    if (type.parking) {
-      const road = g.nearRoad(this.bPos.x, this.bPos.z);
-      this.chips.push(road ? { text: 'Beside a road', ok: true } : { text: 'No road here', ok: false });
-      if (site.valid && !road) {
-        site.valid = false;
-        this.problem = 'A car park has to sit beside a road';
-      }
-    }
+    if (placed.to) this.chips.push({ text: placed.to === 'road' ? 'Lined up with the road' : 'Lined up with its neighbour', ok: true });
     this.canConfirm = site.valid && this.bPinned;
-    w.showBuildingGhost(type.key, this.bPos.x, siteHeight(g.terrain, this.bPos.x, this.bPos.z, type.radius), this.bPos.z, this.bRot, site.valid);
+    w.showBuildingGhost(type.key, placed.x, siteHeight(g.terrain, placed.x, placed.z, type.radius), placed.z, placed.rot, site.valid);
+  }
+
+  private refreshLot() {
+    const g = this.game, w = this.world;
+    this.confirmLabel = this.lotEditId >= 0 ? 'Resize' : 'Build';
+    const editing = g.lotById(this.lotEditId);
+    if (!editing && !this.lotA) {
+      this.status = 'Car park: tap beside a road where one front corner should go';
+      this.lotSpec = null;
+      w.showLotPreview(null);
+      return;
+    }
+    if (editing && !this.lotB) {
+      this.status = `${editing.name}: tap where the far corner should go. The bays repaint to fit.`;
+      this.lotSpec = null;
+      w.showLotPreview(null);
+      return;
+    }
+    const spec = editing ? resizeLot(editing, this.lotB!) : lotFromRoad(g.roadNetwork, this.lotA!, this.lotB ?? this.lotA!);
+    this.lotSpec = spec;
+    if (!spec) {
+      w.showLotPreview(null);
+      return;
+    }
+    const plan = g.planLot(spec, editing ? editing.id : -1);
+    const metres = `${Math.round(spec.w * M_PER_UNIT)} × ${Math.round(spec.d * M_PER_UNIT)} m`;
+    this.status = `Car park · ${plan.bays} bays · room for ${plan.bays * CAR_SEATS} guests · ${metres}`;
+    if (!this.lotPinned) this.status += ' · tap the far corner';
+    if (editing) this.status += ` (was ${editing.bays} bays)`;
+    this.chips.push({ text: 'Way in and way out onto the road', ok: !/road/.test(plan.reason) });
+    this.cost = plan.cost;
+    this.problem = plan.valid ? '' : plan.reason;
+    this.canConfirm = plan.valid && this.lotPinned;
+    w.showLotPreview(spec, plan.valid, editing ? editing.id : -1);
   }
 }
 

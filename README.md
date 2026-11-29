@@ -10,7 +10,7 @@ to the snow, staff the place, and watch skiers and snowboarders ride it. Built w
 | | |
 |---|---|
 | ![First buses of the morning and the queue for tickets](docs/village.jpg) | ![Snowcats grooming floodlit runs at night](docs/night.jpg) |
-| ![A chairlift base station: scan gates, loading area, queue maze](docs/station.jpg) | ![A car park with its ticket kiosk beside the valley road](docs/parking.jpg) |
+| ![A chairlift base station: scan gates, loading area, queue maze](docs/station.jpg) | ![A car park beside the valley road: painted bays, a way in and a way out, and a ticket kiosk](docs/parking.jpg) |
 
 ## Run it locally
 
@@ -42,8 +42,10 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
 5. **Staff** (Mountain panel): every lift, ticket window, lodge and hut needs an operator. They ride out by snowmobile
    before first chair, and nothing opens until its operator arrives. Groomers drive the snowcats at night, mechanics fix
    breakdowns, patrol rescues the injured.
-6. **Getting here** (Mountain panel): guests come by shuttle bus or by car. Car parks have to sit beside a road; draw new
-   roads with **Build → Road**. Everyone buys a ticket at a ticket window first, so put a kiosk wherever guests arrive.
+6. **Getting here** (Mountain panel): guests come by shuttle bus or by car. **Build → Car Park**: tap beside a road, then
+   tap the far corner; the bays, aisles, way in and way out lay themselves out to fit, and **Resize** repaints them.
+   Draw new roads with **Build → Road**. Everyone buys a ticket at a ticket window first, so put a kiosk wherever guests arrive.
+   Buildings snap to roads (facing them) and square up to their neighbours; turn **Snap** off to place them freely.
 7. Tap a lift for its hours, comfort score and **upgrades**. Tap a run for its snow, grooming and upgrades
    (snowmaking, floodlights, winch anchor, terrain park).
 8. Tap a guest to read their thoughts. The **Guests** panel shows the most common ones, which tell you what to fix.
@@ -84,10 +86,12 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
   fall on runs that are too hard, eat, and go home.
 - **Wildlife**: wombats potter across the runs without a care, mobs of kangaroos and pairs of emus graze the lower
   slopes and bolt when skiers get close, and cockatoos and rosellas wheel over the trees until dusk. Guests love spotting them.
-- **Getting there**: shuttle buses and cars drive the road network and queue behind one another. Car parks need a
-  road, hold eighteen cars, and one gate serving everybody will jam. A car park away from the village is a second base area.
+- **Getting there**: shuttle buses and cars drive the road network and queue behind one another. A car park is cleared,
+  sealed ground beside a road, painted with as many bays as fit. Cars come in one driveway, drive the one-way lanes to their
+  own bay and leave by the other; each one blocks the aisle while it swings in, so one car park serving everybody backs up
+  onto the road. A car park away from the village is a second base area.
 - **Staff**: operators (with snowmobiles and staff bases), groomers, lift mechanics and ski patrol.
-- **Buildings**: lodge, café, cocoa hut, toilets (free, or not: your call), lookout, ticket kiosk, staff base, car park.
+- **Buildings**: lodge, café, cocoa hut, toilets (free, or not: your call), lookout, ticket kiosk, staff base; all of them snap to roads and to each other.
 - **Economy**: construction, lift running costs, wages, power, upkeep, the bus contract; lift tickets, food and
   toilet takings; a resort rating that drives demand; ten goals with cash rewards.
 - **Day and night**: moving sun, dusk, glowing windows and floodlit pistes, and a clock that fast-forwards when the
@@ -114,6 +118,8 @@ src/
     skiers.ts        Guest state machine and decisions
     buildings.ts     Building types and placement
     roads.ts         Road planning and the valley road
+    lots.ts          Car parks: bay layout, entrance and exit paths
+    snap.ts          Snapping structures to roads and to each other
     traffic.ts       Buses and cars: routing, car-following, parking
     tickets.ts       Ticket windows and their queues
     crew.ts          Operators and their snowmobiles
