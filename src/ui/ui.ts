@@ -1,3 +1,5 @@
+import { MAX_GUESTS } from '../config';
+import { BUS_CAPACITY, ROAD_COST_PER_UNIT } from '../sim/roads';
 import { DIFF_NAMES, M_PER_UNIT, SKILL_NAMES } from '../config';
 import { BUILDING_ORDER, BUILDING_TYPES } from '../sim/buildings';
 import type { Game } from '../sim/game';
@@ -222,7 +224,10 @@ export class UI {
         const bt = BUILDING_TYPES[k];
         return h(`button.option${t.kind === 'building' && t.buildingType === k ? '.on' : ''}`, { onclick: () => this.pickType('building', k) },
           h('b', bt.name), h('em', $(bt.cost)), h('span', bt.blurb));
-      })));
+      }), h(`button.option${t.kind === 'road' ? '.on' : ''}`, { onclick: () => {
+        if (matchMedia('(max-width: 760px)').matches) this.submenu = 'none';
+        t.setTool('road');
+      } }, h('b', 'Road'), h('em', `${$(ROAD_COST_PER_UNIT * 50)}/100 m`), h('span', 'Branch off the valley road to reach new car parks and base areas.'))));
     }
 
     const tool = (name: string, label: string, on: boolean, fn: () => void, cls = '') =>
@@ -237,9 +242,9 @@ export class UI {
         this.submenu = 'none';
         t.setTool('run');
       }),
-      tool('build', 'Build', t.kind === 'building', () => {
+      tool('build', 'Build', t.kind === 'building' || t.kind === 'road', () => {
         this.submenu = 'building';
-        if (t.kind === 'building') this.renderDock();
+        if (t.kind === 'building' || t.kind === 'road') this.renderDock();
         else t.setTool('building', t.buildingType);
       }),
       tool('bulldoze', 'Demolish', t.kind === 'bulldoze', () => {
@@ -479,7 +484,12 @@ export class UI {
             } }), val),
             h('div.hint', `Guests grumble above ${$(b.type.price * 1.6)}.`));
         }
-        body.append(h('h3', 'Today'), kv([
+        body.append(...issues('building', b.id), h('h3', 'Today'), kv(b.type.parking ? [
+          ['Room for', () => `${b.type.parking} guests`],
+          ['Cars parked', () => `${Math.min(18, Math.ceil(g.skiers.pool.reduce((n, s) => n + (s.alive && s.homeLot === b.id ? 1 : 0), 0) / 5))} / 18`],
+          ['Road', () => (g.nearRoad(b.x, b.z) ? 'Connected' : 'None: nobody can reach it')],
+          ['Upkeep', () => `${$(b.type.upkeep)}/hr`],
+        ] : [
           ['Guests inside', () => `${b.occupants} / ${b.type.capacity}`],
           ['Visits', () => `${b.visitsToday}`],
           ['Income', () => $(b.incomeToday)],
@@ -633,8 +643,23 @@ export class UI {
         const thin = g.runs.filter((r) => r.depth < THIN_COVER).length;
         snowNote.textContent = `Natural base ${Math.round(g.weather.base)} cm (lower runs hold less). ${thin ? `${thin} run${thin > 1 ? 's have' : ' has'} thin cover. ` : ''}${guns ? `Snow guns on ${guns} run${guns > 1 ? 's' : ''}${g.snowmakingOn ? ', running now.' : ', waiting for a cold night.'}` : 'No runs have snowmaking yet.'}`;
       });
+      const arriveNote = h('div.hint');
+      this.panelLive.push(() => {
+        const spare = Math.min(g.arrivalCapacity, MAX_GUESTS) - g.guestDemand;
+        arriveNote.textContent = spare < 0 ? `${-spare} more guests would come if they could park. Build a car park beside a road.`
+          : g.arrivalCapacity >= MAX_GUESTS ? 'The valley road cannot bring any more guests than this.'
+            : 'There is room for everyone who wants to come.';
+      });
       body.append(head('Mountain', now),
         h('h3', 'Forecast'), days, snowNote,
+        h('h3', 'Getting here'),
+        kv([
+          ['Shuttle buses', () => `${BUS_CAPACITY} guests`],
+          ['Car parks', () => `${g.carParks.length} · ${g.arrivalCapacity - BUS_CAPACITY} guests`],
+          ['Room for', () => `${Math.min(g.arrivalCapacity, MAX_GUESTS)} guests`],
+          ['Would like to come', () => `${g.guestDemand} guests`],
+        ]),
+        arriveNote,
         h('h3', 'Staff'), staffRow('groomers'), groomNote, staffRow('mechanics'), staffRow('patrol'), patrolNote);
     } else if (this.panel === 'menu') {
       body.classList.add('menu');

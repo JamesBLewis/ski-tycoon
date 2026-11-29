@@ -1,3 +1,4 @@
+import { nearestOnNetwork, PARKING_REACH, ROAD_WIDTH } from '../sim/roads';
 import * as THREE from 'three';
 import { DEG } from '../core/rng';
 import { LINK_RADIUS, slopeClass, VILLAGE, VILLAGE_RADIUS, WORLD_SIZE } from '../config';
@@ -131,6 +132,21 @@ export class GroundTexture {
     road([[-58, 536], [10, 536]], 20, '#5d6573');
     road([[BUS_STOP.x, BUS_STOP.z + 4], [BUS_STOP.x, 546]], 9, '#5d6573');
     road([[BUS_STOP.x, BUS_STOP.z - 6], [VILLAGE.x, VILLAGE.z + 20]], 7, 'rgba(196,208,225,0.9)');
+    // Built roads: ploughed banks either side of grey tarmac, with a dashed centre line.
+    for (const r of this.game.roads) {
+      const line = r.samples.map((p) => [p.x, p.z] as [number, number]);
+      road(line, ROAD_WIDTH + 5, '#e3e9f2');
+      road(line, ROAD_WIDTH, '#5d6573');
+    }
+    ctx.setLineDash([5 * k, 7 * k]);
+    for (const r of this.game.roads) road(r.samples.map((p) => [p.x, p.z] as [number, number]), 0.7, '#cfd6e0');
+    ctx.setLineDash([]);
+    // Footpaths from each car park to its road.
+    for (const b of this.game.buildings) {
+      if (!b.type.parking) continue;
+      const near = nearestOnNetwork(this.game.roadNetwork, b.x, b.z);
+      if (near.dist < PARKING_REACH) road([[b.x, b.z], [near.x, near.z]], 8, '#5d6573');
+    }
 
     if (this.showSlope) {
       if (!this.slopeCanvas) this.slopeCanvas = this.buildSlope();

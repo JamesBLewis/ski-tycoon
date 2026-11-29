@@ -32,7 +32,14 @@ export interface GNode {
   out: GEdge[];
   /** Ids of buildings a guest can walk to from here. */
   amenities: number[];
+  /** For a base node that is a car park: its building id. -1 for the village itself. */
+  lotId: number;
 }
+
+/** How far from a car park guests will walk to a lift, or ski in to reach their car. */
+export const LOT_RADIUS = 75;
+/** Car parks this close to the village (or each other) are joined by a footpath. */
+const LOT_WALK = 190;
 
 const TOLS = 4;
 
@@ -44,6 +51,8 @@ const TOLS = 4;
 export class ResortGraph {
   nodes: GNode[] = [];
   village!: GNode;
+  /** Everywhere a guest's day can start and end: the village and each car park. */
+  bases: GNode[] = [];
   /** home[tol][node] = seconds to reach the village using runs of difficulty <= tol. */
   home: Float32Array[] = [];
   /** Like `home`, but without any lift that is about to close: "can I still get home later?" */
@@ -65,7 +74,7 @@ export class ResortGraph {
     this.liftTop.clear();
     this.runNodes.clear();
     const add = (kind: NodeKind, x: number, z: number, liftId = -1, runId = -1, s = 0): GNode => {
-      const n: GNode = { id: this.nodes.length, kind, x, z, liftId, runId, s, out: [], amenities: [] };
+      const n: GNode = { id: this.nodes.length, kind, x, z, liftId, runId, s, out: [], amenities: [], lotId: -1 };
       this.nodes.push(n);
       return n;
     };
@@ -76,9 +85,23 @@ export class ResortGraph {
     };
     const dist = (ax: number, az: number, bx: number, bz: number) => Math.hypot(ax - bx, az - bz);
     const walkCost = (a: GNode, b: GNode) => dist(a.x, a.z, b.x, b.z) / 5 + 2;
-    const inVillage = (x: number, z: number) => dist(x, z, VILLAGE.x, VILLAGE.z) < VILLAGE_RADIUS;
 
     this.village = add('village', VILLAGE.x, VILLAGE.z);
+    this.bases = [this.village];
+    for (const b of buildings) {
+      if (!b.type.parking || !b.open) continue;
+      const lot = add('village', b.x, b.z);
+      lot.lotId = b.id;
+      for (const o of this.bases) {
+        if (dist(o.x, o.z, lot.x, lot.z) < LOT_WALK) {
+          link(o, lot, 'walk', walkCost(o, lot));
+          link(lot, o, 'walk', walkCost(lot, o));
+        }
+      }
+      this.bases.push(lot);
+    }
+    const reachOf = (v: GNode) => (v.lotId < 0 ? VILLAGE_RADIUS : LOT_RADIUS);
+    const basesNear = (x: number, z: number) => this.bases.filter((v) => dist(x, z, v.x, v.z) < reachOf(v));
 
     for (const l of lifts) {
       const base = add('liftBase', l.a.x, l.a.z, l.id);
@@ -172,8 +195,8 @@ export class ResortGraph {
         const ob = this.liftBase.get(o.id)!;
         if (dist(top.x, top.z, ob.x, ob.z) < R) link(top, ob, 'walk', walkCost(top, ob));
       }
-      if (inVillage(base.x, base.z)) link(this.village, base, 'walk', walkCost(this.village, base));
-      if (inVillage(top.x, top.z)) link(top, this.village, 'walk', walkCost(top, this.village));
+      for (const v of basesNear(base.x, base.z)) link(v, base, 'walk', walkCost(v, base));
+      for (const v of basesNear(top.x, top.z)) link(top, v, 'walk', walkCost(top, v));
     }
 
     for (const r of runs) {
@@ -189,11 +212,12 @@ export class ResortGraph {
         if (mg.d < R && mg.node.s < o.length - 12) link(end, mg.node, 'walk', walkCost(end, mg.node));
       }
       for (const n of list) {
-        if (!inVillage(n.x, n.z)) continue;
-        link(n, this.village, 'walk', walkCost(n, this.village));
-        for (const l of lifts) {
-          const base = this.liftBase.get(l.id)!;
-          if (inVillage(base.x, base.z)) link(n, base, 'walk', walkCost(n, base));
+        for (const v of basesNear(n.x, n.z)) {
+          link(n, v, 'walk', walkCost(n, v));
+          for (const l of lifts) {
+            const base = this.liftBase.get(l.id)!;
+            if (dist(base.x, base.z, v.x, v.z) < reachOf(v)) link(n, base, 'walk', walkCost(n, base));
+          }
         }
       }
     }
@@ -225,8 +249,9 @@ export class ResortGraph {
     this.homeSafe = [];
     this.food = [];
     for (let tol = 0; tol < TOLS; tol++) {
-      this.home.push(this.dijkstra(rev, [this.village.id], tol, none, none));
-      this.homeSafe.push(closingSoon.size || closingRuns.size ? this.dijkstra(rev, [this.village.id], tol, closingSoon, closingRuns) : this.home[tol]);
+      const homes = this.bases.map((v) => v.id);
+      this.home.push(this.dijkstra(rev, homes, tol, none, none));
+      this.homeSafe.push(closingSoon.size || closingRuns.size ? this.dijkstra(rev, homes, tol, closingSoon, closingRuns) : this.home[tol]);
       const sources = this.nodes.filter((n) => n.amenities.some((id) => foodIds.has(id))).map((n) => n.id);
       this.food.push(this.dijkstra(rev, sources, tol, none, none));
     }
@@ -277,6 +302,11 @@ export class ResortGraph {
       visit(top, 0);
       this.liftAppeal.set(l.id, best);
     }
+  }
+
+  /** The base node for a car park, or the village for -1 (or a car park that has gone). */
+  baseFor(lotId: number): GNode {
+    return this.bases.find((v) => v.lotId === lotId) ?? this.village;
   }
 
   baseOf(liftId: number): GNode | undefined { return this.liftBase.get(liftId); }

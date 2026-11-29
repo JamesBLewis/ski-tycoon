@@ -1,3 +1,4 @@
+import { ROAD_WIDTH, type RoadPlan } from '../sim/roads';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
@@ -14,7 +15,7 @@ import type { Terrain } from '../world/terrain';
 import { GroundTexture } from './ground';
 import { MeshBuilder } from './meshkit';
 import {
-  anchorGeometry, boxGeometry, buildingModel, carrierGeometry, floodlightGeometry, kickerGeometry, liftStructure, markerGeometry, PAL,
+  anchorGeometry, boxGeometry, buildingModel, carGeometry, carrierGeometry, floodlightGeometry, kickerGeometry, liftStructure, markerGeometry, PAL,
   patrolGeometry, railGeometry, skierParts, snowcatModel, snowGunGeometry, treeGeometry, villageModel, type Model,
 } from './models';
 import type { PatrolSprite } from '../sim/patrol';
@@ -76,6 +77,7 @@ export class World {
   private skyTex: THREE.CanvasTexture;
   private structMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
   private glowMat = new THREE.MeshBasicMaterial({ color: 0x33415a });
+  private cars: THREE.InstancedMesh | null = null;
   private liftViews = new Map<number, { lift: Lift; group: THREE.Group; carriers: THREE.InstancedMesh; version: number }>();
   private structures = new THREE.Group();
   private treeMeshes: THREE.InstancedMesh[] = [];
@@ -408,6 +410,43 @@ export class World {
       g.rotation.y = b.rot;
     }
 
+    // Parked cars: every bay gets one, shuffled, and only as many as there are guests are drawn.
+    if (this.cars) {
+      this.scene.remove(this.cars);
+      this.cars.dispose();
+      this.cars = null;
+    }
+    const lots = game.buildings.filter((b) => b.type.parking > 0);
+    if (lots.length) {
+      const bays: { x: number; y: number; z: number; rot: number; key: number }[] = [];
+      for (const b of lots) {
+        const c = Math.cos(b.rot), s = Math.sin(b.rot);
+        for (let i = 0; i < 9; i++) {
+          for (const row of [-1, 1]) {
+            const lx = -12 + i * 3, lz = row * 6.4;
+            const key = Math.abs(Math.sin(b.id * 12.9898 + i * 78.233 + row * 37.7) * 43758.5453) % 1;
+            bays.push({ x: b.x + lx * c + lz * s, y: b.y + 0.3, z: b.z - lx * s + lz * c, rot: b.rot + (row > 0 ? Math.PI : 0), key });
+          }
+        }
+      }
+      bays.sort((a, b) => a.key - b.key);
+      const paint = [0xd94a3d, 0xf4f6f8, 0x2f3a4a, 0x3d7dd9, 0xb8c2cc, 0xf2c94c, 0x2f9c95, 0x8a93a0, 0xf4f6f8, 0x4a5261];
+      const m = new THREE.InstancedMesh(carGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), bays.length);
+      bays.forEach((bay, i) => {
+        this.dummy.position.set(bay.x, bay.y, bay.z);
+        this.dummy.rotation.set(0, bay.rot, 0);
+        this.dummy.scale.set(1, 1, 1);
+        this.dummy.updateMatrix();
+        m.setMatrixAt(i, this.dummy.matrix);
+        m.setColorAt(i, this.tmpC.setHex(paint[Math.floor(bay.key * 997) % paint.length]));
+      });
+      m.castShadow = true;
+      m.frustumCulled = false;
+      m.count = 0;
+      this.cars = m;
+      this.scene.add(m);
+    }
+
     // Piste markers down both edges of every run.
     if (this.markers) {
       this.scene.remove(this.markers);
@@ -553,6 +592,12 @@ export class World {
       for (const i of f.dirty) this.treeMeshes[f.kind[i]].setMatrixAt(this.treeSlot[i], this.zero);
       for (const m of this.treeMeshes) m.instanceMatrix.needsUpdate = true;
       f.dirty.length = 0;
+    }
+
+    if (this.cars) {
+      const lots = this.game.carParks.length * 18;
+      const byCar = this.game.skiers.pool.reduce((n, s) => n + (s.alive && s.homeLot >= 0 ? 1 : 0), 0);
+      this.cars.count = Math.min(this.cars.instanceMatrix.count, lots, Math.ceil(byCar / 5));
     }
 
     // Chairs and cabins.
@@ -866,6 +911,28 @@ export class World {
       b.quad(at(i, 0.82), at(i, 1), at(i + 1, 1), at(i + 1, 0.82), edge);
       b.quad(at(i, -0.82), at(i, 0), at(i + 1, 0), at(i + 1, -0.82), fill);
       b.quad(at(i, 0), at(i, 0.82), at(i + 1, 0.82), at(i + 1, 0), fill);
+    }
+    for (const p of pts) b.cyl(p.x, t.heightAt(p.x, p.z), p.z, 2.2, 5, 6, 0xffcf3f, 0);
+    this.setPreview(b);
+  }
+
+  /** A ribbon along a road being drawn: grey where it works, red from where it gets too steep. */
+  showRoadPreview(plan: RoadPlan | null, pts: Vec2[] = []) {
+    if (!plan) {
+      this.previewMesh.visible = false;
+      return;
+    }
+    const b = new MeshBuilder();
+    const t = this.terrain, s = plan.samples;
+    const at = (i: number, side: number): [number, number, number] => {
+      const a = s[Math.max(0, i - 1)], c = s[Math.min(s.length - 1, i + 1)];
+      const len = Math.hypot(c.x - a.x, c.z - a.z) || 1;
+      const x = s[i].x - ((c.z - a.z) / len) * side, z = s[i].z + ((c.x - a.x) / len) * side;
+      return [x, t.heightAt(x, z) + 1.1, z];
+    };
+    for (let i = 0; i < s.length - 1; i++) {
+      const bad = plan.badFrom >= 0 && i >= plan.badFrom;
+      b.quad(at(i, -ROAD_WIDTH / 2), at(i, ROAD_WIDTH / 2), at(i + 1, ROAD_WIDTH / 2), at(i + 1, -ROAD_WIDTH / 2), bad ? 0xff7d7d : 0x6d7686);
     }
     for (const p of pts) b.cyl(p.x, t.heightAt(p.x, p.z), p.z, 2.2, 5, 6, 0xffcf3f, 0);
     this.setPreview(b);

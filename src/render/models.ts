@@ -124,6 +124,23 @@ export function buildingModel(type: string, accent = 0xd94a3d): Model {
     w.box(0, 2.9, 3.3, 5, 1.3, 0.16, 0xffffff);
     b.cyl(5.6, -2, 2.5, 0.18, 5.6, 5, PAL.woodDark);
     b.box(5.6, 2.6, 2.5, 0.25, 1.1, 2.2, accent);
+  } else if (type === 'carpark') {
+    // A ploughed tarmac pad with painted bays, a pay booth and a pair of lamps.
+    b.box(0, -10, 0, 33, 10.3, 23, 0x59616e, 0x646c79);
+    for (const sz of [-11.7, 11.7]) b.box(0, 0.2, sz, 34, 1, 1.4, PAL.snow);
+    for (const sx of [-16.8, 16.8]) b.box(sx, 0.2, 0, 1.4, 1, 20, PAL.snow);
+    for (let i = 0; i <= 9; i++) {
+      for (const sz of [-6.4, 6.4]) b.box(-13.5 + i * 3, 0.3, sz, 0.14, 0.05, 5.4, 0xdfe5ec);
+    }
+    b.box(13.6, 0.3, -9.2, 2.4, 2.6, 2.4, accent, PAL.snow);
+    w.box(13.6, 1.5, -7.95, 1.3, 0.9, 0.14, 0xffffff);
+    for (const sx of [-15.2, 15.2]) {
+      b.cyl(sx, 0.3, 0, 0.16, 7, 5, PAL.steelDark);
+      b.box(sx - Math.sign(sx) * 0.9, 7.1, 0, 2, 0.22, 0.6, PAL.steelDark);
+      w.box(sx - Math.sign(sx) * 1.3, 6.95, 0, 0.9, 0.16, 0.5, 0xffffff);
+    }
+    b.cyl(-13.6, 0.3, -9.4, 0.14, 3.6, 5, PAL.steelDark);
+    b.box(-13.6, 3.1, -9.4, 1.5, 1.5, 0.14, 0x3d7dd9);
   } else if (type === 'cafe') {
     chalet(m, { sx: 9, sz: 7, wallH: 3.8, roofH: 2.6, chimney: false });
     // A glazed front, a terrace and a pair of parasols.
@@ -205,6 +222,15 @@ export function villageModel(place: (x: number, z: number) => number, cx: number
   m.extra = shed;
   put(0, 0, 0);
   return m;
+}
+
+/** A parked car. Vertex colours are tinted per instance, so the body is white and the glass grey. */
+export function carGeometry(): THREE.BufferGeometry {
+  const b = new MeshBuilder();
+  b.box(0, 0.45, 0, 1.9, 0.85, 4.2, 0xffffff);
+  b.box(0, 1.3, -0.25, 1.7, 0.75, 2.3, 0x596273, 0xe9eef5);
+  for (const sx of [-1, 1]) for (const sz of [-1.3, 1.3]) b.box(sx * 0.9, 0.05, sz, 0.3, 0.75, 0.8, 0x2a2e36);
+  return b.build();
 }
 
 // ---------------------------------------------------------------- lifts

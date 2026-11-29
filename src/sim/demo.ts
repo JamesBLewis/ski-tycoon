@@ -149,6 +149,11 @@ export function buildDemo(game: Game) {
   }
   game.addBuilding('lodge', -34, 398, 0.5, { free: true });
   addNursery(game);
+  // Parking along the valley road, either side of the bus stop.
+  let lots = 0;
+  for (const [x, z] of [[-128, 522], [136, 528], [-176, 528], [184, 534], [-224, 532]]) {
+    if (lots < 2 && game.addBuilding('carpark', x, z, 0, { free: true }).ok) lots++;
+  }
   // A working crew: two snowcats, a mechanic and a patroller. The first steep run gets a winch
   // anchor so the cats can groom it; any other stays a bumps run.
   game.staff = { groomers: 2, mechanics: 1, patrol: 1 };

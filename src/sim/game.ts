@@ -10,6 +10,7 @@ import { ResortGraph } from './graph';
 import { Lift, LIFT_CLOSE_RANGE, LIFT_COLORS, LIFT_OPEN_RANGE, LIFT_TYPES, LIFT_UPGRADES, planLift, type LiftData, type LiftUpgrade } from './lifts';
 import { buildingName, liftName, runName } from './names';
 import { Patrol } from './patrol';
+import { BUS_CAPACITY, MAIN_ROAD, nearestOnNetwork, PARKING_REACH, planRoad, Road, ROAD_WIDTH, type RoadData } from './roads';
 import { MADE_SNOW_MAX, PARK_COST, Run, SNOWMAKING_RATE, WINCH_COST, planRun, runCost, type RunData, type RunUpgrade } from './runs';
 import { CLOSED_COVER, SKY_NAMES, Weather, type WeatherData } from './weather';
 import { SkierSystem, St, type Skier } from './skiers';
@@ -24,7 +25,7 @@ export interface DaySummary {
   rating: number;
 }
 export interface Issue {
-  kind: 'run' | 'lift';
+  kind: 'run' | 'lift' | 'building';
   id: number;
   text: string;
 }
@@ -55,6 +56,7 @@ export interface SaveData {
   buildings: BuildingData[];
   staff?: Staff;
   weather?: WeatherData;
+  roads?: RoadData[];
 }
 
 const TREE_COST = 12;
@@ -134,6 +136,8 @@ export class Game {
   private slowTimer = 0;
   private listeners = new Map<string, Listener[]>();
   private flagged = new Set<number>();
+  private fullDay = 0;
+  roads: Road[] = [];
 
   constructor(readonly seed: number) {
     this.terrain = new Terrain(seed);
@@ -476,8 +480,67 @@ export class Game {
     this.emit('saveable');
   }
 
+  // ---------------------------------------------------------------- roads and parking
+
+  /** Every drivable line on the map: the valley road plus whatever has been built. */
+  get roadNetwork(): Vec2[][] {
+    return [MAIN_ROAD, ...this.roads.map((r) => r.samples)];
+  }
+
+  nearRoad(x: number, z: number, reach = PARKING_REACH): boolean {
+    return nearestOnNetwork(this.roadNetwork, x, z).dist < reach;
+  }
+
+  roadById(id: number) { return this.roads.find((r) => r.id === id); }
+
+  roadTreeCost(samples: Vec2[]): number {
+    return this.forest.countAlong(samples, ROAD_WIDTH * 0.5 + 3) * TREE_COST;
+  }
+
+  addRoad(pts: Vec2[], opts: { free?: boolean; data?: RoadData } = {}): BuildResult<Road> {
+    const plan = planRoad(pts, this.terrain, this.roadNetwork);
+    if (!plan.valid && !opts.data) return { ok: false, reason: plan.reason };
+    const cost = plan.cost + this.roadTreeCost(plan.samples);
+    if (!opts.free && cost > this.money) return { ok: false, reason: `Not enough money ($${cost.toLocaleString()} needed)` };
+    const road = new Road(opts.data ?? { id: this.nextId++, pts });
+    this.forest.clearAlong(road.samples, ROAD_WIDTH * 0.5 + 3);
+    if (!opts.free) this.spend(cost, 'construction');
+    this.roads.push(road);
+    this.changed();
+    return { ok: true, reason: '', item: road };
+  }
+
+  removeRoad(id: number) {
+    const road = this.roadById(id);
+    if (!road) return;
+    this.roads = this.roads.filter((r) => r !== road);
+    this.earn(Math.round(road.cost * REFUND), 'construction');
+    this.changed();
+  }
+
+  /** Car parks that are open and still have a road to them. */
+  get carParks(): Building[] {
+    return this.buildings.filter((b) => b.type.parking > 0 && b.open && this.nearRoad(b.x, b.z));
+  }
+
+  /** How many guests can get to the resort at once: by shuttle bus, plus everyone who can park. */
+  get arrivalCapacity(): number {
+    return BUS_CAPACITY + this.carParks.reduce((sum, b) => sum + b.type.parking, 0);
+  }
+
+  /** Guests who would come today if only they could get here. */
+  turnedBack = 0;
+
   /** How many guests the resort would like to hold right now. */
   get targetGuests(): number {
+    const wanted = this.guestDemand;
+    const room = Math.min(MAX_GUESTS, this.arrivalCapacity);
+    this.turnedBack = Math.max(0, wanted - room);
+    return Math.min(room, wanted);
+  }
+
+  /** Demand for the resort as it stands, before anybody has to find a parking space. */
+  get guestDemand(): number {
     const openLifts = this.lifts.filter((l) => l.open).length;
     if (!openLifts) return 0;
     const open = this.runs.filter((r) => r.closed !== 'snow');
@@ -487,7 +550,7 @@ export class Game {
     const price = clamp(1.5 - 0.6 * ratio, 0.1, 1.25);
     // After dark only the floodlit part of the mountain counts.
     const night = this.dark ? open.filter((r) => r.lit).length / Math.max(1, open.length) : 1;
-    return Math.min(MAX_GUESTS, Math.round(size * popularity * price * this.weather.demand * night));
+    return Math.round(size * popularity * price * this.weather.demand * night);
   }
 
   private spawnGuests(dt: number) {
@@ -497,6 +560,10 @@ export class Game {
     // Guests trickle in from opening, peaking mid-morning.
     const window = h < open + 1 ? 0.55 : h < close - 4.5 ? 1 : 0.5;
     const rate = clamp((target - this.skiers.count) / 22, 0, 3) * window;
+    if (this.turnedBack > 25 && this.skiers.count >= target - 4 && this.fullDay !== this.day) {
+      this.fullDay = this.day;
+      this.toast('Every bus seat and parking space is taken. Build a car park beside a road to let more guests in.', 'info');
+    }
     this.spawnAcc += rate * dt;
     while (this.spawnAcc >= 1) {
       this.spawnAcc -= 1;
@@ -708,6 +775,10 @@ export class Game {
     for (const l of this.lifts) {
       if (Math.hypot(l.a.x - x, l.a.z - z) < type.radius + 9 || Math.hypot(l.b.x - x, l.b.z - z) < type.radius + 9) return { ok: false, reason: 'Too close to a lift station' };
     }
+    if (type.parking && !opts.data) {
+      if (!this.nearRoad(x, z)) return { ok: false, reason: 'A car park has to sit beside a road' };
+      if (this.runs.some((r) => r.nearest(x, z).dist < r.width * 0.5 + type.radius * 0.7)) return { ok: false, reason: 'Keep the car park off the ski runs' };
+    }
     if (!opts.free && type.cost > this.money) return { ok: false, reason: `Not enough money ($${type.cost.toLocaleString()} needed)` };
     const data: BuildingData = opts.data ?? {
       id: this.nextId++, type: typeKey, name: buildingName(typeKey, this.takenNames(), this.rng), x, z, rot, price: type.price, open: true,
@@ -813,8 +884,8 @@ export class Game {
     });
     const issues: Issue[] = [];
     // What can be reached from the village at all?
-    const reach = new Set<number>([g.village.id]);
-    const stack = [g.village];
+    const reach = new Set<number>(g.bases.map((v) => v.id));
+    const stack = [...g.bases];
     while (stack.length) {
       const n = stack.pop()!;
       for (const e of n.out) {
@@ -829,6 +900,9 @@ export class Game {
       if (!l.open) continue;
       if (!reach.has(base.id)) issues.push({ kind: 'lift', id: l.id, text: `${l.name}: guests can't reach the base station` });
       else if (g.home[3][top.id] === Infinity) issues.push({ kind: 'lift', id: l.id, text: `${l.name}: no run leads down from the top` });
+    }
+    for (const b of this.buildings) {
+      if (b.type.parking && b.open && !this.nearRoad(b.x, b.z)) issues.push({ kind: 'building', id: b.id, text: `${b.name}: no road reaches it, so nobody can park here` });
     }
     for (const r of this.runs) {
       const nodes = g.nodesOfRun(r.id)!;
@@ -857,12 +931,13 @@ export class Game {
       ratingEma: Math.round(this.ratingEma), guestsTotal: this.guestsTotal, peakGuests: this.peakGuests, goalIndex: this.goalIndex,
       nextId: this.nextId, history: this.history,
       lifts: this.lifts.map((l) => l.toData()), runs: this.runs.map((r) => r.toData()), buildings: this.buildings.map((b) => b.toData()),
-      staff: { ...this.staff }, weather: this.weather.toData(),
+      staff: { ...this.staff }, weather: this.weather.toData(), roads: this.roads.map((r) => r.toData()),
     };
   }
 
   static fromSave(data: SaveData): Game {
     const g = new Game(data.seed);
+    for (const r of data.roads ?? []) g.addRoad(r.pts, { free: true, data: r });
     for (const l of data.lifts) g.addLift(l.type, l.a, l.b, { free: true, data: l });
     for (const r of data.runs) g.addRun(r.pts, r.width, { free: true, data: r });
     for (const b of data.buildings) g.addBuilding(b.type, b.x, b.z, b.rot, { free: true, data: b });

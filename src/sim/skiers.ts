@@ -56,6 +56,10 @@ export class Skier {
   stride = 0;
   then: Then = 'node';
   thenKind: NodeKind = 'village';
+  /** Which base a 'village' destination means: -1 for the village, else a car park's id. */
+  thenLot = -1;
+  /** Where this guest's day started. */
+  homeLot = -1;
   thenLift = -1; thenRun = -1; thenS = 0;
   // skiing
   runId = -1;
@@ -119,7 +123,7 @@ export class SkierSystem {
   viableSkills(): boolean[] {
     const g = this.game.graph;
     const ok = [false, false, false, false];
-    for (const e of g.village.out) {
+    for (const e of g.bases.flatMap((v) => v.out)) {
       const n = g.nodes[e.to];
       if (n.kind !== 'liftBase') continue;
       const appeal = g.liftAppeal.get(n.liftId);
@@ -156,8 +160,12 @@ export class SkierSystem {
     sk.parkRat = sk.boarder ? skill >= 1 || rng.chance(0.5) : skill >= 2 || (skill === 1 && rng.chance(0.35));
     sk.jacket = rng.pick(JACKETS);
     sk.hat = rng.pick(HATS);
-    sk.x = BUS_STOP.x + rng.range(-7, 7);
-    sk.z = BUS_STOP.z + rng.range(-4, 4);
+    // By shuttle bus to the village, or by car to one of the car parks.
+    const lots = game.carParks.filter((b) => game.graph.baseFor(b.id).out.length > 0);
+    const lot = lots.length && rng.next() < (lots.length * 90) / (lots.length * 90 + 180) ? rng.pick(lots) : null;
+    sk.homeLot = lot ? lot.id : -1;
+    sk.x = lot ? lot.x + rng.range(-11, 11) : BUS_STOP.x + rng.range(-7, 7);
+    sk.z = lot ? lot.z + rng.range(-7, 7) : BUS_STOP.z + rng.range(-4, 4);
     sk.y = game.terrain.heightAt(sk.x, sk.z);
     sk.bias = sk.lane = rng.range(-0.3, 0.3);
     sk.phase = rng.range(0, TAU);
@@ -177,8 +185,10 @@ export class SkierSystem {
     }
     if (ratio > 1.3) this.think(sk, `$${game.ticketPrice} for a lift ticket is a rip-off`, -1);
     else if (ratio < 0.7) this.think(sk, 'The lift ticket is great value', 1);
-    this.walkTo(sk, VILLAGE.x + rng.range(-14, 14), VILLAGE.z + rng.range(-10, 14), 'node', true);
+    if (lot) this.walkTo(sk, lot.x + rng.range(-4, 4), lot.z - 12 + rng.range(-3, 3), 'node', true);
+    else this.walkTo(sk, VILLAGE.x + rng.range(-14, 14), VILLAGE.z + rng.range(-10, 14), 'node', true);
     sk.thenKind = 'village';
+    sk.thenLot = sk.homeLot;
     this.count++;
     return sk;
   }
@@ -383,11 +393,19 @@ export class SkierSystem {
     this.walkTo(sk, node.x, node.z, 'node', true);
   }
 
+  /** Walk to the bus, or back to the car, and go home. */
+  private leaveFrom(sk: Skier, base: GNode) {
+    const rng = this.game.rng;
+    const lot = base.lotId >= 0 ? this.game.buildingById(base.lotId) : undefined;
+    if (lot) this.walkTo(sk, lot.x + rng.range(-10, 10), lot.z + rng.range(-6, 6), 'leave', true);
+    else this.walkTo(sk, BUS_STOP.x + rng.range(-6, 6), BUS_STOP.z + rng.range(-3, 3), 'leave', true);
+  }
+
   /** Find the graph node this guest was heading to (the graph may have been rebuilt since). */
   private resolve(sk: Skier): GNode | undefined {
     const g = this.game.graph;
     switch (sk.thenKind) {
-      case 'village': return g.village;
+      case 'village': return g.baseFor(sk.thenLot);
       case 'liftBase': return g.baseOf(sk.thenLift);
       case 'liftTop': return g.topOf(sk.thenLift);
       default: return g.runNodeAt(sk.thenRun, sk.thenS);
@@ -396,6 +414,7 @@ export class SkierSystem {
 
   private remember(sk: Skier, node: GNode) {
     sk.thenKind = node.kind;
+    sk.thenLot = node.lotId;
     sk.thenLift = node.liftId;
     sk.thenRun = node.runId;
     sk.thenS = node.s;
@@ -635,7 +654,7 @@ export class SkierSystem {
 
     if (node.kind === 'village' && sk.mode === 'home') {
       this.finishRun(sk);
-      this.walkTo(sk, BUS_STOP.x + game.rng.range(-6, 6), BUS_STOP.z + game.rng.range(-3, 3), 'leave', true);
+      this.leaveFrom(sk, node);
       return;
     }
 
@@ -673,7 +692,7 @@ export class SkierSystem {
       if (node.kind === 'village') {
         this.think(sk, "There's nothing here I can ski", -1);
         this.joy(sk, -20);
-        this.walkTo(sk, BUS_STOP.x, BUS_STOP.z, 'leave', true);
+        this.leaveFrom(sk, node);
         return;
       }
       this.strand(sk, node);
