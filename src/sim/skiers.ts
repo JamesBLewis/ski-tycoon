@@ -1,6 +1,7 @@
 import { LOAD_AT, UNLOAD_AT } from './lifts';
 import { TOILET_FAIR } from './buildings';
 import { clamp, TAU } from '../core/rng';
+import { lotToWorld } from './lots';
 import { MAX_GUESTS, VILLAGE, type Vec2 } from '../config';
 import type { Game } from './game';
 import { PREF, type GEdge, type GNode, type NodeKind } from './graph';
@@ -147,7 +148,7 @@ export class SkierSystem {
   }
 
   /** A guest steps out of a car (at car park `lotId`) or off the bus (-1), after `delay` seconds stuck in traffic. */
-  spawn(lotId = -1, delay = 0): Skier | null {
+  spawn(lotId = -1, delay = 0, at?: Vec2): Skier | null {
     const game = this.game, rng = game.rng;
     if (this.count >= MAX_GUESTS) return null;
     let skill = 0;
@@ -174,10 +175,12 @@ export class SkierSystem {
     sk.jacket = rng.pick(JACKETS);
     sk.hat = rng.pick(HATS);
     // By shuttle bus to the village, or by car to one of the car parks.
-    const lot = lotId >= 0 ? game.buildingById(lotId) ?? null : null;
+    const lot = lotId >= 0 ? game.lotById(lotId) ?? null : null;
     sk.homeLot = lot ? lot.id : -1;
-    sk.x = lot ? lot.x + rng.range(-11, 11) : BUS_STOP.x + rng.range(-7, 7);
-    sk.z = lot ? lot.z + rng.range(-7, 7) : BUS_STOP.z + rng.range(-4, 4);
+    // Out of the car beside its bay, or off the bus at the stop.
+    const from = lot ? at ?? lot : BUS_STOP;
+    sk.x = from.x + rng.range(-3, 3) * (lot ? 1 : 2.3);
+    sk.z = from.z + rng.range(-3, 3) * (lot ? 1 : 1.3);
     sk.y = game.terrain.heightAt(sk.x, sk.z);
     sk.bias = sk.lane = rng.range(-0.3, 0.3);
     sk.phase = rng.range(0, TAU);
@@ -519,8 +522,8 @@ export class SkierSystem {
     const ratio = game.ticketPrice / game.fairPrice;
     if (ratio > 1.3) this.think(sk, `$${game.ticketPrice} for a lift ticket is a rip-off`, -1);
     else if (ratio < 0.7) this.think(sk, 'The lift ticket is great value', 1);
-    const lot = game.buildingById(sk.homeLot);
-    if (lot) this.walkTo(sk, lot.x + rng.range(-4, 4), lot.z - 12 + rng.range(-3, 3), 'node', true);
+    const lot = game.lotById(sk.homeLot);
+    if (lot) this.walkTo(sk, lot.x + rng.range(-4, 4), lot.z + rng.range(-3, 3), 'node', true);
     else this.walkTo(sk, VILLAGE.x + rng.range(-14, 14), VILLAGE.z + rng.range(-10, 14), 'node', true);
     sk.thenKind = 'village';
     sk.thenLot = sk.homeLot;
@@ -529,8 +532,11 @@ export class SkierSystem {
   /** Walk to the bus, or back to the car, and go home. */
   private leaveFrom(sk: Skier, base: GNode) {
     const rng = this.game.rng;
-    const lot = base.lotId >= 0 ? this.game.buildingById(base.lotId) : undefined;
-    if (lot) this.walkTo(sk, lot.x + rng.range(-10, 10), lot.z + rng.range(-6, 6), 'leave', true);
+    const lot = base.lotId >= 0 ? this.game.lotById(base.lotId) : undefined;
+    if (lot) {
+      const p = lotToWorld(lot, rng.range(-0.35, 0.35) * lot.w, rng.range(-0.35, 0.35) * lot.d);
+      this.walkTo(sk, p.x, p.z, 'leave', true);
+    }
     else this.walkTo(sk, BUS_STOP.x + rng.range(-6, 6), BUS_STOP.z + rng.range(-3, 3), 'leave', true);
   }
 

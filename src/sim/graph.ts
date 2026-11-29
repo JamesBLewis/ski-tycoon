@@ -1,3 +1,4 @@
+import type { Lot } from './lots';
 import { AMENITY_RADIUS, LINK_RADIUS, VILLAGE, VILLAGE_RADIUS } from '../config';
 import type { Building } from './buildings';
 import type { Lift } from './lifts';
@@ -32,7 +33,7 @@ export interface GNode {
   out: GEdge[];
   /** Ids of buildings a guest can walk to from here. */
   amenities: number[];
-  /** For a base node that is a car park: its building id. -1 for the village itself. */
+  /** For a base node that is a car park: its id. -1 for the village itself. */
   lotId: number;
 }
 
@@ -67,7 +68,7 @@ export class ResortGraph {
   /** Per lift and skill: how much the terrain reachable from the top suits that skill (0..1). */
   liftAppeal = new Map<number, number[]>();
 
-  build(lifts: Lift[], allRuns: Run[], buildings: Building[]) {
+  build(lifts: Lift[], allRuns: Run[], buildings: Building[], lots: Lot[] = []) {
     // Runs shut for lack of snow are simply not part of the network. Unlit runs after dark stay
     // in it, flagged, so that guests can still ski home down them.
     const runs = allRuns.filter((r) => r.closed !== 'snow');
@@ -90,8 +91,7 @@ export class ResortGraph {
 
     this.village = add('village', VILLAGE.x, VILLAGE.z);
     this.bases = [this.village];
-    for (const b of buildings) {
-      if (!b.type.parking || !b.open) continue;
+    for (const b of lots) {
       const lot = add('village', b.x, b.z);
       lot.lotId = b.id;
       for (const o of this.bases) {

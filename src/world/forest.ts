@@ -131,4 +131,30 @@ export class Forest {
     for (const p of points) n += this.clearCircle(p.x, p.z, r);
     return n;
   }
+
+  /** Trees standing on a rotated rectangle (centre, yaw, width, depth), grown by `pad`. */
+  private eachInBox(b: { x: number; z: number; rot: number; w: number; d: number }, pad: number, fn: (i: number) => void) {
+    const c = Math.cos(b.rot), s = Math.sin(b.rot);
+    const hw = b.w / 2 + pad, hd = b.d / 2 + pad;
+    this.each(b.x, b.z, Math.hypot(hw, hd), (i) => {
+      const dx = this.x[i] - b.x, dz = this.z[i] - b.z;
+      if (Math.abs(dx * c - dz * s) <= hw && Math.abs(dx * s + dz * c) <= hd) fn(i);
+    });
+  }
+
+  countInBox(b: { x: number; z: number; rot: number; w: number; d: number }, pad: number): number {
+    let n = 0;
+    this.eachInBox(b, pad, () => n++);
+    return n;
+  }
+
+  clearBox(b: { x: number; z: number; rot: number; w: number; d: number }, pad: number): number {
+    let n = 0;
+    this.eachInBox(b, pad, (i) => {
+      this.alive[i] = 0;
+      this.dirty.push(i);
+      n++;
+    });
+    return n;
+  }
 }

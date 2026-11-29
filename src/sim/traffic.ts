@@ -10,6 +10,14 @@ export interface Vehicle {
   /** Car park it is bound for or came from; -1 for the bus stop. */
   lotId: number;
   riders: number;
+  /** Bay it is heading for or leaving, in its car park. */
+  bay: number;
+  /** Stretch of the path (arc lengths) that is inside a car park, where everyone crawls. */
+  slowFrom: number;
+  slowTo: number;
+  /** Arc length where it stops in the aisle to swing into its bay (-1: never), and how long it has left. */
+  pauseAt: number;
+  hold: number;
   path: Vec2[];
   cum: number[];
   s: number;
@@ -29,7 +37,6 @@ export interface Vehicle {
 
 export const BUS_SEATS = 30;
 export const CAR_SEATS = 5;
-export const LOT_BAYS = 18;
 /** Guests one contracted bus can bring up in a day. */
 export const GUESTS_PER_BUS = 45;
 export const BUS_COST_PER_DAY = 120;
@@ -37,7 +44,9 @@ export const MAX_BUSES = 10;
 /** Where the shuttle pulls in. */
 export const BUS_BAY = { x: 34, z: 524 };
 const MAIN_SPEED = 32, SIDE_SPEED = 18, CRAWL = 8;
-const PARK_TIME = 5, BUS_STOP_TIME = 6;
+const PARK_TIME = 2, BUS_STOP_TIME = 6;
+/** Seconds a car blocks the aisle while it swings into its bay. */
+const MANOEUVRE = 4;
 /** Vehicles keep to the left, as they do where this resort is. */
 const LANE = 2.3;
 const PAINT = [0xd94a3d, 0xf4f6f8, 0x2f3a4a, 0x3d7dd9, 0xb8c2cc, 0xf2c94c, 0x2f9c95, 0x8a93a0, 0xf4f6f8, 0x4a5261];
@@ -91,8 +100,8 @@ function slice(path: Vec2[], s0: number, s1: number): Vec2[] {
  */
 export class Traffic {
   vehicles: Vehicle[] = [];
-  /** Cars standing in each car park. */
-  parked = new Map<number, number>();
+  /** Each car park's bays: 0 empty, 1 a car is on its way, 2 a car is parked. */
+  bays = new Map<number, Uint8Array>();
   /** Smoothed delay of arriving vehicles against an empty road, in seconds. */
   delayAvg = 0;
   /** Worst delay seen today. */
@@ -117,12 +126,52 @@ export class Traffic {
     return Math.round(n);
   }
 
-  private inbound(lotId: number): number {
-    return this.vehicles.reduce((n, v) => n + (!v.out && v.kind === 'car' && v.lotId === lotId ? 1 : 0), 0);
+  /** Cars standing in a car park. */
+  parkedIn(lotId: number): number {
+    const b = this.bays.get(lotId);
+    let n = 0;
+    if (b) for (const v of b) if (v === 2) n++;
+    return n;
+  }
+
+  get parkedTotal(): number {
+    let n = 0;
+    for (const id of this.bays.keys()) n += this.parkedIn(id);
+    return n;
   }
 
   private freeBays(lotId: number): number {
-    return LOT_BAYS - (this.parked.get(lotId) ?? 0) - this.inbound(lotId);
+    const b = this.bays.get(lotId);
+    let n = 0;
+    if (b) for (const v of b) if (v === 0) n++;
+    return n;
+  }
+
+  /** Car parks were built, resized or knocked down: keep each one's bays, as far as they still fit. */
+  syncLots() {
+    const live = new Set<number>();
+    for (const lot of this.game.lots) {
+      live.add(lot.id);
+      const old = this.bays.get(lot.id);
+      if (old && old.length === lot.bays) continue;
+      const next = new Uint8Array(lot.bays);
+      if (old) {
+        // Cars in bays that have gone squeeze into whatever is free.
+        let spill = 0;
+        old.forEach((v, i) => {
+          if (i < next.length) next[i] = v;
+          else if (v === 2) spill++;
+        });
+        for (let i = 0; i < next.length && spill > 0; i++) {
+          if (next[i] === 0) {
+            next[i] = 2;
+            spill--;
+          }
+        }
+      }
+      this.bays.set(lot.id, next);
+    }
+    for (const id of [...this.bays.keys()]) if (!live.has(id)) this.bays.delete(id);
   }
 
   /** One more guest has decided to come: put them on a bus or in a car. */
@@ -185,21 +234,39 @@ export class Traffic {
     return [...main, ...legs.flat(), ...tail];
   }
 
-  /** Shift a path into the left-hand lane and measure it. */
-  private finish(v: Vehicle, pts: Vec2[]) {
+  /**
+   * Shift the road part of a path into the left-hand lane, add the drive through the car park
+   * (already on its own painted lanes) before or after it, and measure it all.
+   */
+  private finish(v: Vehicle, pts: Vec2[], lot: Vec2[] = [], lotFirst = false) {
     const clean = pts.filter((p, i) => i === 0 || Math.hypot(p.x - pts[i - 1].x, p.z - pts[i - 1].z) > 0.5);
-    v.path = clean.map((p, i) => {
+    const road = clean.map((p, i) => {
       const a = clean[Math.max(0, i - 1)], b = clean[Math.min(clean.length - 1, i + 1)];
       const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
       return { x: p.x + ((b.z - a.z) / len) * LANE, z: p.z - ((b.x - a.x) / len) * LANE };
     });
+    v.path = lotFirst ? [...lot, ...road] : [...road, ...lot];
     v.cum = [0];
     v.ideal = 0;
     for (let i = 1; i < v.path.length; i++) {
       const len = Math.hypot(v.path[i].x - v.path[i - 1].x, v.path[i].z - v.path[i - 1].z);
       v.cum.push(v.cum[i - 1] + len);
-      v.ideal += len / this.limitAt(v.path[i]);
+      // Through the car park (and its driveway) everyone crawls, jam or no jam.
+      const inLot = lot.length > 0 && (lotFirst ? i <= lot.length : i >= road.length);
+      v.ideal += len / (inLot ? CRAWL : this.limitAt(v.path[i]));
     }
+    const total = v.cum[v.cum.length - 1];
+    if (!lot.length) {
+      v.slowFrom = v.slowTo = -1;
+    } else if (lotFirst) {
+      v.slowFrom = 0;
+      v.slowTo = v.cum[lot.length - 1];
+    } else {
+      v.slowFrom = v.cum[road.length];
+      v.slowTo = total;
+    }
+    v.pauseAt = lot.length >= 3 && !lotFirst ? v.cum[road.length + lot.length - 2] : -1;
+    v.ideal += v.pauseAt >= 0 ? MANOEUVRE : 0;
     v.s = 0;
     this.place(v);
   }
@@ -228,28 +295,22 @@ export class Traffic {
 
   private make(kind: Vehicle['kind'], lotId: number, riders: number, out: boolean): Vehicle {
     const v: Vehicle = {
-      id: this.nextId++, kind, out, lotId, riders, path: [], cum: [0], s: 0, speed: 0, stopped: false, timer: 0, age: 0, ideal: 0,
+      id: this.nextId++, kind, out, lotId, riders, bay: -1, slowFrom: -1, slowTo: -1, pauseAt: -1, hold: 0, path: [], cum: [0], s: 0, speed: 0, stopped: false, timer: 0, age: 0, ideal: 0,
       x: 0, y: 0, z: 0, heading: 0, color: kind === 'bus' ? 0xf2c94c : PAINT[this.nextId % PAINT.length],
     };
     this.vehicles.push(v);
     return v;
   }
 
-  private lotAccess(lotId: number): { access: Vec2; lot: Vec2 } | null {
-    const b = this.game.buildingById(lotId);
-    if (!b) return null;
-    let best = nearestOnPath(MAIN_ROAD, b.x, b.z);
-    for (const r of this.game.roads) {
-      const n = nearestOnPath(r.samples, b.x, b.z);
-      if (n.dist < best.dist) best = n;
-    }
-    return { access: { x: best.x, z: best.z }, lot: { x: b.x, z: b.z } };
-  }
-
   private sendCar(lotId: number, riders: number) {
-    const where = this.lotAccess(lotId);
-    if (!where) return;
-    this.finish(this.make('car', lotId, riders, false), this.routeIn(this.entry(), where.access, [where.lot]));
+    const lot = this.game.lotById(lotId), bays = this.bays.get(lotId);
+    if (!lot || !bays) return;
+    const bay = bays.indexOf(0);
+    if (bay < 0) return;
+    bays[bay] = 1;
+    const v = this.make('car', lotId, riders, false);
+    v.bay = bay;
+    this.finish(v, this.routeIn(this.entry(), lot.inAccess, []), lot.pathIn(bay));
   }
 
   private sendBus(riders: number) {
@@ -264,12 +325,15 @@ export class Traffic {
       const junction = { x: BUS_BAY.x, z: nearestOnPath(MAIN_ROAD, BUS_BAY.x, BUS_BAY.z).z };
       this.finish(v, this.routeIn(exit, junction, [BUS_BAY]).reverse());
     } else {
-      const where = this.lotAccess(lotId);
-      if (!where) {
+      const lot = this.game.lotById(lotId), bays = this.bays.get(lotId);
+      const bay = bays ? bays.lastIndexOf(2) : -1;
+      if (!lot || !bays || bay < 0) {
         this.vehicles.pop();
         return;
       }
-      this.finish(v, this.routeIn(exit, where.access, [where.lot]).reverse());
+      bays[bay] = 0;
+      v.bay = bay;
+      this.finish(v, this.routeIn(exit, lot.outAccess, []).reverse(), lot.pathOut(bay), true);
     }
   }
 
@@ -303,9 +367,8 @@ export class Traffic {
 
     // People going home empty the car parks and fill the buses back down the valley.
     for (const [lotId, n] of this.leftCar) {
-      if (n >= CAR_SEATS && (this.parked.get(lotId) ?? 0) > 0) {
+      if (n >= CAR_SEATS && this.parkedIn(lotId) > 0) {
         this.leftCar.set(lotId, n - CAR_SEATS);
-        this.parked.set(lotId, this.parked.get(lotId)! - 1);
         this.leave('car', lotId);
       }
     }
@@ -317,15 +380,14 @@ export class Traffic {
       this.flushTimer += dt;
       if (this.flushTimer > 0.7) {
         this.flushTimer = 0;
-        const lot = [...this.parked].find(([id, n]) => n > 0 && g.buildingById(id));
+        const lot = g.lots.find((l) => this.parkedIn(l.id) > 0);
         if (lot) {
-          this.parked.set(lot[0], lot[1] - 1);
-          this.leave('car', lot[0]);
+          this.leave('car', lot.id);
         } else if (this.leftBus > 0 && busesOut === 0) {
           this.leftBus = 0;
           this.leave('bus', -1);
-        } else if (!lot) {
-          this.parked.clear();
+        } else {
+          for (const b of this.bays.values()) b.fill(0);
           this.flushing = false;
         }
       }
@@ -346,16 +408,27 @@ export class Traffic {
         }
         continue;
       }
+      if (v.pauseAt >= 0 && v.s >= v.pauseAt) {
+        v.pauseAt = -1;
+        v.hold = MANOEUVRE;
+      }
+      if (v.hold > 0) {
+        // Swinging into the bay: everyone behind in the aisle waits.
+        v.hold -= dt;
+        v.speed = 0;
+        continue;
+      }
       const dirX = Math.sin(v.heading), dirZ = Math.cos(v.heading);
-      let limit = total - v.s < 20 ? CRAWL : this.limitAt(v);
+      let limit = total - v.s < 20 || (v.s >= v.slowFrom - 8 && v.s <= v.slowTo) ? CRAWL : this.limitAt(v);
       for (const o of list) {
         if (o === v) continue;
         const rx = o.x - v.x, rz = o.z - v.z;
         const ahead = rx * dirX + rz * dirZ;
         if (ahead <= 0 || ahead > 26) continue;
         if (Math.abs(rx * dirZ - rz * dirX) > 1.9) continue;
-        // Oncoming traffic is in the other lane; only things going our way are in the way.
-        if (Math.sin(o.heading) * dirX + Math.cos(o.heading) * dirZ < 0.3) continue;
+        // Oncoming traffic is in the other lane; only things going our way are in the way,
+        // and a car swinging into its bay, which blocks the aisle whichever way it points.
+        if (o.hold <= 0 && Math.sin(o.heading) * dirX + Math.cos(o.heading) * dirZ < 0.3) continue;
         const gap = ahead - (v.kind === 'bus' || o.kind === 'bus' ? 10 : 5.5);
         limit = Math.min(limit, Math.max(0, gap * 2.2));
       }
@@ -382,8 +455,9 @@ export class Traffic {
       this.delayAvg += (delay - this.delayAvg) * 0.12;
       this.delayPeak = Math.max(this.delayPeak, this.delayAvg);
       if (v.kind === 'car') {
-        for (let k = 0; k < v.riders; k++) g.skiers.spawn(v.lotId, delay);
-        this.parked.set(v.lotId, (this.parked.get(v.lotId) ?? 0) + 1);
+        const bays = this.bays.get(v.lotId);
+        if (bays && v.bay >= 0 && v.bay < bays.length) bays[v.bay] = 2;
+        for (let k = 0; k < v.riders; k++) g.skiers.spawn(v.lotId, delay, v);
         list.splice(i, 1);
       } else {
         // The empty bus heads back down the valley.

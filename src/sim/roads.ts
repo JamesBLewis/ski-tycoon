@@ -14,8 +14,6 @@ export const ROAD_COST_PER_UNIT = 20;
 export const ROAD_MIN_LENGTH = 30;
 /** A new road has to start this close to the existing network. */
 export const ROAD_SNAP = 30;
-/** A car park has to sit this close to a road. */
-export const PARKING_REACH = 44;
 /** Guests the shuttle buses can bring up the valley road each day without any parking. */
 export const BUS_CAPACITY = 180;
 

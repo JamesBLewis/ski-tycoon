@@ -1,7 +1,9 @@
 import { VILLAGE, type Vec2 } from '../config';
 import type { Game } from './game';
 import { LIFT_TYPES, planLift } from './lifts';
+import { lotToWorld } from './lots';
 import { planRun, sampleSpline } from './runs';
+import { lotFromRoad } from './snap';
 
 /** Seed of the hand-checked demo mountain. */
 export const DEMO_SEED = 7;
@@ -155,16 +157,22 @@ export function buildDemo(game: Game) {
     for (const [dx, dz] of [[-40, 24], [44, 34], [-46, -12], [26, 44]]) if (game.addBuilding('toilet', top.x + dx, top.z + dz, 0, { free: true }).ok) break;
   }
   addNursery(game);
-  // Parking along the valley road, either side of the bus stop.
+  // Parking along the valley road, either side of the bus stop: two rows of nine bays each.
   let lots = 0;
-  for (const [x, z] of [[-128, 522], [136, 528], [-176, 528], [184, 534], [-224, 532]]) {
+  for (const x of [-120, 120, -170, 170, -220, 220]) {
     if (lots >= 2) break;
-    const lot = game.addBuilding('carpark', x, z, 0, { free: true });
+    const toward = Math.sign(x);
+    const a = { x, z: 535 }, b = { x: x + toward * 42, z: 524 };
+    const spec = lotFromRoad(game.roadNetwork, a, b);
+    if (!spec) continue;
+    const lot = game.addLot(spec, { free: true });
     if (!lot.ok) continue;
     lots++;
     // A ticket kiosk beside each car park, so drivers do not have to trek to the village office.
-    for (const [dx, dz] of [[0, -27], [Math.sign(x) * -28, -8], [Math.sign(x) * 28, -8]]) {
-      if (game.addBuilding('kiosk', x + dx, z + dz, Math.atan2(-dx, -dz), { free: true }).ok) break;
+    const l = lot.item!;
+    for (const [lx, lz] of [[0, -(l.d / 2 + 13)], [-(l.w / 2 + 12), 0], [l.w / 2 + 12, 0]]) {
+      const p = lotToWorld(l, lx, lz);
+      if (game.addBuilding('kiosk', p.x, p.z, Math.atan2(l.x - p.x, l.z - p.z), { free: true }).ok) break;
     }
   }
   // More posts than the village yard has beds for: a staff base by the nursery slope.

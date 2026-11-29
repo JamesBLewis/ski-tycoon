@@ -1,7 +1,8 @@
 import { TOILET_FAIR, TOILET_MAX } from '../sim/buildings';
 import { MAX_GUESTS } from '../config';
 import { ROAD_COST_PER_UNIT } from '../sim/roads';
-import { BUS_COST_PER_DAY, GUESTS_PER_BUS } from '../sim/traffic';
+import { BUS_COST_PER_DAY, CAR_SEATS, GUESTS_PER_BUS } from '../sim/traffic';
+import { LOT_COST_PER_BAY } from '../sim/lots';
 import { DIFF_NAMES, M_PER_UNIT, SKILL_NAMES } from '../config';
 import { BUILDING_ORDER, BUILDING_TYPES } from '../sim/buildings';
 import type { Game } from '../sim/game';
@@ -206,7 +207,10 @@ export class UI {
           h('button', { title: 'Wider', onclick: () => t.setRunWidth(t.runWidth + 4) }, '+')));
         if (t.canUndo) btns.append(h('button.btn', { onclick: () => t.undo() }, 'Undo'));
       }
-      if (t.kind === 'building' && t.hasDraft) btns.append(h('button.btn', { onclick: () => t.rotate() }, 'Rotate'));
+      if (t.kind === 'building') {
+        btns.append(h(`button.btn${t.snap ? '.on' : ''}`, { title: 'Line up with roads and neighbouring buildings', onclick: () => t.setSnap(!t.snap) }, t.snap ? 'Snap: on' : 'Snap: off'));
+        if (t.hasDraft) btns.append(h('button.btn', { onclick: () => t.rotate() }, 'Rotate'));
+      }
       if (t.hasDraft || t.kind === 'bulldoze') {
         const label = t.kind === 'bulldoze' ? t.confirmLabel : `${t.confirmLabel}${t.cost ? ' ' + $(t.cost) : ''}`;
         btns.append(h('button.btn.primary', { disabled: !t.canConfirm, onclick: () => t.confirm() }, label));
@@ -230,7 +234,11 @@ export class UI {
         const bt = BUILDING_TYPES[k];
         return h(`button.option${t.kind === 'building' && t.buildingType === k ? '.on' : ''}`, { onclick: () => this.pickType('building', k) },
           h('b', bt.name), h('em', $(bt.cost)), h('span', bt.blurb));
-      }), h(`button.option${t.kind === 'road' ? '.on' : ''}`, { onclick: () => {
+      }), h(`button.option${t.kind === 'lot' ? '.on' : ''}`, { onclick: () => {
+        if (matchMedia('(max-width: 760px)').matches) this.submenu = 'none';
+        t.setTool('lot');
+      } }, h('b', 'Car Park'), h('em', `~${$(LOT_COST_PER_BAY + 70)}/bay`), h('span', 'Clear and seal ground beside a road. Drag it out and the bays, lanes, way in and way out lay themselves out to fit.')),
+      h(`button.option${t.kind === 'road' ? '.on' : ''}`, { onclick: () => {
         if (matchMedia('(max-width: 760px)').matches) this.submenu = 'none';
         t.setTool('road');
       } }, h('b', 'Road'), h('em', `${$(ROAD_COST_PER_UNIT * 50)}/100 m`), h('span', 'Branch off the valley road to reach new car parks and base areas.'))));
@@ -262,9 +270,9 @@ export class UI {
         this.submenu = 'none';
         t.setTool('run');
       }),
-      tool('build', 'Build', t.kind === 'building' || t.kind === 'road', () => {
+      tool('build', 'Build', t.kind === 'building' || t.kind === 'road' || t.kind === 'lot', () => {
         this.submenu = 'building';
-        if (t.kind === 'building' || t.kind === 'road') this.renderDock();
+        if (t.kind === 'building' || t.kind === 'road' || t.kind === 'lot') this.renderDock();
         else t.setTool('building', t.buildingType);
       }),
       tool('terrain', 'Shape', t.kind === 'terrain', () => {
@@ -520,12 +528,7 @@ export class UI {
             } }), val),
             h('div.hint', `Guests grumble above ${$(b.type.price * 1.6)}.`));
         }
-        body.append(...issues('building', b.id), h('h3', 'Today'), kv(b.type.parking ? [
-          ['Room for', () => `${b.type.parking} guests`],
-          ['Cars parked', () => `${Math.min(18, Math.ceil(g.skiers.pool.reduce((n, s) => n + (s.alive && s.homeLot === b.id ? 1 : 0), 0) / 5))} / 18`],
-          ['Road', () => (g.nearRoad(b.x, b.z) ? 'Connected' : 'None: nobody can reach it')],
-          ['Upkeep', () => `${$(b.type.upkeep)}/hr`],
-        ] : [
+        body.append(...issues('building', b.id), h('h3', 'Today'), kv([
           ['Guests inside', () => `${b.occupants} / ${b.type.capacity}`],
           ['Visits', () => `${b.visitsToday}`],
           ['Income', () => $(b.incomeToday)],
@@ -534,6 +537,23 @@ export class UI {
           h('div.rowbtns',
             h('button.btn.light.small', { onclick: () => g.setBuildingOpen(b.id, !b.open) }, b.open ? 'Close' : 'Open'),
             h('button.btn.danger.small', { onclick: () => this.tools.demolish(sel) }, `Demolish (+${$(b.type.cost * 0.3)})`)));
+      } else if (sel.kind === 'lot') {
+        const l = g.lotById(sel.id);
+        if (!l) return;
+        body.append(head(nameInput(l.name, (v) => (l.name = v)), `Car park · ${!l.open ? 'Closed' : l.connected ? 'Open' : 'No road'}`),
+          h('div.hint', 'Sealed ground beside a road, painted with as many bays as fit. Resize it and the bays repaint. Cars come in one side and leave by the other.'),
+          ...issues('lot', l.id), h('h3', 'Today'), kv([
+            ['Bays', () => `${l.bays} (${l.layout.rows} row${l.layout.rows === 1 ? '' : 's'} of ${l.layout.perRow})`],
+            ['Room for', () => `${l.bays * CAR_SEATS} guests`],
+            ['Cars parked', () => `${g.traffic.parkedIn(l.id)} / ${l.bays}`],
+            ['Size', () => `${metres(l.w)} × ${metres(l.d)}`],
+            ['Road', () => (l.connected ? 'Way in and way out connected' : 'None: nobody can reach it')],
+            ['Upkeep', () => `${$(l.upkeep)}/hr`],
+          ]),
+          h('div.rowbtns',
+            h('button.btn.light.small', { onclick: () => this.tools.resizeLot(l.id) }, 'Resize'),
+            h('button.btn.light.small', { onclick: () => g.setLotOpen(l.id, !l.open) }, l.open ? 'Close' : 'Open'),
+            h('button.btn.danger.small', { onclick: () => this.tools.demolish(sel) }, `Demolish (+${$(l.cost * 0.3)})`)));
       } else {
         const sk = g.skiers.get(sel.id);
         const gauge = (label: string, fn: () => number, invert = false) => {
@@ -708,7 +728,7 @@ export class UI {
         h('h3', 'Getting here'),
         kv([
           ['By bus', () => `${g.buses * GUESTS_PER_BUS} guests`],
-          ['By car', () => `${g.carParks.length} car park${g.carParks.length === 1 ? '' : 's'} · ${g.carParks.length * 90} guests`],
+          ['By car', () => `${g.carParks.length} car park${g.carParks.length === 1 ? '' : 's'} · ${g.parkingCapacity} guests`],
           ['Room for', () => `${Math.min(g.arrivalCapacity, MAX_GUESTS)} guests`],
           ['Would like to come', () => `${g.guestDemand} guests`],
         ]),
@@ -814,6 +834,7 @@ export class UI {
       for (const l of g.lifts) want.add(`lift:${l.id}`);
       for (const r of g.runs) want.add(`run:${r.id}`);
       for (const b of g.buildings) want.add(`building:${b.id}`);
+      for (const l of g.lots) want.add(`lot:${l.id}`);
     }
     for (const [key, el] of this.labelEls) {
       el.remove();
@@ -832,7 +853,8 @@ export class UI {
       } else if (kind === 'run') {
         const r = g.runById(id)!;
         el.append(diffIcon(r.difficulty), r.name);
-      } else el.append(g.buildingById(id)!.name);
+      } else if (kind === 'lot') el.append(g.lotById(id)!.name);
+      else el.append(g.buildingById(id)!.name);
       this.labelEls.set(key, el);
       this.labelsEl.append(el);
     }
@@ -862,6 +884,13 @@ export class UI {
           this.chip(el, r.closed === 'snow' ? 'closed: no snow' : r.rough ? 'needs grooming' : r.depth < THIN_COVER ? 'thin cover' : '', true);
         }
         hide = far;
+      } else if (kind === 'lot') {
+        const l = g.lotById(id);
+        if (l) {
+          p = w.project(l.x, g.terrain.heightAt(l.x, l.z) + 6, l.z, W, H);
+          this.chip(el, !l.connected ? 'no road' : g.traffic.parkedIn(l.id) >= l.bays ? 'full' : '', true);
+        }
+        hide = this.rig.dist > 700;
       } else {
         const b = g.buildingById(id);
         if (b) p = w.project(b.x, b.y + 20, b.z, W, H);

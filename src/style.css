@@ -130,6 +130,7 @@ input { font: inherit; color: inherit; }
 .btn.primary:disabled { background: rgba(255, 255, 255, 0.14); color: rgba(255, 255, 255, 0.45); cursor: default; }
 .btn.light { background: var(--paper-2); color: var(--ink); }
 .btn.danger { background: #fde8e8; color: var(--bad); }
+.btn.on { box-shadow: inset 0 0 0 2px var(--good); }
 .btn.small { height: 32px; padding: 0 10px; font-size: 12.5px; }
 .widthctl { display: flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; }
 .widthctl button { width: 30px; height: 30px; border-radius: 9px; background: rgba(255, 255, 255, 0.14); color: #fff; font-weight: 900; font-size: 16px; }

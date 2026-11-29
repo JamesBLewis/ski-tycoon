@@ -47,9 +47,9 @@ the frame loop, and saves to `localStorage`.
 
 ### `Game` (`sim/game.ts`) is the hub
 
-`Game` owns the clock, money and ledger, the entity lists (`lifts`, `runs`, `buildings`, `roads`) and one instance of
+`Game` owns the clock, money and ledger, the entity lists (`lifts`, `runs`, `buildings`, `roads`, `lots`) and one instance of
 each subsystem: `skiers`, `weather`, `patrol`, `groomers`, `crew`, `tickets`, `traffic`, `wildlife`, plus `terrain` and `forest`.
-All building and demolition goes through its methods (`addLift`, `addRun`, `addBuilding`, `addRoad`, `sculpt`,
+All building and demolition goes through its methods (`addLift`, `addRun`, `addBuilding`, `addRoad`, `addLot`, `resizeLot`, `sculpt`,
 `setLiftUpgrade`, `setRunUpgrade`, ...), which validate, charge, and return `{ ok, reason, item }`.
 
 - `tick(realDt)` scales by game speed and by the idle fast-forward, then calls `step(dt)` in slices of at most 0.1 s.
@@ -65,7 +65,7 @@ All building and demolition goes through its methods (`addLift`, `addRun`, `addB
 ### The navigation graph (`sim/graph.ts`) is what guests and vehicles route on
 
 `ResortGraph.build` turns lifts, runs and buildings into a directed graph: lift edges go up, ski edges go down runs,
-walk edges join anything within `LINK_RADIUS`. Base nodes (`graph.bases`) are the village plus each car park.
+walk edges join anything within `LINK_RADIUS`. Base nodes (`graph.bases`) are the village plus each open, road-connected car park (`game.carParks`).
 Dijkstra fields are precomputed per skill level: `home`, `homeSafe` (ignoring lifts and runs about to close),
 `food`, `loo`. Guests never path-find individually; they read these fields.
 
@@ -94,6 +94,20 @@ comes from `Crew`: each operator rides a snowmobile from the village yard or a s
 or a building whose type has `staffed: true`) and the post opens when they arrive. `Building.serving` is `open && staffed`;
 use it rather than `open` for anything guests interact with.
 
+<<<<<<< HEAD
+### Car parks and snapping
+
+Car parks are not buildings. A `Lot` (`sim/lots.ts`) is a rotated rectangle of sealed ground whose local +z faces the
+road it hangs off; `lotLayout(w, d)` paints bays, aisles, an in lane (left) and an out lane (right) to fit, and
+`fitWidth`/`fitDepth` round sizes to whole bays and rows. `Game.planLot` validates (both driveways within
+`LOT_ROAD_REACH` of a road, no road through it, slope, overlaps). `Traffic` keeps per-bay occupancy (`traffic.bays`);
+each car is routed to a specific bay via `lot.pathIn(bay)` and leaves via `lot.pathOut(bay)`, and pauses in the aisle
+(`MANOEUVRE`) while it swings in, which is what makes a single busy car park jam.
+
+`sim/snap.ts` is the placement grid: `snapStructure` faces a building to a nearby road on the road's own `GRID`, or
+squares it up flush against / on the grid of the nearest footprint (`game.footprints()`); `lotFromRoad` and `resizeLot`
+turn taps into a `LotSpec`. Building overlap uses rotated footprints (`BuildingType.foot`), not radii.
+=======
 ### Lifts
 
 `planLift` places supports: for aerial lifts the two end supports are low terminals (`stationHeight`) and the next one in
@@ -103,6 +117,7 @@ and heading. Riders board at `LOAD_AT` and get off at `L - UNLOAD_AT`, so nobody
 queue (`St.Queue`, front row is the wait line) to load board (`St.Load`, `lift.loading`) to carrier (`St.Ride`).
 `speedAt(u)` is constant for fixed grips; detachable lifts and gondolas crawl inside `TERMINAL`, and carriers are kept an
 equal time apart (`respace`), which is what makes them bunch in stations. Upgrades can declare a prerequisite (`needs`).
+>>>>>>> origin/main
 
 ### Terrain and rendering
 
@@ -111,7 +126,8 @@ equal time apart (`respace`), which is what makes them bunch in stations. Upgrad
 no longer be buildable.
 
 `render/world.ts` builds the scene from simulation state. Guests, trees, carriers, vehicles, moguls and props are
-`InstancedMesh`; lifts are rebuilt when `lift.version` changes. `render/ground.ts` paints one large canvas texture
+`InstancedMesh`; lifts are rebuilt when `lift.version` changes. Each car park is its own draped mesh with a canvas
+texture painted by `render/lots.ts`. `render/ground.ts` paints one large canvas texture
 draped over the terrain (pistes, roads, village, slope overlay) and a second one used as the emissive map for night
 lighting. `render/models.ts` builds every model in code with `MeshBuilder` (`render/meshkit.ts`): `box(cx, yBottom, cz,
 sx, sy, sz, color, topColor)`, `cyl`, `beam`, `quad`, positioned with `at(x, y, z, rotY)`. Station models use a local
@@ -120,7 +136,7 @@ frame where +Z points away from the lift line.
 ### UI and tools
 
 `ui/ui.ts` is plain DOM built with a small `h()` helper; panels register closures in `panelLive` that refresh each
-frame. `input/tools.ts` is a mode machine (`select`, `lift`, `run`, `road`, `building`, `terrain`, `bulldoze`) that turns
+frame. `input/tools.ts` is a mode machine (`select`, `lift`, `run`, `road`, `building`, `lot`, `terrain`, `bulldoze`) that turns
 taps into previews and then `Game` calls.
 
 ## Conventions that are easy to miss
