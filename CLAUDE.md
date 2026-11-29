@@ -48,7 +48,7 @@ the frame loop, and saves to `localStorage`.
 ### `Game` (`sim/game.ts`) is the hub
 
 `Game` owns the clock, money and ledger, the entity lists (`lifts`, `runs`, `buildings`, `roads`) and one instance of
-each subsystem: `skiers`, `weather`, `patrol`, `groomers`, `crew`, `tickets`, `traffic`, plus `terrain` and `forest`.
+each subsystem: `skiers`, `weather`, `patrol`, `groomers`, `crew`, `tickets`, `traffic`, `wildlife`, plus `terrain` and `forest`.
 All building and demolition goes through its methods (`addLift`, `addRun`, `addBuilding`, `addRoad`, `sculpt`,
 `setLiftUpgrade`, `setRunUpgrade`, ...), which validate, charge, and return `{ ok, reason, item }`.
 
@@ -117,7 +117,8 @@ taps into previews and then `Game` calls.
 
 - Units: one world unit is two metres (`M_PER_UNIT`). The map is 1200 units square, x east and z south; the village is
   at the south edge and the mountain rises to the north.
-- Randomness: use `game.rng` (seeded) in the sim, never `Math.random`. Tests depend on determinism.
+- Randomness: use `game.rng` (seeded) in the sim, never `Math.random`. Tests depend on determinism. Purely decorative
+  systems (`sim/wildlife.ts`) carry their own seeded `Rng` so they never shift the sequence the resort itself plays out on.
 - Saves: `SaveData` fields added after the first release are optional and `Game.fromSave` supplies defaults, so old
   saves keep loading. Follow that pattern when adding state. `DEMO_SEED = 7` is the hand-checked demo mountain;
   `buildDemo` places things by searching for valid spots rather than fixed coordinates, so terrain changes do not break it.

@@ -82,6 +82,8 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
 - **Guests**: four skill levels, skiers and snowboarders, with hunger, energy, happiness and a bladder. They arrive by
   bus or car, queue for a ticket, walk carrying their gear, queue for lifts, carve turns, steer around each other,
   fall on runs that are too hard, eat, and go home.
+- **Wildlife**: wombats potter across the runs without a care, mobs of kangaroos and pairs of emus graze the lower
+  slopes and bolt when skiers get close, and cockatoos and rosellas wheel over the trees until dusk. Guests love spotting them.
 - **Getting there**: shuttle buses and cars drive the road network and queue behind one another. Car parks need a
   road, hold eighteen cars, and one gate serving everybody will jam. A car park away from the village is a second base area.
 - **Staff**: operators (with snowmobiles and staff bases), groomers, lift mechanics and ski patrol.
@@ -118,6 +120,7 @@ src/
     groomers.ts      Snowcat fleet and route finding over the pistes
     patrol.ts        Ski patrol rescues
     weather.ts       Forecast, snowfall, temperature
+    wildlife.ts      Wombats, kangaroos, emus and birds
     demo.ts          The demo resort
   render/
     world.ts         Scene, lighting, instanced guests/trees/vehicles, previews
