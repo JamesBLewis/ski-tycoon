@@ -9,7 +9,16 @@ then watch skiers and snowboarders ride them. Built with Three.js, TypeScript an
 |---|---|
 | ![Village close-up](docs/village.jpg) | ![The village at night](docs/night.jpg) |
 
-## Run it
+## Play it
+
+Once GitHub Pages is switched on for the repo (Settings → Pages → Source: **GitHub Actions**), every push to `main`
+is built and published by `.github/workflows/pages.yml` at:
+
+https://jamesblewis.github.io/ski-tycoon/
+
+It works on phones: drag to move, pinch to zoom, twist to rotate.
+
+## Run it locally
 
 ```bash
 npm install
@@ -38,6 +47,7 @@ Add `?start=demo`, `?start=empty` or `?start=random` to the URL to skip the titl
 5. Tap a guest to read their thoughts. The **Guests** panel shows the most common ones, which tell you what to fix.
 6. Hungry guests need a lodge or hut near a junction. Lookouts make guests happier the higher they sit.
 7. The ticket price is in **Finance**. A bigger resort supports a higher price.
+8. Tap a lift to set its opening hours: shorter hours save running costs, but guests leave after the last lift closes. Tap a run to see its snow condition and choose whether it is groomed each night.
 
 ![The slope overlay](docs/slopes.jpg)
 
@@ -53,11 +63,12 @@ Add `?start=demo`, `?start=empty` or `?start=random` to the URL to skip the titl
 ## What is in the prototype
 
 - **Mountain**: seeded procedural terrain with big flat-shaded facets, three summits, forests and a pre-built village.
-- **Lifts**: T-bar, double chair, quad chair and gondola. Towers are placed automatically, including on ridge lines to keep the cable clear of the snow.
-- **Runs**: free-form splines with adjustable width, draped on the terrain, with tree clearing and automatic difficulty rating.
-- **Guests**: four skill levels, skiers and snowboarders, with hunger, energy and happiness. They queue, ride, carve turns, fall on runs that are too hard, eat, and go home.
+- **Lifts**: T-bar, double chair, quad chair and gondola. Towers are placed automatically, including on ridge lines to keep the cable clear of the snow. Each lift has its own opening and closing time and costs money for every hour it turns. Guests queue in a fenced switchback line.
+- **Runs**: free-form splines with adjustable width, draped on the terrain, with tree clearing and automatic difficulty rating. Runs that meet or cross merge into one piste.
+- **Snow and grooming**: skiers wear a run down from corduroy to moguls. A skied-out run skis a grade harder and annoys less skilled guests. Snowcats groom overnight for a fee per run, or on demand at double the price.
+- **Guests**: four skill levels, skiers and snowboarders, with hunger, energy and happiness. They walk from the shuttle carrying their gear, queue, ride, carve turns, fall on runs that are too hard, eat, and go home.
 - **Navigation graph**: lifts, runs and short walks form a directed graph that guests route on. Runs join where they meet or cross.
-- **Economy**: build costs, upkeep, lift tickets, food sales, a resort rating that drives demand, and ten goals with cash rewards.
+- **Economy**: build costs, lift running costs, grooming, building upkeep, lift tickets, food sales, a resort rating that drives demand, and ten goals with cash rewards.
 - **Buildings**: lodge, cocoa hut and lookout.
 - **Day and night**: moving sun, dusk, glowing windows at night, and a clock that fast-forwards when the mountain is empty.
 - **Tools**: slope-difficulty overlay, labels, inspector panels, demolish with partial refund, save to browser storage.
@@ -97,7 +108,7 @@ src/
 ## Not built yet
 
 - Sound and music.
-- Weather, snow depth, grooming and snowmaking.
+- Weather, snow depth and snowmaking.
 - Staff, lift breakdowns and ski patrol.
 - Terrain parks, night skiing and terrain editing.
 - Guests do not avoid each other on a run.

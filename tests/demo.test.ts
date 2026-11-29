@@ -13,6 +13,8 @@ describe('demo resort', () => {
     expect(game.lifts.length).toBe(3);
     expect(game.runs.length).toBeGreaterThanOrEqual(7);
     expect(game.issues).toEqual([]);
+    // Lifts start turning at 8:00; before that nobody can ski anything.
+    while (game.hour < 8.1) game.tick(0.1);
     expect(game.skiers.viableSkills()).toEqual([true, true, true, true]);
     let peak = 0;
     for (let i = 0; i < 20000 && game.day < 3; i++) {

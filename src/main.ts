@@ -117,6 +117,7 @@ function start(kind: StartKind, resume?: SaveData) {
   game.on('structures', () => world.syncStructures());
   game.on('dayEnd', () => writeSave(game));
   game.on('structures', () => writeSave(game));
+  game.on('saveable', () => writeSave(game));
   session = { game, world, rig, tools, ui };
   (window as any).app = session;
   resize();

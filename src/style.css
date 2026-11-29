@@ -157,6 +157,12 @@ input { font: inherit; color: inherit; }
 .kv span { color: var(--ink-2); font-weight: 600; }
 .kv b { text-align: right; font-weight: 800; }
 .rowbtns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+.stepper { display: grid; grid-template-columns: 1fr 32px 52px 32px; align-items: center; gap: 6px; margin: 4px 0; font-size: 13px; }
+.stepper span { color: var(--ink-2); font-weight: 600; }
+.stepper b { text-align: center; font-weight: 800; }
+.stepper button { height: 30px; border-radius: 9px; background: var(--paper-2); font-weight: 900; font-size: 16px; }
+.btn.light.active { background: #dff3e6; color: var(--good); }
+.btn.light:disabled { opacity: 0.45; cursor: default; }
 .note { margin-top: 8px; padding: 7px 9px; border-radius: 9px; background: #fff3dc; color: #8a5a06; font-size: 12.5px; font-weight: 700; line-height: 1.3; }
 .gauge { display: grid; grid-template-columns: 62px 1fr 30px; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 700; margin: 5px 0; }
 .gauge .bar i { background: var(--good); }
@@ -201,6 +207,7 @@ table.days th:first-child, table.days td:first-child { text-align: left; }
 .label .diff { width: 10px; height: 10px; }
 .label .diff.d3 { box-shadow: 6px -6px 0 var(--black); margin-right: 7px; }
 .label .q { background: var(--accent); color: #fff; border-radius: 10px; padding: 0 5px; font-size: 10.5px; }
+.label .q.quiet { background: var(--ink-2); }
 .label .swatch { width: 9px; height: 9px; border-radius: 3px; }
 .toasts {
   position: absolute; top: calc(max(10px, env(safe-area-inset-top)) + 56px); left: 50%; transform: translateX(-50%);
