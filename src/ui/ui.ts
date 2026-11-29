@@ -661,9 +661,13 @@ export class UI {
         }
       });
       const staffRow = (role: StaffRole) => {
-        const val = h('b.num');
-        this.panelLive.push(() => (val.textContent = String(g.staff[role])));
-        return h('div.staff', h('div', h('b', STAFF_INFO[role][0]), h('span', `${STAFF_INFO[role][1]} ${$(WAGES[role])}/day each.`)),
+        const val = h('b.num'), who = h('span.who');
+        this.panelLive.push(() => {
+          val.textContent = String(g.staff[role]);
+          const names = g.staffNames(role).join(', ');
+          if (who.textContent !== names) who.textContent = names;
+        });
+        return h('div.staff', h('div', h('b', STAFF_INFO[role][0]), h('span', `${STAFF_INFO[role][1]} ${$(WAGES[role])}/day each.`), who),
           h('div.stepper.tight',
             h('button', { title: 'Let one go', onclick: () => g.setStaff(role, g.staff[role] - 1) }, '−'), val,
             h('button', { title: 'Hire one', onclick: () => g.setStaff(role, Math.min(role === 'operators' ? g.crew.beds : STAFF_MAX, g.staff[role] + 1)) }, '+')));
