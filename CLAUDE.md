@@ -120,8 +120,11 @@ turn taps into a `LotSpec`. Building overlap uses rotated footprints (`BuildingT
 =======
 ### Lifts
 
-`planLift` places supports: for aerial lifts the two end supports are low terminals (`stationHeight`) and the next one in
-is the first tower, so the rope drops to seat height at each station. A carrier's position `u` runs once round the loop:
+`planLift` places supports, each with a `role`. An aerial lift has a terminal at each end: a `station` support at the
+bullwheel and a `mouth` support `plan.terminal` further along, both at `stationHeight` above a level deck, so the rope
+runs level through the terminal and only climbs (to the first `tower`) from its mouth. A detachable terminal is long, so
+the plan depends on that upgrade and `rebuild` is called when any upgrade is fitted. On sloping ground the deck is raised
+(`lift.deckAt`, `game.surfaceAt`) and a ramp leads up to it under the queue. A carrier's position `u` runs once round the loop:
 up the line, half a turn round the top bullwheel (`arc`), down, and round the bottom one; `cablePoint(u)` gives position
 and heading. Riders board at `LOAD_AT` and get off at `L - UNLOAD_AT`, so nobody rides round a wheel. Guests go
 queue (`St.Queue`, front row is the wait line) to load board (`St.Load`, `lift.loading`) to carrier (`St.Ride`).

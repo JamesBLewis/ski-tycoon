@@ -154,6 +154,12 @@ export const TERMINAL = 17;
 export const STATION_CRAWL = 0.2;
 /** Distance from each station to its first tower, where the rope climbs out of the low terminal. */
 const FIRST_TOWER = 15;
+/** Level rope at a fixed-grip station: out past the load board to the hold-down sheaves on the nose. */
+export const NOSE = 4.5;
+/** Grade of the ramp from the snow up to a station deck that has had to be raised. */
+export const RAMP_GRADE = 0.2;
+/** The most a deck can be built up above the ground at its low end. */
+const MAX_DECK_RISE = 9;
 
 /**
  * Height of the rope at a station. Chairs and cabins come down to a low terminal so that a seat
@@ -182,6 +188,11 @@ export interface Support {
   z: number;
   ground: number;
   top: number;
+  /**
+   * What stands here. A `station` is the bullwheel end of a terminal and a `mouth` is the other end,
+   * where the rope leaves it; between the two the rope runs level. Everything else is a line tower.
+   */
+  role: 'station' | 'mouth' | 'tower';
 }
 
 export interface LiftPlan {
@@ -195,13 +206,15 @@ export interface LiftPlan {
   rise: number;
   grade: number;
   cost: number;
+  /** Length of level rope inside each terminal, from the bullwheel to the mouth. 0 for surface lifts. */
+  terminal: number;
 }
 
 /** Work out towers and cable for a proposed lift line and check it can be built. */
-export function planLift(type: LiftType, a: Vec2, b: Vec2, terrain: Terrain): LiftPlan {
+export function planLift(type: LiftType, a: Vec2, b: Vec2, terrain: Terrain, detachable = false): LiftPlan {
   const dx = b.x - a.x, dz = b.z - a.z;
   const dist = Math.hypot(dx, dz);
-  const plan: LiftPlan = { valid: false, reason: '', supports: [], dist, length: dist, rise: 0, grade: 0, cost: 0 };
+  const plan: LiftPlan = { valid: false, reason: '', supports: [], dist, length: dist, rise: 0, grade: 0, cost: 0, terminal: 0 };
   if (dist < 1) {
     plan.reason = 'Pick the top station';
     return plan;
@@ -210,32 +223,51 @@ export function planLift(type: LiftType, a: Vec2, b: Vec2, terrain: Terrain): Li
   const ground = (d: number) => terrain.heightAt(a.x + ux * d, a.z + uz * d);
   const mk = (d: number): Support => {
     const g = ground(d);
-    return { d, x: a.x + ux * d, z: a.z + uz * d, ground: g, top: g + type.cableH };
+    return { d, x: a.x + ux * d, z: a.z + uz * d, ground: g, top: g + type.cableH, role: 'tower' };
   };
 
   // Regular spacing first, then add a tower wherever the cable gets too close to the snow
   // (this is what puts a tower on the lip of every ridge).
   let sup: Support[] = [];
-  // How many supports at each end belong to the station: the terminal itself, and for aerial
-  // lifts the first tower, which lifts the rope from the low terminal up to line height.
+  // How many supports at each end belong to the station rather than the line.
   let ends = 1;
-  if (type.family === 'surface' || dist < FIRST_TOWER * 3.2) {
+  let deckRise = 0;
+  if (type.family === 'surface') {
     const segs = Math.max(1, Math.ceil(dist / type.maxSpan));
     for (let i = 0; i <= segs; i++) sup.push(mk((dist * i) / segs));
+    sup[0].role = sup[sup.length - 1].role = 'station';
   } else {
-    ends = 2;
-    const segs = Math.max(1, Math.ceil((dist - FIRST_TOWER * 2) / type.maxSpan));
-    sup.push(mk(0));
-    for (let i = 0; i <= segs; i++) sup.push(mk(FIRST_TOWER + ((dist - FIRST_TOWER * 2) * i) / segs));
-    sup.push(mk(dist));
-  }
-  if (type.family !== 'surface') {
-    sup[0].top = sup[0].ground + stationHeight(type);
-    sup[sup.length - 1].top = sup[sup.length - 1].ground + stationHeight(type);
+    // An aerial lift has a terminal at each end. The rope runs level through it, at seat height above
+    // a flat deck, from the bullwheel to the mouth; only there does it start to climb to the first
+    // tower. A detachable terminal is long (the carriers slow down and speed up inside it), a
+    // fixed-grip one only reaches the hold-down sheaves on its nose.
+    let gap = FIRST_TOWER;
+    let term = detachable || type.family === 'cabin' ? TERMINAL : NOSE;
+    if (dist < 2 * (term + gap) + 10) gap = 8;
+    if (dist < 2 * (term + gap) + 10) term = Math.max(NOSE, (dist - 2 * gap - 10) / 2);
+    plan.terminal = term;
+    const sh = stationHeight(type);
+    // The deck sits at the highest ground under the terminal, so the level rope clears all of it.
+    let baseDeck = -Infinity, topDeck = -Infinity;
+    for (let d = 0; d <= term + 1.99; d += 2) {
+      baseDeck = Math.max(baseDeck, ground(Math.min(d, term)));
+      topDeck = Math.max(topDeck, ground(dist - Math.min(d, term)));
+    }
+    deckRise = Math.max(baseDeck - ground(0), topDeck - ground(dist - term));
+    const end = (d: number, deck: number, role: Support['role']): Support => ({ d, x: a.x + ux * d, z: a.z + uz * d, ground: deck, top: deck + sh, role });
+    sup.push(end(0, baseDeck, 'station'), end(term, baseDeck, 'mouth'));
+    const from = term + gap, to = dist - term - gap;
+    if (to - from < 4) sup.push(mk(dist / 2));
+    else {
+      const segs = Math.max(1, Math.ceil((to - from) / type.maxSpan));
+      for (let i = 0; i <= segs; i++) sup.push(mk(from + ((to - from) * i) / segs));
+    }
+    sup.push(end(dist - term, topDeck, 'mouth'), end(dist, topDeck, 'station'));
+    ends = 3;
   }
   for (let iter = 0; iter < 60; iter++) {
     let worst = type.minClear, worstD = -1, worstSeg = -1;
-    // The short spans in and out of the terminals are meant to be low: only the line between towers is checked.
+    // The rope inside the terminals and the short climb out of them are meant to be low: only the line between towers is checked.
     for (let i = ends - 1; i < sup.length - ends; i++) {
       const s0 = sup[i], s1 = sup[i + 1];
       const span = s1.d - s0.d;
@@ -282,6 +314,7 @@ export function planLift(type: LiftType, a: Vec2, b: Vec2, terrain: Terrain): Li
   else if (plan.grade > type.maxSlope) plan.reason = `Too steep for a ${type.name}`;
   else if (type.surface && steepest > type.maxSlope + 9) plan.reason = `A ${type.name} needs a smooth, gentle slope`;
   else if (terrain.slopeAt(a.x, a.z) > 30 || terrain.slopeAt(b.x, b.z) > 34) plan.reason = 'Stations need flatter ground';
+  else if (deckRise > MAX_DECK_RISE) plan.reason = `The ground is too steep for a ${Math.round(plan.terminal * 2)} m terminal`;
   else plan.valid = true;
   return plan;
 }
@@ -364,7 +397,7 @@ export class Lift {
 
   rebuild(terrain: Terrain) {
     this.version++;
-    this.plan = planLift(this.type, this.a, this.b, terrain);
+    this.plan = planLift(this.type, this.a, this.b, terrain, this.has('detachable'));
     const s = this.plan.supports;
     this.dirX = (this.b.x - this.a.x) / this.plan.dist;
     this.dirZ = (this.b.z - this.a.z) / this.plan.dist;
@@ -407,7 +440,7 @@ export class Lift {
     else if (v < 2 * this.L + this.arc) d = Math.min(v - this.L - this.arc, 2 * this.L + this.arc - v);
     else d = 0;
     // Dead slow for the first third of the terminal (the load and unload points), then winding up to line speed.
-    return Math.max(0, Math.min(1, (1 - d / TERMINAL) * 1.5));
+    return Math.max(0, Math.min(1, (1 - d / Math.max(NOSE, this.plan.terminal)) * 1.5));
   }
 
   /** How fast a carrier at u is moving. */
@@ -601,6 +634,31 @@ export class Lift {
     out.x = this.a.x - this.dirX * back - this.dirZ * side;
     out.z = this.a.z - this.dirZ * back + this.dirX * side;
     return towards ? 1 : -1;
+  }
+
+  /**
+   * Height of the station decks and the ramp up to the bottom one at (x, z), or -Infinity away from
+   * them. A terminal on sloping ground is built up level, so guests there stand above the snow.
+   */
+  deckAt(x: number, z: number): number {
+    if (this.type.family === 'surface') return -Infinity;
+    const s = this.plan.supports, term = this.plan.terminal, half = this.gauge * 0.5;
+    let rx = x - this.a.x, rz = z - this.a.z;
+    let along = rx * this.dirX + rz * this.dirZ, side = -rx * this.dirZ + rz * this.dirX;
+    if (along < term + 2 && along > -70) {
+      if (along > -(half + 1.2)) {
+        if (Math.abs(side) < half + 6.5) return s[0].ground + 0.4;
+      } else if (side < half + 3.4 && side > half - QUEUE_LANE_GAP * (QUEUE_FENCED_LANES + 1) - 1.5) {
+        // The ramp runs down from the back of the deck, under the queue maze.
+        return s[0].ground + 0.4 + (along + half + 1.2) * RAMP_GRADE;
+      }
+    }
+    rx = x - this.b.x;
+    rz = z - this.b.z;
+    along = rx * this.dirX + rz * this.dirZ;
+    side = -rx * this.dirZ + rz * this.dirX;
+    if (along > -(term + 2) && along < half + 2 && Math.abs(side) < half + 6.5) return s[s.length - 1].ground + 0.4;
+    return -Infinity;
   }
 
   /** Where rider k of n stands on the load board, waiting for the carrier coming round behind them. */

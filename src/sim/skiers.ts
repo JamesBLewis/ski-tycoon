@@ -360,13 +360,13 @@ export class SkierSystem {
     if (d <= stepLen + 0.01) {
       sk.x = sk.wx;
       sk.z = sk.wz;
-      sk.y = this.game.terrain.heightAt(sk.x, sk.z);
+      sk.y = this.game.surfaceAt(sk.x, sk.z);
       this.walkDone(sk);
       return;
     }
     sk.x += (dx / d) * stepLen;
     sk.z += (dz / d) * stepLen;
-    sk.y = this.game.terrain.heightAt(sk.x, sk.z);
+    sk.y = this.game.surfaceAt(sk.x, sk.z);
     sk.heading = Math.atan2(dx, dz);
     sk.stride += stepLen;
   }
@@ -589,7 +589,7 @@ export class SkierSystem {
       const stepLen = Math.min(d, 9 * dt);
       sk.x += (dx / d) * stepLen;
       sk.z += (dz / d) * stepLen;
-      sk.y = game.terrain.heightAt(sk.x, sk.z) + (lift.type.surface ? 0 : 0.4);
+      sk.y = game.surfaceAt(sk.x, sk.z);
     }
     sk.onFoot = false;
     sk.heading = Math.atan2(lift.dirX, lift.dirZ);
@@ -617,7 +617,7 @@ export class SkierSystem {
       const stepLen = Math.min(d, 6 * dt);
       sk.x += (dx / d) * stepLen;
       sk.z += (dz / d) * stepLen;
-      sk.y = game.terrain.heightAt(sk.x, sk.z);
+      sk.y = game.surfaceAt(sk.x, sk.z);
       if (d > 1) sk.heading = Math.atan2(dx, dz);
     } else {
       sk.heading = Math.atan2(lift.dirX * lane, lift.dirZ * lane);
@@ -1244,7 +1244,7 @@ export class SkierSystem {
             const off = (k - (n - 1) / 2) * (type.surface ? 1.5 : 1.15);
             sk.x = tmpP.x + sideX * off;
             sk.z = tmpP.z + sideZ * off;
-            sk.y = game.terrain.heightAt(sk.x, sk.z);
+            sk.y = game.surfaceAt(sk.x, sk.z);
             sk.hidden = false;
             sk.liftId = -1;
             sk.stuck = 0;

@@ -1,6 +1,6 @@
 import { lotToWorld, type Lot } from '../sim/lots';
 import * as THREE from 'three';
-import { QUEUE_FENCED_LANES, QUEUE_LANE_GAP, QUEUE_ROW_GAP, QUEUE_ROWS, type Lift, LOAD_AT, UNLOAD_AT, TERMINAL } from '../sim/lifts';
+import { QUEUE_FENCED_LANES, QUEUE_LANE_GAP, QUEUE_ROW_GAP, QUEUE_ROWS, type Lift, LOAD_AT, UNLOAD_AT, RAMP_GRADE } from '../sim/lifts';
 import { MeshBuilder } from './meshkit';
 
 export const PAL = {
@@ -452,8 +452,9 @@ function station(m: Model, lift: Lift, top: boolean) {
   const cabin = lift.type.family === 'cabin';
   const wide = leg * 2 + 1.6;
   // Hard-standing: under the terminal, the loading or unloading area, and out to the queue.
-  const padBack = top ? g / 2 + 2 : lift.queueStart + 1;
-  const padFront = detach ? TERMINAL + 2 : 8;
+  const term = lift.plan.terminal;
+  const padBack = top ? g / 2 + 2 : g / 2 + 1.2;
+  const padFront = Math.max(8, term + 2);
   b.box(0, -10, (padBack - padFront) / 2, wide + 3, 10.4, padBack + padFront, PAL.concrete, PAL.snow);
 
   // Bullwheel, spoked, with its hub in the lift's colour.
@@ -483,7 +484,7 @@ function station(m: Model, lift: Lift, top: boolean) {
   } else {
     // Detachable: a long terminal over the line. Grips let go on the way in, banks of tyres slow the
     // carriers to a crawl, carry them round the end and fling them back up to line speed on the way out.
-    const z0 = g / 2 + 2.4, z1 = -TERMINAL;
+    const z0 = g / 2 + 2.4, z1 = -term;
     const zc = (z0 + z1) / 2, len = z0 - z1;
     const roofY = h + (cabin ? 3.4 : 1.7);
     for (const z of [1.2, z1 + 3]) {
@@ -507,6 +508,9 @@ function station(m: Model, lift: Lift, top: boolean) {
       b.box(Math.cos(a) * (g / 2), roofY - 1.15, Math.sin(a) * (g / 2), 0.62, 0.62, 0.62, 0x22262d);
     }
     b.cyl(0, h + 1.2, 0, 0.3, roofY - h - 1.5, 6, PAL.steelDark);
+    // At the mouth, hold-down sheaves bend the rope from level to its climb up the hill.
+    b.box(0, h + 1, z1 + 0.6, g + 1.4, 0.4, 0.6, PAL.steelDark);
+    for (const sx of [-1, 1]) sheaves(b, (sx * g) / 2, h + 0.45, z1 + 0.6, 3.2, 4);
   }
 
   // Operator's hut, beside the loading or unloading point with a window on to it.
@@ -524,6 +528,14 @@ function station(m: Model, lift: Lift, top: boolean) {
     b.box(bx + up * 4.56, 0.4, -7, 0.12, 4.2, 6, 0x8a93a0);
     for (let k = 0; k < 5; k++) b.box(bx + up * 4.64, 0.9 + k * 0.8, -7, 0.06, 0.08, 6, 0x59616e);
     b.beam([bx + up * 4.5, h + 0.4, -7], [(-up * g) / 2, h + 0.4, -7], 0.22, PAL.steelDark);
+  }
+  if (!top) {
+    // Where the deck stands above the snow, a ramp carries the queue up to it. On level ground it lies buried.
+    const x0 = g / 2 + 3.4, x1 = g / 2 - QUEUE_LANE_GAP * (QUEUE_FENCED_LANES + 1) - 1.5;
+    const rz0 = g / 2 + 1.2, rz1 = rz0 + 50, y1 = 0.4 - 50 * RAMP_GRADE;
+    b.quad([x0, 0.4, rz0], [x1, 0.4, rz0], [x1, y1, rz1], [x0, y1, rz1], PAL.snow);
+    b.quad([x1, 0.4, rz0], [x1, -12, rz0], [x1, -12, rz1], [x1, y1, rz1], 0xdfe6f0);
+    b.quad([x0, 0.4, rz0], [x0, y1, rz1], [x0, -12, rz1], [x0, -12, rz0], 0xdfe6f0);
   }
   if (top) unloadArea(m, lift, leg);
   else loadArea(m, lift);
@@ -602,7 +614,7 @@ function unloadArea(m: Model, lift: Lift, leg: number) {
   b.box(x, 0.4, -UNLOAD_AT + 1.6, width + 0.4, 0.08, 2.8, 0x39414f);
   // The ramp begins at the unload line, where the rope breaks over: riders stand and it falls away under them.
   const z0 = -UNLOAD_AT + 1.2, z1 = g / 2 + 13, half = leg + 0.6, drop = 2.4;
-  b.quad([-half, 0.42, z0], [half, 0.42, z0], [half + 2, 0.42 - drop, z1], [-half - 2, 0.42 - drop, z1], PAL.snow);
+  b.quad([half, 0.42, z0], [-half, 0.42, z0], [-half - 2, 0.42 - drop, z1], [half + 2, 0.42 - drop, z1], PAL.snow);
   b.quad([-half, 0.42, z0], [-half - 2, 0.42 - drop, z1], [-half - 2, -9, z1], [-half, -9, z0], 0xdfe6f0);
   b.quad([half + 2, 0.42 - drop, z1], [half, 0.42, z0], [half, -9, z0], [half + 2, -9, z1], 0xdfe6f0);
   b.quad([-half - 2, 0.42 - drop, z1], [half + 2, 0.42 - drop, z1], [half + 2, -9, z1], [-half - 2, -9, z1], 0xdfe6f0);
@@ -662,13 +674,14 @@ export function liftStructure(lift: Lift, height: (x: number, z: number) => numb
   }
   for (let i = 1; i < s.length - 1; i++) {
     const t = s[i];
+    if (t.role !== 'tower') continue;
     const h = t.top - t.ground;
     b.at(t.x, t.ground, t.z, yaw);
     const r = (heavy ? 0.85 : lift.type.surface ? 0.32 : 0.55) * (h > 24 ? 1.35 : 1);
     b.cyl(0, -6, 0, r * 1.25, h + 6.3, 6, PAL.steel, r * 0.8);
     b.box(0, h - 0.1, 0, g + 1.8, 0.5, 0.75, PAL.steelDark);
     // The first tower out of each terminal holds the rope down as much as up, so it carries longer trains.
-    const end = !lift.type.surface && (i === 1 || i === s.length - 2);
+    const end = s[i - 1].role === 'mouth' || s[i + 1].role === 'mouth';
     for (const sx of [-1, 1]) {
       const len = (heavy ? 4.4 : lift.type.surface ? 1.6 : 3) * (end ? 1.5 : 1);
       sheaves(b, (sx * g) / 2, h - 0.2, 0, len, (heavy ? 4 : lift.type.surface ? 2 : 3) + (end ? 2 : 0));
