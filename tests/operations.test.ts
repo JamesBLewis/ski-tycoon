@@ -121,6 +121,51 @@ describe('snow and grooming', () => {
   });
 });
 
+describe('corduroy', () => {
+  it('only shows where a snowcat has actually groomed', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    // The demo resort was groomed overnight, except runs that are off the list.
+    for (const r of game.runs) expect(r.groomed).toBe(r.groom ? r.groomLanes : 0);
+    // A brand-new run is fresh snow with no corduroy on it.
+    const run = game.runs.find((r) => r.groom && r.groomLanes >= 2)!;
+    const fresh = game.addRun(run.pts.map((p) => ({ x: p.x + 1, z: p.z })), run.width, { free: true });
+    if (fresh.ok) expect(fresh.item!.groomed).toBe(0);
+
+    // After the lifts close, a cat works the run one pass at a time: up the first, down the second.
+    until(game, 17);
+    run.groomed = 0;
+    run.condition = 40;
+    expect(game.groomNow(run.id)).toBe(true);
+    let lastDone = 0;
+    for (let i = 0; i < 20000 && !(run.grooming && run.groomLane === 1 && run.groomDone > 1.5); i++) {
+      game.tick(0.1);
+      const cover = Math.max(run.groomed, run.groomDone);
+      expect(cover).toBeGreaterThanOrEqual(lastDone);
+      lastDone = cover;
+    }
+    expect(run.grooming).toBe(true);
+    expect(run.groomedSpan(0, run.groomDone)).toEqual([0, run.length]);
+    const second = run.groomedSpan(1, run.groomDone)!;
+    expect(second[0]).toBe(0); // the second pass started at the top
+    expect(second[1]).toBeGreaterThan(run.length * 0.4);
+    expect(second[1]).toBeLessThan(run.length);
+    expect(run.groomedSpan(2, run.groomDone)).toBeNull();
+    // Morning comes before the cat is done: the corduroy stays exactly where it got to.
+    const done = run.groomDone;
+    game.groomers.endNight();
+    expect(run.grooming).toBe(false);
+    expect(run.groomed).toBeCloseTo(done, 1);
+    // And it survives a save.
+    const loaded = Game.fromSave(JSON.parse(JSON.stringify(game.toSave())));
+    expect(loaded.runById(run.id)!.groomed).toBeCloseTo(done, 1);
+    // Finishing a run covers every pass.
+    run.startGrooming();
+    run.finishGrooming();
+    expect(run.groomed).toBe(run.groomLanes);
+  });
+});
+
 describe('lift upgrades', () => {
   it('makes a chair carry more, run faster, ride storms out and feel better', () => {
     const game = new Game(DEMO_SEED);

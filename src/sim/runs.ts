@@ -29,6 +29,8 @@ export interface RunData {
   snowmaking?: boolean;
   /** Winch anchor at the top, so a snowcat can groom the steep pitches. */
   winch?: boolean;
+  /** How much of the run carries corduroy, in snowcat passes (see `Run.groomed`). */
+  groomed?: number;
 }
 
 export type RunUpgrade = 'park' | 'lit' | 'snowmaking' | 'winch';
@@ -223,6 +225,13 @@ export class Run {
   groomS = 0;
   /** Condition when the cat started: the ungroomed part of the run still looks like this. */
   groomFrom = 100;
+  /**
+   * Where a snowcat has left corduroy, counted in passes: 0 means never groomed, `groomLanes`
+   * means every pass is done, and 2.5 means two passes plus half of the third. Passes always
+   * go in the same order (the first up the left of the run, the next down beside it, and so
+   * on), so this one number says exactly which strips of snow have been groomed.
+   */
+  groomed = 0;
   snowmaking = false;
   winch = false;
   park = false;
@@ -256,6 +265,7 @@ export class Run {
     this.snowmaking = data.snowmaking ?? false;
     this.winch = data.winch ?? false;
     this.rebuild(terrain);
+    this.groomed = Math.min(this.groomLanes, Math.max(0, data.groomed ?? 0));
   }
 
   rebuild(terrain: Terrain) {
@@ -303,32 +313,67 @@ export class Run {
     this.groomS = this.length;
   }
 
+  /** How many passes the working cat has done so far, counting the current one fractionally. */
+  get groomDone(): number {
+    if (!this.grooming) return 0;
+    const pass = this.groomUp ? (this.length - this.groomS) / this.length : this.groomS / this.length;
+    return Math.min(this.groomLanes, this.groomLane + Math.max(0, pass));
+  }
+
   /** The cat has moved: condition climbs with the share of the run it has covered. */
   groomProgress(lane: number, up: boolean, s: number) {
     this.groomLane = lane;
     this.groomUp = up;
     this.groomS = s;
-    const pass = up ? (this.length - s) / this.length : s / this.length;
-    this.condition = this.groomFrom + (100 - this.groomFrom) * Math.min(1, (lane + pass) / this.groomLanes);
+    this.condition = this.groomFrom + (100 - this.groomFrom) * Math.min(1, this.groomDone / this.groomLanes);
   }
 
-  /** Has the cat already been over this spot? (`off` is the sideways offset from the centreline.) */
+  /**
+   * Sideways offset from the centreline of pass `lane`. Passes are a tiller-width apart, centred
+   * on the run, and held back from the edges on a run narrower than its passes.
+   */
+  laneOffset(lane: number): number {
+    const lanes = this.groomLanes;
+    const edge = Math.max(0, this.width * 0.5 - 2);
+    return Math.min(edge, Math.max(-edge, -lanes * LANE_WIDTH * 0.5 + (lane + 0.5) * LANE_WIDTH));
+  }
+
+  /** Which pass covers a point `off` to the side of the centreline. */
+  laneAt(off: number): number {
+    const lanes = this.groomLanes;
+    return Math.min(lanes - 1, Math.max(0, Math.floor((off + lanes * LANE_WIDTH * 0.5) / LANE_WIDTH)));
+  }
+
+  /**
+   * The stretch of pass `lane` (distances from the top) that is groomed once `done` passes are
+   * complete, or null if the cat has not reached it. Even passes run uphill, odd ones down.
+   */
+  groomedSpan(lane: number, done: number): [number, number] | null {
+    if (lane < Math.floor(done)) return [0, this.length];
+    if (lane > Math.floor(done)) return null;
+    const part = (done - lane) * this.length;
+    if (part <= 0) return null;
+    return lane % 2 === 0 ? [this.length - part, this.length] : [0, part];
+  }
+
+  /** Has the working cat already been over this spot tonight? (`off` is the sideways offset from the centreline.) */
   isGroomedAt(s: number, off: number): boolean {
     if (!this.grooming) return false;
-    const lanes = this.groomLanes;
-    const lane = Math.min(lanes - 1, Math.max(0, Math.floor((off + lanes * LANE_WIDTH * 0.5) / LANE_WIDTH)));
-    if (lane !== this.groomLane) return lane < this.groomLane;
-    return this.groomUp ? s >= this.groomS : s <= this.groomS;
+    const span = this.groomedSpan(this.laneAt(off), this.groomDone);
+    return !!span && s >= span[0] && s <= span[1];
   }
 
   /** The cat has finished every pass. Returns true if the run stopped being rough. */
   finishGrooming(): boolean {
     this.grooming = false;
+    this.groomed = this.groomLanes;
     return this.restore(100);
   }
 
   /** The cat left part-way: keep what was done. */
   settleGrooming() {
+    // Passes always go in the same order, so the corduroy now covers whichever reached further.
+    this.groomed = Math.max(this.groomed, this.groomDone);
     this.grooming = false;
     this.restore(this.condition);
   }
@@ -392,7 +437,7 @@ export class Run {
   }
 
   toData(): RunData {
-    return { id: this.id, name: this.name, pts: this.pts.map((p) => ({ x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 })), width: this.width, groom: this.groom, condition: Math.round(this.condition), park: this.park, lit: this.lit, madeSnow: Math.round(this.madeSnow), snowmaking: this.snowmaking, winch: this.winch };
+    return { id: this.id, name: this.name, pts: this.pts.map((p) => ({ x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 })), width: this.width, groom: this.groom, condition: Math.round(this.condition), park: this.park, lit: this.lit, madeSnow: Math.round(this.madeSnow), snowmaking: this.snowmaking, winch: this.winch, groomed: Math.round(this.groomed * 100) / 100 };
   }
 }
 
