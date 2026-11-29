@@ -216,22 +216,31 @@ export class GroundTexture {
       ctx.lineWidth = run.width * k;
       trace(run);
       ctx.stroke();
-
+    }
+    // Everything a snowcat or a skier has done to the snow goes on after every run's base fill,
+    // so where runs meet or cross, one run's snow never paints over the other's lines.
+    for (const run of runs) {
+      const wear = 1 - wearLevel(run) / WEAR_LEVELS;
       // Corduroy wherever a snowcat has been, laid down pass by pass the way it drove,
       // fading as skiers carve it away. A run no cat has touched has none.
       if (wear < 0.8 && run.groomed > 0) this.corduroy(run, run.groomed, 1 - wear / 0.8, false);
 
-      // Troughs between the moguls (the bumps themselves are 3D, drawn by the world).
-      ctx.fillStyle = 'rgba(104,130,176,0.5)';
+      // The scraped, icy trough just below each mogul's crest, where everyone turns. In the
+      // checkerboard these line up into the zig-zag troughs (the bumps themselves are 3D).
       for (const m of mogulSpots(run)) {
-        const down = 1.5 * m.size;
+        const down = 0.85 * m.halfL;
+        ctx.fillStyle = `rgba(104,130,176,${(0.2 + 0.35 * m.h).toFixed(3)})`;
         ctx.beginPath();
-        ctx.ellipse(this.px(m.x + Math.sin(m.angle) * down), this.px(m.z + Math.cos(m.angle) * down), 2.3 * m.size * k, 1.3 * m.size * k, -m.angle, 0, Math.PI * 2);
+        ctx.ellipse(this.px(m.x + Math.sin(m.angle) * down), this.px(m.z + Math.cos(m.angle) * down), 0.9 * m.halfW * k, 0.34 * m.halfL * k, -m.angle, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // Fresh corduroy behind a working snowcat: finished passes, then the one it is on.
-      if (run.grooming) this.corduroy(run, run.groomDone, 1, true);
+    }
+    // Fresh corduroy behind a working snowcat (finished passes, then the one it is on) goes
+    // over everything, including the old snow of any run it crosses.
+    for (const run of runs) if (run.grooming) this.corduroy(run, run.groomDone, 1, true);
+    for (const run of runs) {
+      const p = run.plan;
 
       // Thin cover: earth and rock starting to show through.
       if (run.depth < THIN_COVER) {

@@ -1,6 +1,7 @@
 import { DEG } from '../core/rng';
 import { slopeClass, type Vec2 } from '../config';
 import type { Terrain } from '../world/terrain';
+import { MogulField } from './moguls';
 
 export const RUN_STEP = 3;
 export const RUN_MIN_WIDTH = 16;
@@ -31,6 +32,8 @@ export interface RunData {
   winch?: boolean;
   /** How much of the run carries corduroy, in snowcat passes (see `Run.groomed`). */
   groomed?: number;
+  /** How far the moguls have crept uphill, in world units. */
+  mogulDrift?: number;
 }
 
 export type RunUpgrade = 'park' | 'lit' | 'snowmaking' | 'winch';
@@ -232,6 +235,8 @@ export class Run {
    * on), so this one number says exactly which strips of snow have been groomed.
    */
   groomed = 0;
+  /** The bumps skiers have built on the run (see `sim/moguls.ts`). */
+  moguls!: MogulField;
   snowmaking = false;
   winch = false;
   park = false;
@@ -266,6 +271,7 @@ export class Run {
     this.winch = data.winch ?? false;
     this.rebuild(terrain);
     this.groomed = Math.min(this.groomLanes, Math.max(0, data.groomed ?? 0));
+    this.moguls.drift = Math.max(0, data.mogulDrift ?? 0);
   }
 
   rebuild(terrain: Terrain) {
@@ -274,6 +280,14 @@ export class Run {
     for (let i = 0; i < this.plan.n; i++) sum += this.plan.y[i];
     this.altitude = Math.min(1, Math.max(0, sum / this.plan.n / terrain.maxHeight));
     this.layOutPark();
+    // Bump sites depend on the run's shape: lay them out again and regrow them to its condition.
+    const plan = this.plan;
+    this.moguls = new MogulField({
+      length: plan.length,
+      width: this.width,
+      slopeAt: (s) => plan.slope[Math.min(plan.n - 1, Math.max(0, Math.round((s / plan.length) * (plan.n - 1))))],
+    }, this.id);
+    this.moguls.settle(this.condition);
   }
 
   /** Jumps, rails and boxes down a terrain park, alternating sides of the run. */
@@ -326,6 +340,8 @@ export class Run {
     this.groomUp = up;
     this.groomS = s;
     this.condition = this.groomFrom + (100 - this.groomFrom) * Math.min(1, this.groomDone / this.groomLanes);
+    // The tiller flattens every bump it passes over.
+    this.moguls.flatten((ms, off) => this.isGroomedAt(ms, off));
   }
 
   /**
@@ -367,6 +383,7 @@ export class Run {
   finishGrooming(): boolean {
     this.grooming = false;
     this.groomed = this.groomLanes;
+    this.moguls.clear();
     return this.restore(100);
   }
 
@@ -379,6 +396,8 @@ export class Run {
   }
 
   get length() { return this.plan.length; }
+  /** How bumped up the run is, 0 (smooth) to 1 (a full mogul field). */
+  get bumpiness() { return this.moguls.mean; }
   /** The grade on the trail map, from the terrain alone. */
   get difficulty() { return this.plan.difficulty; }
   /** How the run actually skis today: a grade harder once it is badly bumped up. */
@@ -388,10 +407,14 @@ export class Run {
 
   /**
    * A skier has travelled `dist` along the run. Narrow, steep and busy runs wear fastest.
+   * If we know where they are (`s` down the run, `off` to the side), the snow they scraped
+   * builds the bump there; `soft` is above 1 in fresh snow, which piles up faster.
    * Returns true if the run just tipped over into "rough".
    */
-  wear(dist: number, factor = 1): boolean {
-    this.condition = Math.max(0, this.condition - (dist * factor * WEAR_RATE * (1 + this.plan.difficulty * 0.3)) / (this.length * this.width));
+  wear(dist: number, factor = 1, s?: number, off = 0, soft = 1): boolean {
+    const drop = Math.min(this.condition, (dist * factor * WEAR_RATE * (1 + this.plan.difficulty * 0.3)) / (this.length * this.width));
+    this.condition -= drop;
+    if (s !== undefined && drop > 0) this.moguls.deposit(s, off, drop, soft);
     if (!this.rough && this.condition < ROUGH_BELOW) {
       this.rough = true;
       return true;
@@ -401,7 +424,10 @@ export class Run {
 
   /** Set the condition after grooming. Returns true if the run stopped being rough. */
   restore(condition: number): boolean {
+    const before = this.condition;
     this.condition = Math.min(100, Math.max(this.condition, condition));
+    // New snow fills the troughs: every bump shrinks in proportion.
+    if (this.condition > before && before < 100) this.moguls.soften((100 - this.condition) / (100 - before));
     if (this.rough && this.condition > SMOOTH_ABOVE) {
       this.rough = false;
       return true;
@@ -437,48 +463,39 @@ export class Run {
   }
 
   toData(): RunData {
-    return { id: this.id, name: this.name, pts: this.pts.map((p) => ({ x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 })), width: this.width, groom: this.groom, condition: Math.round(this.condition), park: this.park, lit: this.lit, madeSnow: Math.round(this.madeSnow), snowmaking: this.snowmaking, winch: this.winch, groomed: Math.round(this.groomed * 100) / 100 };
+    return { id: this.id, name: this.name, pts: this.pts.map((p) => ({ x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 })), width: this.width, groom: this.groom, condition: Math.round(this.condition), park: this.park, lit: this.lit, madeSnow: Math.round(this.madeSnow), snowmaking: this.snowmaking, winch: this.winch, groomed: Math.round(this.groomed * 100) / 100, mogulDrift: Math.round(this.moguls.drift * 1000) / 1000 };
   }
 }
 
 export interface Mogul {
   x: number;
   z: number;
-  /** Direction of travel at this spot, for orienting the bump. */
+  /** Heading straight down the run here: the bump's local +Z. */
   angle: number;
-  /** 0..1: bumps start small and grow as the run wears further. */
-  size: number;
+  /** How steeply the run falls away here, in radians: the bump tilts with the slope. */
+  pitch: number;
+  /** 0..1 */
+  h: number;
+  /** Half-length along the run and half-width across it, in world units. */
+  halfL: number;
+  halfW: number;
 }
 
-/**
- * Where the moguls are on a run, given its current wear. Each spot in a staggered grid has a
- * fixed threshold, so bumps appear a few at a time and then grow, and grooming removes them.
- */
+/** Every mogul on a run big enough to draw, placed in the world. */
 export function mogulSpots(run: Run): Mogul[] {
-  const wear = 1 - run.surface / 100;
   const out: Mogul[] = [];
-  if (wear <= 0.2) return out;
-  const density = Math.min(1, (wear - 0.2) / 0.55);
   const p = run.plan;
-  const stepS = 5.6, stepW = 5.6;
-  const rows = Math.floor(run.length / stepS);
-  const cols = Math.max(1, Math.floor((run.width - 6) / stepW));
-  let seed = (run.id * 7919 + 17) >>> 0;
-  for (let r = 1; r < rows; r++) {
-    const i = Math.min(p.n - 1, Math.floor(((r * stepS) / run.length) * (p.n - 1)));
-    for (let c = 0; c < cols; c++) {
-      seed = (seed * 1664525 + 1013904223) >>> 0;
-      const threshold = seed / 4294967296;
-      if (threshold > density) continue;
-      const off = ((c + (r % 2 ? 0.75 : 0.25)) / cols - 0.5) * (run.width - 6);
-      if (run.isGroomedAt(r * stepS, off)) continue; // the snowcat has flattened this one
-      out.push({
-        x: p.x[i] - p.tz[i] * off,
-        z: p.z[i] + p.tx[i] * off,
-        angle: Math.atan2(p.tx[i], p.tz[i]),
-        size: Math.min(1, 0.4 + (density - threshold) * 1.5),
-      });
-    }
+  for (const b of run.moguls.bumps()) {
+    const i = Math.min(p.n - 1, Math.max(0, Math.round((b.s / run.length) * (p.n - 1))));
+    out.push({
+      x: p.x[i] - p.tz[i] * b.off,
+      z: p.z[i] + p.tx[i] * b.off,
+      angle: Math.atan2(p.tx[i], p.tz[i]),
+      pitch: Math.max(0, p.slope[i]) / DEG,
+      h: b.h,
+      halfL: b.halfL,
+      halfW: b.halfW,
+    });
   }
   return out;
 }
