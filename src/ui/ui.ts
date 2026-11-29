@@ -111,7 +111,7 @@ export class UI {
     });
     const speeds: [number, string][] = [[0, '❚❚'], [1, '▶'], [2, '▶▶'], [4, '▶▶▶']];
     const speedBtns = speeds.map(([s, label]) => {
-      const b = h('button', { title: s ? `${s}x speed` : 'Pause', onclick: () => (g.speed = s) }, label);
+      const b = h(`button${s === 2 ? '.hide-s' : ''}`, { title: s ? `${s}x speed` : 'Pause', onclick: () => (g.speed = s) }, label);
       this.live.push(() => b.classList.toggle('on', g.speed === s));
       return b;
     });
@@ -167,6 +167,8 @@ export class UI {
   private renderDock() {
     const t = this.tools, g = this.game;
     this.dock.innerHTML = '';
+    // Labels must not swallow taps while building (lift tops are exactly where runs start).
+    this.labelsEl.classList.toggle('passive', t.active);
 
     // Action bar: what is being placed, what it costs, and confirm / cancel.
     if (t.active) {
@@ -196,13 +198,13 @@ export class UI {
     if (this.submenu === 'lift') {
       this.dock.append(h('div.submenu', ...LIFT_ORDER.map((k) => {
         const lt = LIFT_TYPES[k];
-        return h(`button.option${t.kind === 'lift' && t.liftType === k ? '.on' : ''}`, { onclick: () => t.setTool('lift', k) },
+        return h(`button.option${t.kind === 'lift' && t.liftType === k ? '.on' : ''}`, { onclick: () => this.pickType('lift', k) },
           h('b', lt.name), h('em', `from ${$(lt.baseCost + lt.costPerUnit * lt.minLen)}`), h('span', lt.blurb));
       })));
     } else if (this.submenu === 'building') {
       this.dock.append(h('div.submenu', ...BUILDING_ORDER.map((k) => {
         const bt = BUILDING_TYPES[k];
-        return h(`button.option${t.kind === 'building' && t.buildingType === k ? '.on' : ''}`, { onclick: () => t.setTool('building', k) },
+        return h(`button.option${t.kind === 'building' && t.buildingType === k ? '.on' : ''}`, { onclick: () => this.pickType('building', k) },
           h('b', bt.name), h('em', $(bt.cost)), h('span', bt.blurb));
       })));
     }
@@ -212,7 +214,8 @@ export class UI {
     this.dock.append(h('div.toolbar',
       tool('lift', 'Lifts', t.kind === 'lift', () => {
         this.submenu = 'lift';
-        t.setTool('lift', t.liftType);
+        if (t.kind === 'lift') this.renderDock();
+        else t.setTool('lift', t.liftType);
       }),
       tool('run', 'Runs', t.kind === 'run', () => {
         this.submenu = 'none';
@@ -220,7 +223,8 @@ export class UI {
       }),
       tool('build', 'Build', t.kind === 'building', () => {
         this.submenu = 'building';
-        t.setTool('building', t.buildingType);
+        if (t.kind === 'building') this.renderDock();
+        else t.setTool('building', t.buildingType);
       }),
       tool('bulldoze', 'Demolish', t.kind === 'bulldoze', () => {
         this.submenu = 'none';
@@ -233,11 +237,17 @@ export class UI {
         this.syncLabels();
         this.renderDock();
       }, '.toggle'),
-      h('div.sep'),
-      tool('guests', 'Guests', this.panel === 'guests', () => this.togglePanel('guests'), '.toggle'),
-      tool('money', 'Finance', this.panel === 'finance', () => this.togglePanel('finance'), '.toggle'),
+      h('div.sep.hide-s'),
+      tool('guests', 'Guests', this.panel === 'guests', () => this.togglePanel('guests'), '.toggle.hide-s'),
+      tool('money', 'Finance', this.panel === 'finance', () => this.togglePanel('finance'), '.toggle.hide-s'),
     ));
     void g;
+  }
+
+  /** Choose a lift or building type. On phones the picker then folds away to free up the screen. */
+  private pickType(kind: 'lift' | 'building', key: string) {
+    if (matchMedia('(max-width: 760px)').matches) this.submenu = 'none';
+    this.tools.setTool(kind, key);
   }
 
   private toggleSlope() {

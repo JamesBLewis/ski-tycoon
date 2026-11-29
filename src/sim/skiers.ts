@@ -212,7 +212,7 @@ export class SkierSystem {
     for (const sk of this.pool) {
       if (!sk.alive) continue;
       sk.hunger = Math.min(100, sk.hunger + dt * 0.55);
-      if (sk.state !== St.Inside) sk.energy -= sk.drain * dt;
+      if (sk.state !== St.Inside) sk.energy = Math.max(0, sk.energy - sk.drain * dt);
       if (sk.hunger > 88 && sk.state !== St.Inside) {
         this.joy(sk, -dt * 0.2);
         if (!sk.warnedHungry) {
@@ -407,7 +407,7 @@ export class SkierSystem {
     sk.s += ds;
     sk.skiedOnRun += ds;
     sk.phase += (ds * TAU) / WAVELENGTH[sk.skill];
-    if (over > 0) sk.energy -= dt * over * 0.3;
+    if (over > 0) sk.energy = Math.max(0, sk.energy - dt * over * 0.3);
 
     if (over > 0 && game.rng.next() < dt * 0.035 * over) {
       sk.state = St.Fallen;

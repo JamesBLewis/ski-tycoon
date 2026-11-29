@@ -133,7 +133,9 @@ input { font: inherit; color: inherit; }
 /* ---------- side panel ---------- */
 .panel {
   position: absolute; right: 10px; top: calc(max(10px, env(safe-area-inset-top)) + 54px); width: 300px;
-  max-height: calc(100% - 190px); overflow-y: auto; background: var(--paper); border-radius: var(--r);
+  /* Slightly see-through on purpose: an opaque scrolling layer over the WebGL canvas can make
+     the browser cull part of the canvas behind it. */
+  max-height: calc(100% - 190px); overflow-y: auto; background: rgba(251, 250, 245, 0.96); border-radius: var(--r);
   box-shadow: var(--shadow); padding: 12px 14px 14px;
 }
 .panel h2 { margin: 0; font-size: 17px; font-weight: 800; display: flex; align-items: center; gap: 7px; }
@@ -191,6 +193,7 @@ table.days th:first-child, table.days td:first-child { text-align: left; }
   border-radius: 20px; box-shadow: 0 2px 6px rgba(20, 35, 70, 0.25); display: flex; align-items: center; gap: 5px; cursor: pointer;
   will-change: transform;
 }
+.labels.passive .label { pointer-events: none; opacity: 0.8; }
 .label .diff { width: 10px; height: 10px; }
 .label .diff.d3 { box-shadow: 6px -6px 0 var(--black); margin-right: 7px; }
 .label .q { background: var(--accent); color: #fff; border-radius: 10px; padding: 0 5px; font-size: 10.5px; }
@@ -233,14 +236,19 @@ table.days th:first-child, table.days td:first-child { text-align: left; }
 /* ---------- phones ---------- */
 @media (max-width: 760px) {
   :root { font-size: 13px; }
-  .topbar { gap: 5px; left: 6px; right: 6px; }
-  .pill { padding: 5px 8px; gap: 7px; min-height: 40px; }
-  .stat b { font-size: 14px; }
+  .topbar { gap: 4px; left: 6px; right: 6px; }
+  .pill { padding: 5px 7px; gap: 6px; min-height: 40px; }
+  .stat b { font-size: 13.5px; }
+  .stat small { font-size: 9px; letter-spacing: 0.04em; }
+  .speed { padding: 4px; gap: 1px; }
+  .iconbtn { width: 38px; }
   .hide-s { display: none !important; }
-  .speed button { width: 28px; height: 30px; }
+  .speed button { width: 27px; height: 32px; font-size: 10px; }
   .leftcol { width: min(240px, 62vw); left: 6px; top: calc(max(10px, env(safe-area-inset-top)) + 48px); }
   .goal p { font-size: 12.5px; }
-  .tool { min-width: 52px; height: 52px; font-size: 10.5px; padding: 3px 5px; }
+  .tool { min-width: 54px; height: 52px; font-size: 10.5px; padding: 3px 5px; flex: 1 1 auto; }
+  .dock { padding: 0 6px; }
+  .toolbar { width: 100%; }
   .panel {
     left: 6px; right: 6px; width: auto; top: auto; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 72px); max-height: 44vh;
   }

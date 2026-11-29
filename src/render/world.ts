@@ -22,8 +22,8 @@ const NIGHT: Omit<LightKey, 'h'> = { sun: 0x9db4ff, sunI: 0.7, sky: 0x5f7fd6, gn
 const KEYS: LightKey[] = [
   { h: 0, ...NIGHT },
   { h: 5.6, ...NIGHT },
-  { h: 7.2, sun: 0xffb07a, sunI: 2.1, sky: 0x9db8f0, gnd: 0xd9e2f5, hemiI: 1.1, top: 0x5b82c8, bot: 0xf6c8aa, glow: 0.55 },
-  { h: 9, sun: 0xfff0d8, sunI: 4.0, sky: 0x9fc0ff, gnd: 0xe6efff, hemiI: 1.15, top: 0x5b9ce0, bot: 0xd0e6f7, glow: 0 },
+  { h: 7, sun: 0xffb98a, sunI: 2.6, sky: 0xa2bbf2, gnd: 0xdfe6f7, hemiI: 1.1, top: 0x5b86cc, bot: 0xf6cfb4, glow: 0.5 },
+  { h: 8.2, sun: 0xfff0d8, sunI: 4.0, sky: 0x9fc0ff, gnd: 0xe6efff, hemiI: 1.15, top: 0x5b9ce0, bot: 0xd0e6f7, glow: 0 },
   { h: 13, sun: 0xfff6e6, sunI: 4.3, sky: 0xa2c4ff, gnd: 0xe9f1ff, hemiI: 1.15, top: 0x4f95df, bot: 0xd6ebfa, glow: 0 },
   { h: 16, sun: 0xffdca6, sunI: 3.9, sky: 0x9ab6f2, gnd: 0xe6ecfa, hemiI: 1.1, top: 0x5a90d2, bot: 0xf3ddc2, glow: 0.12 },
   { h: 18, sun: 0xff9a68, sunI: 1.9, sky: 0x8f9fe2, gnd: 0xc8cfee, hemiI: 1.05, top: 0x3a4d92, bot: 0xf3a684, glow: 0.8 },

@@ -83,7 +83,7 @@ export class Game {
   money = START_MONEY;
   ticketPrice = 35;
   /** Game minutes since midnight of day 1. */
-  time = 7.6 * 60;
+  time = 7.9 * 60;
   speed = 1;
   rating = 62;
   ratingEma = 62;
