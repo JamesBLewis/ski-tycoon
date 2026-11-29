@@ -1,7 +1,7 @@
 import { VILLAGE, type Vec2 } from '../config';
 import type { Game } from './game';
 import type { GNode, ResortGraph } from './graph';
-import { LANE_WIDTH, newRunSample, type Run } from './runs';
+import { newRunSample, type Run } from './runs';
 
 /** Where the snowcats live: a shed on the east side of the village. */
 export const DEPOT: Vec2 = { x: VILLAGE.x + 92, z: VILLAGE.z + 86 };
