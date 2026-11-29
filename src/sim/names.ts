@@ -1,22 +1,25 @@
 import type { Rng } from '../core/rng';
 
+// Every lift, run and building name below is borrowed from a real Australian
+// ski field: Thredbo, Perisher, Charlotte Pass, Mt Buller, Falls Creek, Mt Hotham
+// and the Main Range backcountry around Kosciuszko.
 const RUN_NAMES: string[][] = [
-  ['Snowshoe Lane', 'Lazy Marmot', 'Cocoa Cruise', 'Bunny Hollow', 'Meadow Glide', 'Slow Poke', 'First Tracks', 'Dawdle', 'Mitten Way', 'Tea Time', 'Pinecone Path', 'Easy Does It', 'Snowdrop', 'Wander', 'Featherbed'],
-  ['Fox Trot', 'Larch Line', 'Bluebird', 'Corduroy Road', 'Switchback', 'Sidewinder', 'Otter Slide', 'Juniper', 'High Street', 'Ridge Runner', 'Rolling Thunder', 'Cloud Nine', 'Hare Raiser', 'Goldrush', 'Tailwind'],
-  ['Black Ice', 'Raven', 'Powder Keg', 'The Plunge', 'Nightjar', 'Thunderbolt', 'Hawk Dive', 'Cold Snap', 'Sawtooth', 'Free Fall', 'Wolf Run', 'Gunbarrel', 'Lightning Rod', 'The Flume', 'Storm Door'],
-  ['The Widow', 'Last Rites', 'Vertigo', 'Goat Only', 'Elevator Shaft', 'No Refunds', 'The Cheese Grater', 'Regret', 'Edge of Reason', 'Abyss', 'Point of No Return', 'Jawbreaker'],
+  ['Friday Flat', 'Bunny Walk', 'Village Trail', 'Front Valley', 'Bourke Street', 'Wombats Ramble', 'Village Bowl', 'Pretty Valley'],
+  ['Supertrail', 'High Noon', 'Sundance', 'Walkabout', 'Snowgums', 'Cruiser', 'Drovers Dream', 'Little Buller Spur', 'Federation', 'Heavenly Valley', 'Sun Valley', 'Pleasant Valley', 'Ruined Castle', 'Burnt Hut Spur', 'Olympic'],
+  ['Funnel Web', "Michael's Mistake", 'World Cup', 'Kamikaze', "Fanny's Finish", "Mary's Slide", 'Blue Ribbon', 'Gotcha', 'International', 'Gunbarrel'],
+  ['Main Range', 'Club Lake Couloir', 'Watsons Crags', 'Twynam', 'Carruthers Peak', 'Mt Townsend', 'Ramshead', 'Abbott Peak', 'The Sentinel', 'Mt Feathertop', 'Hannels Spur'],
 ];
-const LIFT_NAMES = ['Summit', 'Pinecrest', 'Larkspur', 'Eagle', 'Timberline', 'Sunrise', 'Marmot', 'Northstar', 'Bluebird', 'Foxglove', 'Cornice', 'Silver Fir', 'Alpenglow', 'Ptarmigan', 'Juniper', 'Ridgeline', 'Stargazer', 'Snowbowl'];
+const LIFT_NAMES = ['Kosciuszko', 'Crackenback', 'Karels', 'Merritts', 'Sponars', 'Antons', 'Ramshead', 'Eyre', 'Interceptor', 'Freedom', 'Leichhardt', 'Mt Perisher', 'Ridge', 'Drift', 'Blue Cow', 'Guthega', 'Scotts', 'Maguires', 'Eagle', 'Bourke Street', 'Blue Bullet', 'Howqua', 'Chamois', 'Wombat', 'Big D', 'Orchard', 'Road Runner', 'Summit', 'Playground'];
 const LIFT_SUFFIX: Record<string, string> = { carpet: 'Carpet', rope: 'Rope Tow', tbar: 'T-Bar', double: 'Double', quad: 'Express', gondola: 'Gondola' };
 const BUILDING_NAMES: Record<string, string[]> = {
-  lodge: ['The Hearth', 'Timber Lodge', 'Fireside Lodge', 'The Antler', 'Snowline Lodge', 'The Larder', 'Elk Horn Lodge'],
-  hut: ['Cocoa Corner', 'The Warm Mitten', 'Marshmallow Hut', 'Sip & Ski', 'The Thermos', 'Mug Shot', 'Fondue Stop'],
-  cafe: ['The Top Shot', 'Cloud Café', 'Bean There', 'High Grounds', 'The Daily Grind', 'Latte Altitude', 'Peak Roast', 'Flat White Out'],
-  toilet: ['The Long Drop', 'Powder Room', 'Yellow Snow', 'The Thunderbox', 'Relief Station', 'The Dunny', 'Comfort Stop', 'Spend a Penny'],
-  kiosk: ['Ticket Kiosk', 'Pass Office', 'Ticket Window', 'Day Pass Desk', 'Tickets East', 'Tickets West'],
-  staffbase: ['Staff Base', 'Liftie Lodge', 'The Bunkhouse', 'Crew Quarters', 'Upper Staff Base'],
-  carpark: ['Lot A', 'Lot B', 'Lot C', 'Lot D', 'Lot E', 'Lot F', 'Lot G', 'Lot H', 'Overflow Lot', 'Creekside Lot', 'Sunny Lot'],
-  lookout: ['Eagle Eye', 'Top of the World', 'Panorama Deck', 'Cloud Deck', 'The Perch', 'Vista Point'],
+  lodge: ['Kosciuszko Chalet', 'Merritts Mountain House', 'Perisher Centre', 'Thredbo Alpine Hotel', 'The Man From Snowy River', 'Arlberg Hotham', 'Pender Lea'],
+  hut: ['Seamans Hut', 'Wallace Hut', 'Cope Hut', 'Cesjacks Hut', 'Cascade Hut', 'Derschkos Hut'],
+  cafe: ['Eagles Nest', 'Koflers Hut', 'Frying Pan Inn', 'Black Bear Inn'],
+  toilet: ['Valley Terminal Amenities', 'Friday Flat Amenities', 'Smiggins Amenities', 'Guthega Amenities', 'Blue Cow Amenities', 'Windy Corner Amenities', 'Hotham Central Amenities', 'Mirimbah Amenities'],
+  kiosk: ['Valley Terminal Tickets', 'Bullocks Flat Tickets', 'Perisher Valley Tickets', 'Windy Corner Tickets', 'Mirimbah Tickets', 'Hotham Central Tickets'],
+  staffbase: ['Jindabyne Staff Base', 'Crackenback Staff Base', 'Mt Beauty Staff Base', 'Bright Staff Base', 'Mansfield Staff Base'],
+  carpark: ['Bullocks Flat', 'Friday Flat', 'Perisher Valley', 'Smiggin Holes', 'Guthega', 'Charlotte Pass', 'Windy Corner', 'Mirimbah', 'Hotham Central', 'Dinner Plain', 'Sawpit Gully'],
+  lookout: ['Kosciuszko Lookout', 'Rawsons Pass', 'Charlotte Pass Lookout', 'Mt Hotham Summit', 'Mt Buller Summit', 'Mt Stirling', 'Ramshead Lookout'],
 };
 const FIRST = ['Mia', 'Leo', 'Ava', 'Noah', 'Zoe', 'Finn', 'Ivy', 'Kai', 'Ruby', 'Max', 'Nora', 'Eli', 'Lena', 'Hugo', 'Tess', 'Owen', 'Maya', 'Jack', 'Elsa', 'Sam', 'Aria', 'Theo', 'Cleo', 'Luca', 'Anya', 'Ben', 'Freya', 'Otto', 'Wren', 'Milo', 'Sana', 'Raj', 'Yuki', 'Omar', 'Lucia', 'Dev', 'Ines', 'Tomas', 'Priya', 'Jonas', 'Keiko', 'Mateo', 'Sofia', 'Arlo', 'Greta', 'Niko', 'Hana', 'Felix'];
 const LAST = 'ABCDEFGHJKLMNPRSTVW';
