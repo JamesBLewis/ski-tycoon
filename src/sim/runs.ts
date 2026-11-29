@@ -32,6 +32,8 @@ export interface RunData {
   winch?: boolean;
   /** How much of the run carries corduroy, in snowcat passes (see `Run.groomed`). */
   groomed?: number;
+  /** New snow lying on the surface, in cm. */
+  dusting?: number;
   /** How far the moguls have crept uphill, in world units. */
   mogulDrift?: number;
 }
@@ -65,6 +67,9 @@ const LIGHT_RUN_COST = 0.045;
 const WEAR_RATE = 16;
 /** Below this a run has bumped up so badly that it skis a grade harder. */
 export const ROUGH_BELOW = 25;
+/** New snow that hides corduroy completely, and the most that is worth tracking, in cm. */
+export const DUSTING_HIDES = 9;
+const DUSTING_MAX = 30;
 /** A rough run goes back to its normal grade once groomed above this. */
 const SMOOTH_ABOVE = 55;
 /** Grooming price per unit of piste area. */
@@ -235,6 +240,11 @@ export class Run {
    * on), so this one number says exactly which strips of snow have been groomed.
    */
   groomed = 0;
+  /**
+   * Centimetres of new snow lying on top of whatever skiers and snowcats last did to the run. It
+   * hides the corduroy and rounds off the bumps until it is skied off or groomed in.
+   */
+  dusting = 0;
   /** The bumps skiers have built on the run (see `sim/moguls.ts`). */
   moguls!: MogulField;
   snowmaking = false;
@@ -267,6 +277,7 @@ export class Run {
     this.park = data.park ?? false;
     this.lit = data.lit ?? false;
     this.madeSnow = data.madeSnow ?? 0;
+    this.dusting = data.dusting ?? 0;
     this.snowmaking = data.snowmaking ?? false;
     this.winch = data.winch ?? false;
     this.rebuild(terrain);
@@ -382,6 +393,7 @@ export class Run {
   /** The cat has finished every pass. Returns true if the run stopped being rough. */
   finishGrooming(): boolean {
     this.grooming = false;
+    this.dusting = 0;
     this.groomed = this.groomLanes;
     this.moguls.clear();
     return this.restore(100);
@@ -414,6 +426,8 @@ export class Run {
   wear(dist: number, factor = 1, s?: number, off = 0, soft = 1): boolean {
     const drop = Math.min(this.condition, (dist * factor * WEAR_RATE * (1 + this.plan.difficulty * 0.3)) / (this.length * this.width));
     this.condition -= drop;
+    // Skiers pack the new snow down as they go.
+    if (this.dusting > 0) this.dusting = Math.max(0, this.dusting - drop * 0.05);
     if (s !== undefined && drop > 0) this.moguls.deposit(s, off, drop, soft);
     if (!this.rough && this.condition < ROUGH_BELOW) {
       this.rough = true;
@@ -433,6 +447,17 @@ export class Run {
       return true;
     }
     return false;
+  }
+
+  /** Snow has fallen on the run: it lies over the corduroy and fills in the troughs between the bumps. */
+  snowOn(cm: number) {
+    this.dusting = Math.min(DUSTING_MAX, this.dusting + cm);
+    this.moguls.soften(Math.exp(-cm * 0.035));
+  }
+
+  /** How far the corduroy is hidden under new snow, 0 (crisp) to 1 (gone). */
+  get buried(): number {
+    return Math.min(1, this.dusting / DUSTING_HIDES);
   }
 
   /** Interpolated centreline sample at distance s from the top. */
@@ -463,7 +488,7 @@ export class Run {
   }
 
   toData(): RunData {
-    return { id: this.id, name: this.name, pts: this.pts.map((p) => ({ x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 })), width: this.width, groom: this.groom, condition: Math.round(this.condition), park: this.park, lit: this.lit, madeSnow: Math.round(this.madeSnow), snowmaking: this.snowmaking, winch: this.winch, groomed: Math.round(this.groomed * 100) / 100, mogulDrift: Math.round(this.moguls.drift * 1000) / 1000 };
+    return { id: this.id, name: this.name, pts: this.pts.map((p) => ({ x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 })), width: this.width, groom: this.groom, condition: Math.round(this.condition), park: this.park, lit: this.lit, madeSnow: Math.round(this.madeSnow), snowmaking: this.snowmaking, winch: this.winch, groomed: Math.round(this.groomed * 100) / 100, dusting: Math.round(this.dusting * 10) / 10, mogulDrift: Math.round(this.moguls.drift * 1000) / 1000 };
   }
 }
 

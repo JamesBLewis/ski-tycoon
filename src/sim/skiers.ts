@@ -1,4 +1,4 @@
-import { LOAD_AT, UNLOAD_AT } from './lifts';
+import { GATE_OPEN, LOAD_AT, SCAN_OPEN, UNLOAD_AT } from './lifts';
 import { TOILET_FAIR } from './buildings';
 import { clamp, TAU } from '../core/rng';
 import { lotToWorld } from './lots';
@@ -83,6 +83,8 @@ export class Skier {
   homeLot = -1;
   /** Ticket desk being queued at. */
   deskId = -1;
+  /** How far along the lift queue's path this guest still is from the wait line (see `Lift.slotT`). */
+  qT = 0;
   thenLift = -1; thenRun = -1; thenS = 0;
   // skiing
   runId = -1;
@@ -608,20 +610,45 @@ export class SkierSystem {
       return;
     }
     if (lift.broken && sk.waited > 6 && sk.waited - dt <= 6) this.think(sk, `${lift.name} has broken down`, -1);
-    const idx = lift.queue.indexOf(sk.id);
-    const lane = lift.queueSlot(Math.max(0, idx), tmpV);
+    const idx = Math.max(0, lift.queue.indexOf(sk.id));
+    const target = lift.slotT(idx);
     sk.onFoot = false;
-    const dx = tmpV.x - sk.x, dz = tmpV.z - sk.z;
-    const d = Math.hypot(dx, dz);
-    if (d > 0.15) {
-      const stepLen = Math.min(d, 6 * dt);
-      sk.x += (dx / d) * stepLen;
-      sk.z += (dz / d) * stepLen;
-      sk.y = game.surfaceAt(sk.x, sk.z);
-      if (d > 1) sk.heading = Math.atan2(dx, dz);
+    if (target >= lift.mazeEnd) {
+      // The maze is full: the tail of the line stands in the open beyond it.
+      const lane = lift.queueSlot(idx, tmpV);
+      sk.qT = target;
+      const dx = tmpV.x - sk.x, dz = tmpV.z - sk.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 0.15) {
+        const stepLen = Math.min(d, 6 * dt);
+        sk.x += (dx / d) * stepLen;
+        sk.z += (dz / d) * stepLen;
+        if (d > 1) sk.heading = Math.atan2(dx, dz);
+      } else sk.heading = Math.atan2(lift.dirX * lane, lift.dirZ * lane);
     } else {
-      sk.heading = Math.atan2(lift.dirX * lane, lift.dirZ * lane);
+      // Shuffle along the lanes towards their place, round the end of each fence rather than through it.
+      const before = sk.qT;
+      sk.qT = Math.max(target, Math.min(sk.qT, lift.mazeEntry) - 9 * dt);
+      if (!lift.type.surface && before > lift.scanLine && sk.qT <= lift.scanLine) {
+        // Through the turnstile: the reader beeps and the paddle swings.
+        lift.scan[idx % 2] = SCAN_OPEN;
+        game.emit('gate', lift, 'scan');
+      }
+      const px = sk.x, pz = sk.z;
+      const lane = lift.mazePoint(sk.qT, idx % 2, tmpV);
+      // Ease sideways into the path so nobody snaps on to it.
+      const ex = tmpV.x - sk.x, ez = tmpV.z - sk.z;
+      const e = Math.hypot(ex, ez);
+      const stepLen = Math.min(e, 11 * dt);
+      if (e > 1e-4) {
+        sk.x += (ex / e) * stepLen;
+        sk.z += (ez / e) * stepLen;
+      }
+      const mx = sk.x - px, mz = sk.z - pz;
+      if (mx * mx + mz * mz > 1e-5) sk.heading = Math.atan2(mx, mz);
+      else if (sk.qT <= target + 0.01) sk.heading = Math.atan2(lift.dirX * lane, lift.dirZ * lane);
     }
+    sk.y = game.surfaceAt(sk.x, sk.z);
     sk.waited += dt;
     if (sk.waited > 14) {
       this.joy(sk, -dt * 0.4);
@@ -1062,6 +1089,8 @@ export class SkierSystem {
       lift.queue.push(sk.id);
       sk.liftId = lift.id;
       sk.waited = 0;
+      // They come in through the turnstiles and walk the lanes to the back of the line.
+      sk.qT = lift.mazeEntry;
       sk.state = St.Queue;
       return;
     }
@@ -1071,7 +1100,9 @@ export class SkierSystem {
     if (to.kind === 'liftBase') {
       const lift = game.liftById(to.liftId);
       if (lift) {
-        lift.queueSlot(lift.queue.length, tmpV);
+        // Head for the mouth of the queue maze, or the tail of the line if it has spilled out of it.
+        if (lift.slotT(lift.queue.length) >= lift.mazeEnd) lift.queueSlot(lift.queue.length, tmpV);
+        else lift.mazePoint(lift.mazeEntry, game.rng.next() < 0.5 ? 0 : 1, tmpV);
         tx = tmpV.x;
         tz = tmpV.z;
       }
@@ -1204,6 +1235,9 @@ export class SkierSystem {
     const game = this.game;
     for (const lift of game.lifts) {
       const L = lift.L, type = lift.type;
+      lift.gate = Math.max(0, lift.gate - dt);
+      lift.scan[0] = Math.max(0, lift.scan[0] - dt);
+      lift.scan[1] = Math.max(0, lift.scan[1] - dt);
       const hasRiders = lift.carriers.some((c) => c.riders.length > 0);
       // After closing time the lift keeps turning until the queue and the line are clear.
       if (lift.broken) {
@@ -1277,11 +1311,17 @@ export class SkierSystem {
           }
           // ...and the gate lets the next row through behind it.
           if (lift.open && !lift.loading.length) {
-            const next = Math.min(lift.seats, lift.queue.length);
+            // Only people who have reached the wait line: anyone still walking the maze is not there yet.
+            let next = 0;
+            while (next < lift.seats && next < lift.queue.length && this.pool[lift.queue[next]].qT <= lift.slotT(next) + 0.5) next++;
             for (let k = 0; k < next; k++) {
               const sk = this.pool[lift.queue.shift()!];
               sk.state = St.Load;
               lift.loading.push(sk.id);
+            }
+            if (next > 0) {
+              lift.gate = GATE_OPEN;
+              if (!type.surface) game.emit('gate', lift, 'time');
             }
           }
         }

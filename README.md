@@ -70,7 +70,7 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
 - **Lifts**: magic carpet, rope tow, T-bar, double chair, quad chair and gondola. Towers are placed automatically.
   Each lift has its own hours and costs money for every hour it turns.
 - **Stations that work like real ones**: the rope comes down from the first tower to a low terminal, and carriers
-  swing round a bullwheel at each end. Guests scan in at the mouth of a switchback maze, wait at timing gates behind
+  swing round a bullwheel at each end. Guests scan in at turnstiles (which beep and swing aside) at the mouth of a switchback maze, walk its lanes, wait at timing gates behind
   the wheel, slide forward to the load board and sit as the next chair comes round. At the top they stand up short
   of the wheel and slide off down a ramp.
 - **Lift upgrades**: triple or six-seat chairs, detachable grips, weather bubbles, heated seats, footrests, a loading carpet, a
@@ -89,13 +89,16 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
 - **Guests**: four skill levels, skiers and snowboarders, with hunger, energy, happiness and a bladder. They arrive by
   bus or car, queue for a ticket, walk carrying their gear, queue for lifts, carve turns, steer around each other,
   fall on runs that are too hard, eat, and go home.
+- **Tracks in the snow**: wombats, kangaroos and emus leave prints that weather away, are skied flat on a piste, and
+  fill in fast when it snows. New snow also lies over the corduroy and rounds off the moguls until it is skied off or groomed in.
 - **Wildlife**: wombats potter across the runs without a care, mobs of kangaroos and pairs of emus graze the lower
   slopes and bolt when skiers get close, and cockatoos and rosellas wheel over the trees until dusk. Guests love spotting them.
 - **Getting there**: shuttle buses and cars drive the road network and queue behind one another. A car park is cleared,
   sealed ground beside a road, painted with as many bays as fit. Cars come in one driveway, drive the one-way lanes to their
   own bay and leave by the other; each one blocks the aisle while it swings in, so one car park serving everybody backs up
   onto the road. A car park away from the village is a second base area.
-- **Staff**: operators (with snowmobiles and staff bases), groomers, lift mechanics and ski patrol.
+- **Staff**: operators ride out by snowmobile, park, and work their post on foot (beside the load board, or indoors at a
+  shop or ticket window), then walk back and ride home; plus staff bases, groomers, lift mechanics and ski patrol.
 - **Buildings**: lodge, café, cocoa hut, toilets (free, or not: your call), lookout, ticket kiosk, staff base; all of them snap to roads and to each other.
 - **Economy**: construction, lift running costs, wages, power, upkeep, the bus contract; lift tickets, food and
   toilet takings; a resort rating that drives demand; ten goals with cash rewards.

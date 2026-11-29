@@ -178,6 +178,13 @@ export const QUEUE_LANE_GAP = 3.6;
 /** Lanes that get rope fences (longer queues spill out past them). */
 export const QUEUE_FENCED_LANES = 3;
 
+/** Length of one lane of the maze, and of one lane plus the turn into the next. */
+const LANE_LEN = (QUEUE_ROWS - 1) * QUEUE_ROW_GAP;
+const LANE_PITCH = LANE_LEN + QUEUE_LANE_GAP;
+/** Seconds a ticket turnstile stays open after a pass is read, and the timing gates after a chair goes by. */
+export const SCAN_OPEN = 0.5;
+export const GATE_OPEN = 0.9;
+
 export const LIFT_OPEN_RANGE = [6, 11] as const;
 export const LIFT_CLOSE_RANGE = [13, 22] as const;
 
@@ -376,6 +383,10 @@ export class Lift {
   queue: number[] = [];
   /** Riders who have been let through the gate and are standing on the load board for the next carrier. */
   loading: number[] = [];
+  /** Seconds left before the timing gates at the wait line swing shut again. */
+  gate = 0;
+  /** The same for each of the two ticket turnstiles at the mouth of the maze. */
+  scan = [0, 0];
   ridersToday = 0;
   ridersTotal = 0;
   /** Smoothed queue wait in seconds. */
@@ -659,6 +670,53 @@ export class Lift {
     side = -rx * this.dirZ + rz * this.dirX;
     if (along > -(term + 2) && along < half + 2 && Math.abs(side) < half + 6.5) return s[s.length - 1].ground + 0.4;
     return -Infinity;
+  }
+
+  /**
+   * The queue as a path. `t` is the distance a guest still has to shuffle to reach the wait line:
+   * 0 at the front, growing back along lane 0, round the turn into lane 1, and so on. Guests walk
+   * this path rather than cutting across the fences.
+   */
+  slotT(i: number): number {
+    const pair = Math.floor(i / 2);
+    return Math.floor(pair / QUEUE_ROWS) * LANE_PITCH + (pair % QUEUE_ROWS) * QUEUE_ROW_GAP;
+  }
+
+  /** Where the fenced lanes end. Anyone further back than this is standing in the open. */
+  get mazeEnd(): number {
+    return QUEUE_FENCED_LANES * LANE_PITCH - QUEUE_LANE_GAP;
+  }
+
+  /** The line of ticket turnstiles, a little outside the last fenced lane. */
+  get scanLine(): number {
+    return this.mazeEnd + 2.6;
+  }
+
+  /** Where guests walk to before joining: outside the turnstiles. */
+  get mazeEntry(): number {
+    return this.mazeEnd + 6;
+  }
+
+  /** The point `t` along the queue path, for someone in column `col` (0 or 1) of their pair. Returns the lane's direction, as `queueSlot` does. */
+  mazePoint(t: number, col: number, out: Vec2): number {
+    let lane = Math.min(QUEUE_FENCED_LANES - 1, Math.floor(Math.max(0, t) / LANE_PITCH));
+    const r = t - lane * LANE_PITCH;
+    const towards = lane % 2 === 0;
+    let along: number, laneF = lane;
+    if (r <= LANE_LEN || lane === QUEUE_FENCED_LANES - 1) {
+      // In a lane (the last one carries straight on, out through the turnstiles).
+      along = towards ? r : LANE_LEN - r;
+    } else {
+      // Rounding the open end of the fence into the next lane.
+      along = towards ? LANE_LEN : 0;
+      laneF = lane + (r - LANE_LEN) / QUEUE_LANE_GAP;
+      lane++;
+    }
+    const back = this.queueStart + along;
+    const side = this.gauge * 0.5 - laneF * QUEUE_LANE_GAP + (col - 0.5) * 1.5;
+    out.x = this.a.x - this.dirX * back - this.dirZ * side;
+    out.z = this.a.z - this.dirZ * back + this.dirX * side;
+    return towards ? 1 : -1;
   }
 
   /** Where rider k of n stands on the load board, waiting for the carrier coming round behind them. */

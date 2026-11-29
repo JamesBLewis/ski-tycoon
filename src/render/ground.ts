@@ -17,7 +17,7 @@ const CORD_RIB = 2.25;
 export const WEAR_LEVELS = 12;
 export const wearLevel = (run: Run) => Math.round((run.surface / 100) * WEAR_LEVELS);
 /** Everything about a run that changes how its snow is painted. */
-const surfaceKey = (run: Run) => `${wearLevel(run)}|${run.depth < THIN_COVER ? 1 : 0}|${run.closed === 'snow' ? 1 : 0}|${run.lit ? 1 : 0}|${run.grooming ? 1 : 0}|${run.groomed.toFixed(2)}`;
+const surfaceKey = (run: Run) => `${wearLevel(run)}|${run.depth < THIN_COVER ? 1 : 0}|${run.closed === 'snow' ? 1 : 0}|${run.lit ? 1 : 0}|${run.grooming ? 1 : 0}|${run.groomed.toFixed(2)}|${Math.round(run.buried * 6)}`;
 
 export interface ZoneRing {
   x: number;
@@ -223,13 +223,15 @@ export class GroundTexture {
       const wear = 1 - wearLevel(run) / WEAR_LEVELS;
       // Corduroy wherever a snowcat has been, laid down pass by pass the way it drove,
       // fading as skiers carve it away. A run no cat has touched has none.
-      if (wear < 0.8 && run.groomed > 0) this.corduroy(run, run.groomed, 1 - wear / 0.8, false);
+      // New snow lies over it: the ribs soften and then vanish until the cat comes back.
+      const ribs = (1 - wear / 0.8) * (1 - run.buried);
+      if (ribs > 0.04 && run.groomed > 0) this.corduroy(run, run.groomed, ribs, false);
 
       // The scraped, icy trough just below each mogul's crest, where everyone turns. In the
       // checkerboard these line up into the zig-zag troughs (the bumps themselves are 3D).
       for (const m of mogulSpots(run)) {
         const down = 0.85 * m.halfL;
-        ctx.fillStyle = `rgba(104,130,176,${(0.2 + 0.35 * m.h).toFixed(3)})`;
+        ctx.fillStyle = `rgba(104,130,176,${((0.2 + 0.35 * m.h) * (1 - 0.7 * run.buried)).toFixed(3)})`;
         ctx.beginPath();
         ctx.ellipse(this.px(m.x + Math.sin(m.angle) * down), this.px(m.z + Math.cos(m.angle) * down), 0.9 * m.halfW * k, 0.34 * m.halfL * k, -m.angle, 0, Math.PI * 2);
         ctx.fill();

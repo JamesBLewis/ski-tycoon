@@ -124,6 +124,11 @@ function start(kind: StartKind, resume?: SaveData) {
   });
   game.on('toast', (_text: string, kind: string) => sound.play((kind === 'good' || kind === 'bad' ? kind : 'info') as Cue));
   game.on('goal', () => sound.play('goal'));
+  game.on('gate', (lift: { a: { x: number; z: number } }, kind: 'scan' | 'time') => {
+    // Only gates the camera is close to can be heard.
+    const near = 1 - Math.hypot(lift.a.x - rig.target.x, lift.a.z - rig.target.z) / 230;
+    sound.gate(kind, Math.min(1, near) * Math.max(0, Math.min(1, 1.6 - rig.dist / 420)));
+  });
   game.on('structures', () => sound.play('build'));
   game.on('terrain', () => sound.play('demolish'));
   game.on('structures', () => world.syncStructures());

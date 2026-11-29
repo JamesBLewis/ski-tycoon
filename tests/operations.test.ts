@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { buildDemo, DEMO_SEED } from '../src/sim/demo';
 import { Game } from '../src/sim/game';
-import { LIFT_TYPES, LIFT_UPGRADES, LOAD_AT, NOSE, stationHeight, TERMINAL, UNLOAD_AT } from '../src/sim/lifts';
+import { GATE_OPEN, LIFT_TYPES, LIFT_UPGRADES, LOAD_AT, NOSE, stationHeight, TERMINAL, UNLOAD_AT } from '../src/sim/lifts';
+import { TRACK_CAP } from '../src/sim/wildlife';
 import { BUS_CAPACITY, planRoad } from '../src/sim/roads';
 import { CAR_SEATS } from '../src/sim/traffic';
 import { lotFromRoad } from '../src/sim/snap';
@@ -396,8 +397,24 @@ describe('staff, tickets and traffic', () => {
     until(game, 8.3);
     expect(game.lifts.every((l) => l.accepting)).toBe(true);
     expect(game.buildings.filter((b) => b.type.staffed).every((b) => b.serving)).toBe(true);
+    // Nobody is still sitting on a snowmobile: lift operators stand by the load board, the rest are indoors.
+    for (const s of game.crew.sleds) {
+      if (!s.post) continue;
+      expect(s.duty).toBe('working');
+      expect(s.inside).toBe(s.post.kind !== 'lift');
+      if (s.post.kind === 'lift') {
+        const lift = game.liftById(s.post.id)!;
+        expect(Math.hypot(s.ox - lift.a.x, s.oz - lift.a.z)).toBeLessThan(lift.gauge + 8);
+        expect(Math.hypot(s.ox - s.x, s.oz - s.z)).toBeGreaterThan(2);
+      }
+    }
+    // At knocking-off time they walk back to where they parked before riding home.
+    until(game, game.closeHour + 1.02);
+    expect(game.crew.sleds.some((s) => s.duty === 'toSled')).toBe(true);
+    expect(game.crew.sleds.filter((s) => s.duty === 'toSled').every((s) => s.state === 'back')).toBe(true);
+    expect(game.lifts.every((l) => l.unstaffed)).toBe(true);
     until(game, 19.5);
-    expect(game.crew.sleds.every((s) => s.state === 'home')).toBe(true);
+    expect(game.crew.sleds.every((s) => s.state === 'home' && s.duty === 'off')).toBe(true);
     expect(game.lifts.every((l) => l.unstaffed)).toBe(true);
     // Being shut for the night is not a staffing problem.
     expect(game.issues.filter((i) => i.kind !== 'run')).toEqual([]);
@@ -635,5 +652,129 @@ describe('lift stations', () => {
     expect(Math.min(...gaps)).toBeLessThan(Math.max(...gaps) * 0.45);
     until(game, 10);
     expect(lift.ridersToday).toBeGreaterThan(15);
+  });
+});
+
+describe('lift queues and gates', () => {
+  it('walks guests through the turnstiles and along the lanes, not across the fences', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    const p = { x: 0, z: 0 };
+    const last = new Map<number, number>();
+    let joined = 0, scanned = 0, gated = 0, worstOff = 0, biggestStep = 0, inMaze = 0;
+    game.on('gate', (_lift: unknown, kind: string) => (kind === 'scan' ? scanned++ : gated++));
+    for (let i = 0; i < 400000 && game.hour < 11; i++) {
+      game.tick(0.1);
+      for (const lift of game.lifts) {
+        if (lift.type.surface) continue;
+        lift.queue.forEach((id, idx) => {
+          const sk = game.skiers.get(id);
+          const target = lift.slotT(idx);
+          if (target >= lift.mazeEnd) return;
+          inMaze++;
+          const before = last.get(id);
+          if (before === undefined) {
+            // Everyone starts outside the turnstiles.
+            joined++;
+            expect(sk.qT).toBeGreaterThan(lift.scanLine);
+          } else biggestStep = Math.max(biggestStep, before - sk.qT);
+          last.set(id, sk.qT);
+          // Never ahead of their place, and (once settled) standing on the path through the maze.
+          expect(sk.qT).toBeGreaterThanOrEqual(target - 1e-6);
+          lift.mazePoint(sk.qT, idx % 2, p);
+          if (before !== undefined && before < lift.mazeEnd) worstOff = Math.max(worstOff, Math.hypot(sk.x - p.x, sk.z - p.z));
+        });
+        for (const id of [...last.keys()]) if (game.skiers.get(id).state !== St.Queue) last.delete(id);
+      }
+    }
+    expect(joined).toBeGreaterThan(40);
+    expect(inMaze).toBeGreaterThan(500);
+    // They shuffle, never jump: at most a walking pace per step.
+    expect(biggestStep).toBeLessThan(1.2);
+    // Swapping columns when the row ahead leaves is the only time anyone is off the centre of their lane.
+    expect(worstOff).toBeLessThan(1.6);
+    // Every pass was read at a turnstile, and the timing gates opened for each row let through.
+    expect(scanned).toBe(joined);
+    expect(gated).toBeGreaterThan(20);
+  });
+
+  it('opens the gates briefly and shuts them again', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    const lift = game.lifts.find((l) => l.type.key === 'quad')!;
+    let open = 0, shut = 0, scanOpen = 0;
+    for (let i = 0; i < 400000 && game.hour < 10.5; i++) {
+      game.tick(0.1);
+      if (game.hour < 9) continue;
+      if (lift.gate > 0) open++;
+      else shut++;
+      if (lift.scan[0] > 0 || lift.scan[1] > 0) scanOpen++;
+      expect(lift.gate).toBeLessThanOrEqual(GATE_OPEN);
+    }
+    expect(open).toBeGreaterThan(10);
+    expect(shut).toBeGreaterThan(open);
+    expect(scanOpen).toBeGreaterThan(5);
+  });
+});
+
+describe('snow on the surface', () => {
+  it('buries corduroy and softens bumps when it snows, until the run is groomed again', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    const run = game.runs.find((r) => r.groom && !r.needsWinch)!;
+    // Leave it for the bumps to grow, with no snowcat booked to tidy it up.
+    game.setRunGroom(run.id, false);
+    until(game, 15);
+    const bumps = run.moguls.mean;
+    expect(run.dusting).toBe(0);
+    expect(run.buried).toBe(0);
+    // An afternoon and evening of steady snow.
+    game.weather.today = { sky: 'snow', temp: -5, overnight: 12 };
+    const fell = game.weather.rate(16);
+    expect(fell).toBeGreaterThan(0);
+    until(game, 20);
+    expect(run.dusting).toBeGreaterThan(1);
+    expect(run.buried).toBeGreaterThan(0.1);
+    // Skiers kept building the bumps all afternoon, so measure the snow's effect on its own:
+    // a good fall overnight rounds them off by about a quarter.
+    expect(bumps).toBeGreaterThan(0);
+    const before = run.moguls.mean;
+    run.snowOn(8);
+    expect(run.moguls.mean).toBeLessThan(before * 0.8);
+    expect(run.moguls.mean).toBeGreaterThan(before * 0.6);
+    // It round-trips through a save, and the snowcat grooms it back in.
+    const again = Game.fromSave(JSON.parse(JSON.stringify(game.toSave())));
+    expect(again.runById(run.id)!.dusting).toBeCloseTo(run.dusting, 0);
+    run.startGrooming();
+    run.finishGrooming();
+    expect(run.dusting).toBe(0);
+  });
+});
+
+describe('animal tracks', () => {
+  it('are left where animals walk, weather away, and fill in fast under snowfall', () => {
+    const clear = new Game(DEMO_SEED);
+    const snowy = new Game(DEMO_SEED);
+    const total = (g: Game) => Object.values(g.wildlife.tracks).reduce((n, list) => n + list.reduce((a, t) => a + t.strength, 0), 0);
+    for (const g of [clear, snowy]) {
+      g.weather.today = { sky: 'clear', temp: -3, overnight: 0 };
+      for (let i = 0; i < 900; i++) g.tick(0.1);
+    }
+    for (const kind of ['wombat', 'kangaroo', 'emu'] as const) {
+      const list = clear.wildlife.tracks[kind];
+      expect(list.length).toBeGreaterThan(5);
+      expect(list.length).toBeLessThanOrEqual(TRACK_CAP[kind]);
+      for (const t of list) {
+        expect(t.strength).toBeGreaterThan(0);
+        expect(t.strength).toBeLessThanOrEqual(1);
+      }
+      // Oldest first: each animal's newest print is its freshest.
+      expect(list[list.length - 1].strength).toBeGreaterThan(list[0].strength);
+    }
+    expect(total(snowy)).toBeCloseTo(total(clear), 5);
+    // Same animals, same paths, but now it is snowing on one mountain.
+    snowy.weather.today = { sky: 'storm', temp: -6, overnight: 20 };
+    for (const g of [clear, snowy]) for (let i = 0; i < 600; i++) g.tick(0.1);
+    expect(total(snowy)).toBeLessThan(total(clear) * 0.8);
   });
 });
