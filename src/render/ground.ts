@@ -1,0 +1,196 @@
+import * as THREE from 'three';
+import { DEG } from '../core/rng';
+import { LINK_RADIUS, slopeClass, VILLAGE, VILLAGE_RADIUS, WORLD_SIZE } from '../config';
+import type { Game } from '../sim/game';
+import { BUS_STOP } from '../sim/skiers';
+
+export const SLOPE_OVERLAY = ['#58c878', '#5aa4ec', '#4a5263', '#c2475a'];
+const EDGE = ['#2fa84f', '#2d7dd2', '#1f2633', '#1f2633'];
+
+export interface ZoneRing {
+  x: number;
+  z: number;
+  r: number;
+  color: string;
+}
+
+/**
+ * One big canvas texture draped over the whole mountain. Runs, the village plaza, the slope
+ * overlay and build-zone rings are painted here, so nothing ever z-fights with the snow.
+ */
+export class GroundTexture {
+  readonly canvas: HTMLCanvasElement;
+  readonly texture: THREE.CanvasTexture;
+  private ctx: CanvasRenderingContext2D;
+  private slopeCanvas: HTMLCanvasElement | null = null;
+  private k: number;
+  showSlope = false;
+  selectedRun = -1;
+  zones: ZoneRing[] = [];
+
+  constructor(private game: Game, readonly size: number) {
+    this.canvas = document.createElement('canvas');
+    this.canvas.width = this.canvas.height = size;
+    this.ctx = this.canvas.getContext('2d')!;
+    this.k = size / WORLD_SIZE;
+    this.texture = new THREE.CanvasTexture(this.canvas);
+    this.texture.flipY = false;
+    this.texture.colorSpace = THREE.SRGBColorSpace;
+    this.texture.anisotropy = 8;
+    this.redraw();
+  }
+
+  private px(v: number): number { return (v + WORLD_SIZE / 2) * this.k; }
+
+  private buildSlope(): HTMLCanvasElement {
+    const c = document.createElement('canvas');
+    c.width = c.height = 768;
+    const ctx = c.getContext('2d')!;
+    const t = this.game.terrain;
+    const k = c.width / WORLD_SIZE, half = WORLD_SIZE / 2;
+    const n1 = t.n + 1;
+    const tri = (a: number, b: number, d: number) => {
+      // Slope of the facet from its normal.
+      const ux = t.vx[b] - t.vx[a], uy = t.vy[b] - t.vy[a], uz = t.vz[b] - t.vz[a];
+      const vx = t.vx[d] - t.vx[a], vy = t.vy[d] - t.vy[a], vz = t.vz[d] - t.vz[a];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const deg = Math.acos(Math.abs(ny) / Math.hypot(nx, ny, nz)) * DEG;
+      ctx.fillStyle = ctx.strokeStyle = SLOPE_OVERLAY[slopeClass(deg)];
+      ctx.beginPath();
+      ctx.moveTo((t.vx[a] + half) * k, (t.vz[a] + half) * k);
+      ctx.lineTo((t.vx[b] + half) * k, (t.vz[b] + half) * k);
+      ctx.lineTo((t.vx[d] + half) * k, (t.vz[d] + half) * k);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    };
+    for (let j = 0; j < t.n; j++) {
+      for (let i = 0; i < t.n; i++) {
+        const a = j * n1 + i, b = a + 1, c2 = a + n1 + 1, d = a + n1;
+        if (t.diag[j * t.n + i] === 0) {
+          tri(a, d, c2);
+          tri(a, c2, b);
+        } else {
+          tri(a, d, b);
+          tri(b, d, c2);
+        }
+      }
+    }
+    return c;
+  }
+
+  redraw() {
+    const ctx = this.ctx, S = this.size, k = this.k;
+    ctx.globalAlpha = 1;
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, S, S);
+
+    // Village: packed-snow plaza, a road in from the south and a parking strip.
+    const vx = this.px(VILLAGE.x), vz = this.px(VILLAGE.z);
+    const grad = ctx.createRadialGradient(vx, vz + 30 * k, 10 * k, vx, vz + 30 * k, 105 * k);
+    grad.addColorStop(0, 'rgba(206,217,232,0.95)');
+    grad.addColorStop(0.7, 'rgba(218,227,240,0.7)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(vx, vz + 30 * k, 105 * k, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const road = (pts: [number, number][], w: number, color: string) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = w * k;
+      ctx.beginPath();
+      pts.forEach(([x, z], i) => (i ? ctx.lineTo(this.px(x), this.px(z)) : ctx.moveTo(this.px(x), this.px(z))));
+      ctx.stroke();
+    };
+    const roadPts: [number, number][] = [[-600, 566], [-300, 556], [-80, 546], [60, 546], [300, 560], [600, 572]];
+    road(roadPts, 17, '#e3e9f2');
+    road(roadPts, 12, '#5d6573');
+    road([[-58, 536], [10, 536]], 20, '#5d6573');
+    road([[BUS_STOP.x, BUS_STOP.z + 4], [BUS_STOP.x, 546]], 9, '#5d6573');
+    road([[BUS_STOP.x, BUS_STOP.z - 6], [VILLAGE.x, VILLAGE.z + 20]], 7, 'rgba(196,208,225,0.9)');
+
+    if (this.showSlope) {
+      if (!this.slopeCanvas) this.slopeCanvas = this.buildSlope();
+      ctx.globalAlpha = 0.72;
+      ctx.drawImage(this.slopeCanvas, 0, 0, S, S);
+      ctx.globalAlpha = 1;
+    }
+
+    for (const run of this.game.runs) {
+      const p = run.plan;
+      const path = () => {
+        ctx.beginPath();
+        ctx.moveTo(this.px(p.x[0]), this.px(p.z[0]));
+        for (let i = 1; i < p.n; i++) ctx.lineTo(this.px(p.x[i]), this.px(p.z[i]));
+      };
+      ctx.lineCap = 'butt';
+      if (run.id === this.selectedRun) {
+        ctx.strokeStyle = '#ffcf3f';
+        ctx.lineWidth = (run.width + 9) * k;
+        path();
+        ctx.stroke();
+      }
+      ctx.strokeStyle = EDGE[run.difficulty];
+      ctx.lineWidth = (run.width + 3.2) * k;
+      path();
+      ctx.stroke();
+      if (run.difficulty === 3) {
+        ctx.strokeStyle = '#d6404f';
+        ctx.lineWidth = (run.width + 1.2) * k;
+        path();
+        ctx.stroke();
+      }
+      ctx.strokeStyle = this.showSlope ? 'rgba(236,242,250,0.82)' : '#e9f0f9';
+      ctx.lineWidth = run.width * k;
+      path();
+      ctx.stroke();
+      // Corduroy: faint grooming lines along the run.
+      ctx.strokeStyle = 'rgba(150,172,205,0.3)';
+      ctx.lineWidth = Math.max(1, 0.5 * k);
+      const lanes = Math.floor(run.width / 3.2);
+      for (let lane = 1; lane < lanes; lane++) {
+        const off = (lane / lanes - 0.5) * run.width;
+        ctx.beginPath();
+        for (let i = 0; i < p.n; i++) {
+          const x = this.px(p.x[i] - p.tz[i] * off), z = this.px(p.z[i] + p.tx[i] * off);
+          if (i) ctx.lineTo(x, z);
+          else ctx.moveTo(x, z);
+        }
+        ctx.stroke();
+      }
+    }
+
+    // Build-zone rings (shown while a build tool is active).
+    for (const zr of this.zones) {
+      ctx.strokeStyle = zr.color;
+      ctx.lineWidth = 2.2 * k;
+      ctx.setLineDash([7 * k, 5 * k]);
+      ctx.beginPath();
+      ctx.arc(this.px(zr.x), this.px(zr.z), zr.r * k, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 0.1;
+      ctx.fillStyle = zr.color;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    ctx.setLineDash([]);
+    this.texture.needsUpdate = true;
+  }
+
+  /** Rings marking everywhere a new lift or run could connect. */
+  setBuildZones(on: boolean) {
+    const zones: ZoneRing[] = [];
+    if (on) {
+      zones.push({ x: VILLAGE.x, z: VILLAGE.z, r: VILLAGE_RADIUS, color: '#f2a03d' });
+      for (const l of this.game.lifts) {
+        zones.push({ x: l.b.x, z: l.b.z, r: LINK_RADIUS, color: '#e5484d' });
+        if (!this.game.inVillage(l.a)) zones.push({ x: l.a.x, z: l.a.z, r: LINK_RADIUS, color: '#2fa3d9' });
+      }
+    }
+    this.zones = zones;
+    this.redraw();
+  }
+}

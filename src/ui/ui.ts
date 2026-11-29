@@ -1,0 +1,680 @@
+import { DIFF_NAMES, M_PER_UNIT, SKILL_NAMES } from '../config';
+import { BUILDING_ORDER, BUILDING_TYPES } from '../sim/buildings';
+import type { Game } from '../sim/game';
+import { GOALS } from '../sim/game';
+import { LIFT_ORDER, LIFT_TYPES } from '../sim/lifts';
+import { runCost } from '../sim/runs';
+import { St, type Skier } from '../sim/skiers';
+import { SLOPE_OVERLAY } from '../render/ground';
+import type { World } from '../render/world';
+import type { CameraRig } from '../input/camera';
+import type { Selection, Tools } from '../input/tools';
+
+type Child = Node | string | null | undefined | false;
+type Props = Record<string, any>;
+
+/** Minimal DOM helper: h('div.card', { onclick }, child, child). */
+export function h(spec: string, props: Props | Child = {}, ...kids: Child[]): HTMLElement {
+  const [tag, ...classes] = spec.split('.');
+  const el = document.createElement(tag || 'div');
+  if (classes.length) el.className = classes.join(' ');
+  if (props instanceof Node || typeof props === 'string' || !props) kids.unshift(props as Child);
+  else {
+    for (const [k, v] of Object.entries(props)) {
+      if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else if (k === 'style') el.style.cssText = v;
+      else if (k === 'html') el.innerHTML = v;
+      else if (v !== false && v != null) (el as any)[k] = v;
+    }
+  }
+  for (const kid of kids) if (kid) el.append(kid);
+  return el;
+}
+
+const ICONS: Record<string, string> = {
+  lift: '<path d="M3 6l18-3"/><path d="M12 4.5V10"/><path d="M7 10h10v6a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z"/><path d="M7 13h10"/>',
+  run: '<path d="M7 3c6 3 8 5 3 9s-4 6 6 9"/><path d="M12 3c6 3 8 5 3 9s-4 6 6 9" opacity=".45"/>',
+  build: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/>',
+  bulldoze: '<path d="M4 20h16"/><path d="M6 16l9-11 4 3-9 11z"/><path d="M13 7l4 3"/>',
+  slope: '<path d="M2 20l7-12 4 6 3-4 6 10z"/><path d="M7.5 11l1.5 1 1.5-1.4"/>',
+  labels: '<path d="M3 5h9l8 7-8 7H3z"/><circle cx="8" cy="12" r="1.4"/>',
+  guests: '<circle cx="9" cy="7" r="3"/><path d="M3 20c0-4 3-6 6-6s6 2 6 6"/><circle cx="17" cy="9" r="2.3"/><path d="M16 14c3 0 5 2 5 5"/>',
+  money: '<circle cx="12" cy="12" r="9"/><path d="M15 9c-.6-1-1.7-1.5-3-1.5-1.8 0-3 .9-3 2.2 0 3 6 1.500 6 4.600 0 1.300-1.200 2.200-3 2.200-1.400 0-2.500-.600-3.100-1.600"/><path d="M12 5.500v13"/>',
+  select: '<path d="M5 3l14 8-6 2-2 6z"/>',
+};
+const icon = (name: string) => {
+  const s = h('span', { html: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>` });
+  return s.firstChild as HTMLElement;
+};
+const diffIcon = (d: number) => h(`span.diff.d${d}`);
+const $ = (v: number) => `${v < 0 ? '-' : ''}$${Math.abs(Math.round(v)).toLocaleString()}`;
+const metres = (units: number) => `${Math.round(units * M_PER_UNIT).toLocaleString()} m`;
+const SKILL_COLORS = ['#2fa84f', '#2d7dd2', '#1c2230', '#c0392b'];
+
+export interface AppHooks {
+  save(): void;
+  newGame(kind: 'demo' | 'empty' | 'random'): void;
+}
+
+type PanelKind = 'none' | 'inspect' | 'guests' | 'finance' | 'menu';
+
+export class UI {
+  private live: (() => void)[] = [];
+  private panelLive: (() => void)[] = [];
+  private panelEl: HTMLElement | null = null;
+  private panel: PanelKind = 'none';
+  private dock = h('div.dock');
+  private leftcol = h('div.leftcol');
+  private labelsEl = h('div.labels');
+  private toasts = h('div.toasts');
+  private labelEls = new Map<string, HTMLElement>();
+  private slopeKey: HTMLElement | null = null;
+  private showLabels = true;
+  private submenu: 'none' | 'lift' | 'building' = 'none';
+  private acc = 0;
+  private lastGoal = -2;
+  private lastIssues = '';
+
+  constructor(private root: HTMLElement, private game: Game, private world: World, private rig: CameraRig, private tools: Tools, private hooks: AppHooks) {
+    root.innerHTML = '';
+    root.append(this.labelsEl, this.buildTopBar(), this.leftcol, this.dock, this.toasts);
+    tools.onChange = () => this.onToolChange();
+    game.on('toast', (text: string, kind: string) => this.toast(text, kind));
+    game.on('structures', () => {
+      tools.validate();
+      this.syncLabels();
+      if (this.panel === 'inspect') this.renderPanel();
+    });
+    this.renderDock();
+    this.syncLabels();
+    this.tick();
+  }
+
+  // ---------------------------------------------------------------- top bar
+
+  private buildTopBar(): HTMLElement {
+    const g = this.game;
+    const stat = (label: string | (() => string), fn: () => string, cls?: () => string) => {
+      const b = h('b.num'), small = h('small', typeof label === 'string' ? label : '');
+      this.live.push(() => {
+        b.textContent = fn();
+        if (cls) b.className = 'num ' + cls();
+        if (typeof label !== 'string') small.textContent = label();
+      });
+      return h('div.stat', small, b);
+    };
+    const today = () => g.ledger.tickets + g.ledger.food + g.ledger.upkeep;
+    const meter = h('i');
+    this.live.push(() => {
+      meter.style.width = `${Math.round(g.rating)}%`;
+      meter.style.background = g.rating > 66 ? 'var(--good)' : g.rating > 45 ? 'var(--warn)' : 'var(--bad)';
+    });
+    const speeds: [number, string][] = [[0, '❚❚'], [1, '▶'], [2, '▶▶'], [4, '▶▶▶']];
+    const speedBtns = speeds.map(([s, label]) => {
+      const b = h(`button${s === 2 ? '.hide-s' : ''}`, { title: s ? `${s}x speed` : 'Pause', onclick: () => (g.speed = s) }, label);
+      this.live.push(() => b.classList.toggle('on', g.speed === s));
+      return b;
+    });
+    return h('div.topbar',
+      h('div.pill', { onclick: () => this.togglePanel('finance'), style: 'cursor:pointer' },
+        stat('Cash', () => $(g.money), () => (g.money < 0 ? 'neg' : '')),
+        h('div.sep.hide-s'),
+        h('div.stat.hide-s', h('small', 'Today'), (() => {
+          const b = h('b.num');
+          this.live.push(() => {
+            const v = today();
+            b.textContent = (v >= 0 ? '+' : '') + $(v);
+            b.className = 'num ' + (v >= 0 ? 'pos' : 'neg');
+          });
+          return b;
+        })()),
+      ),
+      h('div.pill',
+        stat(() => `Day ${g.day}${g.isOpen ? '' : ' · closed'}`, () => {
+          const hr = Math.floor(g.hour), min = Math.floor((g.hour - hr) * 60 / 10) * 10;
+          return `${hr}:${String(min).padStart(2, '0')}`;
+        }),
+      ),
+      h('div.pill', { onclick: () => this.togglePanel('guests'), style: 'cursor:pointer' },
+        stat('Guests', () => String(g.skiers.count)),
+        h('div.sep'),
+        h('div.stat', h('small', 'Rating'), h('div', { style: 'display:flex;align-items:center;gap:6px' },
+          (() => {
+            const b = h('b.num');
+            this.live.push(() => (b.textContent = `${Math.round(g.rating)}%`));
+            return b;
+          })(),
+          h('div.meter.hide-s', meter))),
+      ),
+      h('div.spacer'),
+      h('div.pill.speed', ...speedBtns),
+      h('button.pill.iconbtn', { title: 'Menu', onclick: () => this.togglePanel('menu') }, '☰'),
+    );
+  }
+
+  // ---------------------------------------------------------------- dock
+
+  private onToolChange() {
+    const t = this.tools;
+    if (t.active && this.panel !== 'none') this.setPanel('none');
+    if (!t.active && t.selection && this.panel !== 'inspect') this.setPanel('inspect');
+    else if (!t.selection && this.panel === 'inspect') this.setPanel('none');
+    else if (this.panel === 'inspect') this.renderPanel();
+    if (!t.active) this.submenu = 'none';
+    this.renderDock();
+  }
+
+  private renderDock() {
+    const t = this.tools, g = this.game;
+    this.dock.innerHTML = '';
+    // Labels must not swallow taps while building (lift tops are exactly where runs start).
+    this.labelsEl.classList.toggle('passive', t.active);
+
+    // Action bar: what is being placed, what it costs, and confirm / cancel.
+    if (t.active) {
+      const msg = h('div.msg', t.status);
+      if (t.problem) msg.append(h('span.bad', t.problem));
+      const btns = h('div.btns');
+      if (t.kind === 'run') {
+        btns.append(h('div.widthctl',
+          h('button', { title: 'Narrower', onclick: () => t.setRunWidth(t.runWidth - 4) }, '−'),
+          h('span', `${Math.round(t.runWidth * M_PER_UNIT)} m wide`),
+          h('button', { title: 'Wider', onclick: () => t.setRunWidth(t.runWidth + 4) }, '+')));
+        if (t.canUndo) btns.append(h('button.btn', { onclick: () => t.undo() }, 'Undo'));
+      }
+      if (t.kind === 'building' && t.hasDraft) btns.append(h('button.btn', { onclick: () => t.rotate() }, 'Rotate'));
+      if (t.hasDraft || t.kind === 'bulldoze') {
+        const label = t.kind === 'bulldoze' ? t.confirmLabel : `${t.confirmLabel}${t.cost ? ' ' + $(t.cost) : ''}`;
+        btns.append(h('button.btn.primary', { disabled: !t.canConfirm, onclick: () => t.confirm() }, label));
+      }
+      btns.append(h('button.btn', { onclick: () => t.cancel() }, t.hasDraft ? 'Cancel' : 'Done'));
+      const bar = h('div.action', msg);
+      if (t.chips.length) bar.append(h('div.chips', ...t.chips.map((c) => h(`span.chip.${c.ok ? 'ok' : 'no'}`, c.text))));
+      bar.append(btns);
+      this.dock.append(bar);
+    }
+
+    // Type picker for lifts and buildings.
+    if (this.submenu === 'lift') {
+      this.dock.append(h('div.submenu', ...LIFT_ORDER.map((k) => {
+        const lt = LIFT_TYPES[k];
+        return h(`button.option${t.kind === 'lift' && t.liftType === k ? '.on' : ''}`, { onclick: () => this.pickType('lift', k) },
+          h('b', lt.name), h('em', `from ${$(lt.baseCost + lt.costPerUnit * lt.minLen)}`), h('span', lt.blurb));
+      })));
+    } else if (this.submenu === 'building') {
+      this.dock.append(h('div.submenu', ...BUILDING_ORDER.map((k) => {
+        const bt = BUILDING_TYPES[k];
+        return h(`button.option${t.kind === 'building' && t.buildingType === k ? '.on' : ''}`, { onclick: () => this.pickType('building', k) },
+          h('b', bt.name), h('em', $(bt.cost)), h('span', bt.blurb));
+      })));
+    }
+
+    const tool = (name: string, label: string, on: boolean, fn: () => void, cls = '') =>
+      h(`button.tool${on ? '.on' : ''}${cls}`, { onclick: fn, title: label }, icon(name), label);
+    this.dock.append(h('div.toolbar',
+      tool('lift', 'Lifts', t.kind === 'lift', () => {
+        this.submenu = 'lift';
+        if (t.kind === 'lift') this.renderDock();
+        else t.setTool('lift', t.liftType);
+      }),
+      tool('run', 'Runs', t.kind === 'run', () => {
+        this.submenu = 'none';
+        t.setTool('run');
+      }),
+      tool('build', 'Build', t.kind === 'building', () => {
+        this.submenu = 'building';
+        if (t.kind === 'building') this.renderDock();
+        else t.setTool('building', t.buildingType);
+      }),
+      tool('bulldoze', 'Demolish', t.kind === 'bulldoze', () => {
+        this.submenu = 'none';
+        t.setTool(t.kind === 'bulldoze' ? 'select' : 'bulldoze');
+      }),
+      h('div.sep'),
+      tool('slope', 'Slopes', this.world.ground.showSlope, () => this.toggleSlope(), '.toggle'),
+      tool('labels', 'Labels', this.showLabels, () => {
+        this.showLabels = !this.showLabels;
+        this.syncLabels();
+        this.renderDock();
+      }, '.toggle'),
+      h('div.sep.hide-s'),
+      tool('guests', 'Guests', this.panel === 'guests', () => this.togglePanel('guests'), '.toggle.hide-s'),
+      tool('money', 'Finance', this.panel === 'finance', () => this.togglePanel('finance'), '.toggle.hide-s'),
+    ));
+    void g;
+  }
+
+  /** Choose a lift or building type. On phones the picker then folds away to free up the screen. */
+  private pickType(kind: 'lift' | 'building', key: string) {
+    if (matchMedia('(max-width: 760px)').matches) this.submenu = 'none';
+    this.tools.setTool(kind, key);
+  }
+
+  private toggleSlope() {
+    const ground = this.world.ground;
+    ground.showSlope = !ground.showSlope;
+    ground.redraw();
+    this.slopeKey?.remove();
+    this.slopeKey = null;
+    if (ground.showSlope) {
+      const names = ['Green: beginners', 'Blue: intermediate', 'Black: advanced', 'Double black: experts'];
+      this.slopeKey = h('div.card.slopekey', ...names.map((n, i) => h('div', h('i', { style: `background:${SLOPE_OVERLAY[i]}` }), n)));
+      this.root.append(this.slopeKey);
+    }
+    this.renderDock();
+  }
+
+  // ---------------------------------------------------------------- panels
+
+  private togglePanel(kind: PanelKind) {
+    if (this.tools.active) this.tools.setTool('select');
+    if (this.tools.selection) this.tools.select(null);
+    this.setPanel(this.panel === kind ? 'none' : kind);
+    this.renderDock();
+  }
+
+  private setPanel(kind: PanelKind) {
+    this.panel = kind;
+    this.renderPanel();
+  }
+
+  private renderPanel() {
+    this.panelEl?.remove();
+    this.panelEl = null;
+    this.panelLive = [];
+    if (this.panel === 'none') return;
+    const body = h('div.panel');
+    const close = () => {
+      if (this.panel === 'inspect') this.tools.select(null);
+      else {
+        this.setPanel('none');
+        this.renderDock();
+      }
+    };
+    const head = (title: Child, sub?: Child) =>
+      h('div.head', h('div.grow', typeof title === 'string' ? h('h2', title) : title, sub ? h('div.sub', sub) : null), h('button.x', { onclick: close, title: 'Close' }, '✕'));
+    const kv = (rows: [string, () => string][]) => {
+      const grid = h('div.kv');
+      for (const [k, fn] of rows) {
+        const b = h('b.num');
+        this.panelLive.push(() => (b.textContent = fn()));
+        grid.append(h('span', k), b);
+      }
+      return grid;
+    };
+    const nameInput = (value: string, set: (v: string) => void) =>
+      h('input.name', { value, maxLength: 28, spellcheck: false, onchange: (e: Event) => {
+        const v = (e.target as HTMLInputElement).value.trim();
+        if (v) {
+          set(v);
+          this.syncLabels();
+        }
+      } });
+    const issues = (kind: string, id: number) => {
+      const mine = this.game.issues.filter((i) => i.kind === kind && i.id === id);
+      return mine.map((i) => h('div.note', i.text.split(': ').slice(1).join(': ')));
+    };
+
+    const g = this.game, sel = this.tools.selection;
+    if (this.panel === 'inspect' && sel) {
+      if (sel.kind === 'lift') {
+        const l = g.liftById(sel.id);
+        if (!l) return;
+        const toggle = h('button.btn.light.small', { onclick: () => g.setLiftOpen(l.id, !l.open) }, l.open ? 'Close lift' : 'Open lift');
+        body.append(head(nameInput(l.name, (v) => (l.name = v)), `${l.type.name} · ${l.open ? 'Open' : 'Closed'}`),
+          ...issues('lift', l.id),
+          kv([
+            ['Length', () => metres(l.L)],
+            ['Vertical rise', () => metres(l.plan.rise)],
+            ['Ride time', () => `${Math.round(l.rideTime)} s`],
+            ['Capacity', () => `${l.capacityPerHour} guests/hr`],
+            ['In the queue', () => `${l.queue.length}`],
+            ['Typical wait', () => `${Math.round(l.waitAvg)} s`],
+            ['Riders today', () => `${l.ridersToday}`],
+            ['Upkeep', () => `${$(l.type.upkeep)}/hr`],
+          ]),
+          h('div.rowbtns', toggle,
+            h('button.btn.light.small', { onclick: () => this.rig.focusOn((l.a.x + l.b.x) / 2, (l.a.z + l.b.z) / 2, Math.max(260, l.L * 1.5)) }, 'Show'),
+            h('button.btn.danger.small', { onclick: () => this.tools.demolish(sel) }, `Demolish (+${$(l.plan.cost * 0.3)})`)));
+      } else if (sel.kind === 'run') {
+        const r = g.runById(sel.id);
+        if (!r) return;
+        body.append(head(nameInput(r.name, (v) => (r.name = v)), h('span', diffIcon(r.difficulty), ` ${DIFF_NAMES[r.difficulty]} run`)),
+          ...issues('run', r.id),
+          kv([
+            ['Length', () => metres(r.length)],
+            ['Vertical drop', () => metres(r.plan.drop)],
+            ['Average pitch', () => `${Math.round(r.plan.avgSlope)}°`],
+            ['Steepest pitch', () => `${Math.round(r.plan.maxSlope)}°`],
+            ['Width', () => metres(r.width)],
+            ['Skiers right now', () => `${r.skiers}`],
+            ['Descents today', () => `${r.visitsToday}`],
+          ]),
+          h('div.rowbtns',
+            h('button.btn.light.small', { onclick: () => this.rig.focusOn(r.plan.x[r.plan.n >> 1], r.plan.z[r.plan.n >> 1], Math.max(260, r.length * 1.4)) }, 'Show'),
+            h('button.btn.danger.small', { onclick: () => this.tools.demolish(sel) }, `Remove (+${$(runCost(r.plan, r.width) * 0.3)})`)));
+      } else if (sel.kind === 'building') {
+        const b = g.buildingById(sel.id);
+        if (!b) return;
+        body.append(head(nameInput(b.name, (v) => (b.name = v)), `${b.type.name} · ${b.open ? 'Open' : 'Closed'}`), h('div.hint', b.type.blurb));
+        if (b.type.price > 0) {
+          const val = h('b.num', $(b.price));
+          body.append(h('h3', 'Price per visit'), h('div.slider',
+            h('input', { type: 'range', min: 2, max: b.type.price * 3, step: 1, value: b.price, oninput: (e: Event) => {
+              b.price = +(e.target as HTMLInputElement).value;
+              val.textContent = $(b.price);
+            } }), val),
+            h('div.hint', `Guests grumble above ${$(b.type.price * 1.6)}.`));
+        }
+        body.append(h('h3', 'Today'), kv([
+          ['Guests inside', () => `${b.occupants} / ${b.type.capacity}`],
+          ['Visits', () => `${b.visitsToday}`],
+          ['Income', () => $(b.incomeToday)],
+          ['Upkeep', () => `${$(b.type.upkeep)}/hr`],
+        ]),
+          h('div.rowbtns',
+            h('button.btn.light.small', { onclick: () => g.setBuildingOpen(b.id, !b.open) }, b.open ? 'Close' : 'Open'),
+            h('button.btn.danger.small', { onclick: () => this.tools.demolish(sel) }, `Demolish (+${$(b.type.cost * 0.3)})`)));
+      } else {
+        const sk = g.skiers.get(sel.id);
+        const gauge = (label: string, fn: () => number, invert = false) => {
+          const bar = h('i'), val = h('span.num');
+          this.panelLive.push(() => {
+            const v = Math.round(fn());
+            bar.style.width = `${v}%`;
+            const score = invert ? 100 - v : v;
+            bar.className = score > 60 ? '' : score > 30 ? 'mid' : 'low';
+            val.textContent = String(v);
+          });
+          return h('div.gauge', h('span', label), h('div.bar', bar), val);
+        };
+        const doing = h('div.sub');
+        const list = h('ul.thoughts');
+        let shown = '';
+        this.panelLive.push(() => {
+          if (!sk.alive) {
+            this.tools.select(null);
+            return;
+          }
+          doing.textContent = this.describe(sk);
+          const key = sk.thoughts.map((t) => t.text).join('|');
+          if (key !== shown) {
+            shown = key;
+            list.innerHTML = '';
+            for (const t of [...sk.thoughts].reverse()) list.append(h(`li.${t.mood > 0 ? 'good' : t.mood < 0 ? 'bad' : 'meh'}`, `“${t.text}”`));
+            if (!sk.thoughts.length) list.append(h('li', 'Nothing on their mind yet.'));
+          }
+        });
+        const follow = h('button.btn.light.small', { onclick: () => {
+          this.rig.follow = this.rig.follow === sk ? null : sk;
+          if (this.rig.follow) this.rig.focusOn(sk.x, sk.z, Math.min(this.rig.dist, 260));
+        } }, 'Follow');
+        this.panelLive.push(() => (follow.textContent = this.rig.follow === sk ? 'Stop following' : 'Follow'));
+        body.append(head(h('h2', h('span.dot', { style: `background:#${sk.jacket.toString(16).padStart(6, '0')};width:14px;height:14px` }), sk.name),
+          `${SKILL_NAMES[sk.skill]} ${sk.boarder ? 'snowboarder' : 'skier'}`), doing,
+          h('h3', 'Mood'), gauge('Happy', () => sk.happiness), gauge('Hunger', () => sk.hunger, true), gauge('Energy', () => sk.energy),
+          kv([['Runs skied', () => `${sk.runCount}`], ['Lift rides', () => `${sk.rideCount}`], ['Spent', () => $(sk.spent)]]),
+          h('h3', 'Thoughts'), list, h('div.rowbtns', follow));
+      }
+    } else if (this.panel === 'guests') {
+      const mix = h('div.mix'), legend = h('div.legend'), list = h('ul.thoughts'), away = h('div');
+      let shown = '';
+      this.panelLive.push(() => {
+        const counts = [0, 0, 0, 0];
+        for (const s of g.skiers.pool) if (s.alive) counts[s.skill]++;
+        const total = Math.max(1, g.skiers.count);
+        mix.innerHTML = '';
+        legend.innerHTML = '';
+        counts.forEach((c, i) => {
+          mix.append(h('div', { style: `width:${(c / total) * 100}%;background:${SKILL_COLORS[i]}` }));
+          legend.append(h('span', h('span.dot', { style: `background:${SKILL_COLORS[i]}` }), `${SKILL_NAMES[i]} ${c}`));
+        });
+        const top = [...g.thoughts.values()].sort((a, b) => b.count - a.count).slice(0, 8);
+        const key = top.map((t) => t.text + t.count).join('|');
+        if (key !== shown) {
+          shown = key;
+          list.innerHTML = '';
+          for (const t of top) list.append(h(`li.${t.mood > 0 ? 'good' : t.mood < 0 ? 'bad' : 'meh'}`, `“${t.text}”`, h('b.num', `×${t.count}`)));
+          if (!top.length) list.append(h('li', 'No guests have spoken up yet today.'));
+        }
+        const missing = g.skiers.viableSkills().map((ok, i) => (ok ? null : SKILL_NAMES[i].toLowerCase() + 's')).filter(Boolean);
+        away.innerHTML = '';
+        if (g.lifts.length && missing.length) away.append(h('div.note', `Nothing suitable for ${missing.join(', ')}. They need a run of their grade (or easier) that leads back to a lift from the village.`));
+      });
+      body.append(head('Guests', 'Tap any guest on the mountain to see what they think.'),
+        kv([
+          ['On the mountain', () => `${g.skiers.count}`],
+          ['Resort would attract', () => `${g.targetGuests}`],
+          ['Arrived today', () => `${g.guestsToday}`],
+          ['All time', () => g.guestsTotal.toLocaleString()],
+          ['Record crowd', () => `${g.peakGuests}`],
+        ]),
+        h('h3', 'Who is here'), mix, legend, away, h('h3', "What they're saying today"), list);
+    } else if (this.panel === 'finance') {
+      const val = h('b.num', $(g.ticketPrice));
+      const fair = h('div.hint');
+      this.panelLive.push(() => {
+        const ratio = g.ticketPrice / g.fairPrice;
+        fair.textContent = `Guests think about ${$(g.fairPrice)} is fair for this resort. ${ratio > 1.3 ? 'At this price many will stay away.' : ratio < 0.75 ? 'A bargain: expect crowds.' : 'That feels about right.'} Add lifts, runs and lodges to charge more.`;
+      });
+      const days = h('table.days');
+      let shown = -1;
+      this.panelLive.push(() => {
+        if (shown === g.history.length) return;
+        shown = g.history.length;
+        days.innerHTML = '';
+        days.append(h('tr', h('th', 'Day'), h('th', 'Guests'), h('th', 'Income'), h('th', 'Costs'), h('th', 'Rating')));
+        for (const d of [...g.history].reverse().slice(0, 7)) days.append(h('tr', h('td', `${d.day}`), h('td', `${d.guests}`), h('td', $(d.income)), h('td', $(d.expenses)), h('td', `${d.rating}%`)));
+        if (!g.history.length) days.append(h('tr', h('td', { colSpan: 5, style: 'text-align:left;color:var(--ink-2)' }, 'The first day is still in progress.')));
+      });
+      body.append(head('Finance'),
+        h('h3', 'Lift ticket'), h('div.slider',
+          h('input', { type: 'range', min: 5, max: 150, step: 1, value: g.ticketPrice, oninput: (e: Event) => {
+            g.ticketPrice = +(e.target as HTMLInputElement).value;
+            val.textContent = $(g.ticketPrice);
+          } }), val), fair,
+        h('h3', 'Today so far'), kv([
+          ['Lift tickets', () => $(g.ledger.tickets)],
+          ['Food and drink', () => $(g.ledger.food)],
+          ['Goal rewards', () => $(g.ledger.rewards)],
+          ['Upkeep', () => $(g.ledger.upkeep)],
+          ['Construction', () => $(g.ledger.construction)],
+          ['Cash', () => $(g.money)],
+        ]),
+        h('h3', 'Previous days'), days);
+    } else if (this.panel === 'menu') {
+      body.classList.add('menu');
+      body.append(head('Menu'),
+        h('button.btn.light.wide', { onclick: () => {
+          this.hooks.save();
+          this.toast('Resort saved on this device', 'good');
+        } }, 'Save resort'),
+        h('button.btn.light.wide', { onclick: () => this.hooks.newGame('demo') }, 'Load the demo resort'),
+        h('button.btn.light.wide', { onclick: () => this.hooks.newGame('empty') }, 'New empty mountain'),
+        h('button.btn.light.wide', { onclick: () => this.hooks.newGame('random') }, 'New random mountain'),
+        h('h3', 'Display'),
+        (() => {
+          const b = h('button.btn.light.wide', { onclick: () => {
+            this.world.blur = !this.world.blur;
+            b.textContent = `Miniature blur: ${this.world.blur ? 'on' : 'off'}`;
+          } }, `Miniature blur: ${this.world.blur ? 'on' : 'off'}`);
+          return b;
+        })(),
+        h('h3', 'Controls'),
+        h('div.keys', { html: '<b>Drag</b> to move · <b>right-drag</b> or <b>two-finger twist</b> to rotate · <b>scroll / pinch</b> to zoom<br><b>WASD</b> move · <b>Q E</b> rotate · <b>Space</b> pause · <b>1 2 3</b> speed<br><b>Enter</b> confirm · <b>Esc</b> cancel · <b>Z</b> undo a run point' }),
+        h('h3', 'Goals'),
+        h('div.keys', `${Math.min(g.goalIndex, GOALS.length)} of ${GOALS.length} complete`));
+    }
+    this.panelEl = body;
+    this.root.append(body);
+    for (const fn of this.panelLive) fn();
+  }
+
+  private describe(sk: Skier): string {
+    const g = this.game;
+    const home = sk.mode === 'home' ? ' (heading home)' : sk.mode === 'food' ? ' (looking for food)' : '';
+    switch (sk.state) {
+      case St.Ski: return `Skiing ${g.runById(sk.runId)?.name ?? ''}${home}`;
+      case St.Fallen: return `Picking themselves up on ${g.runById(sk.runId)?.name ?? 'the snow'}`;
+      case St.Queue: return `Queueing for ${g.liftById(sk.liftId)?.name ?? 'a lift'} (${Math.round(sk.waited)} s)`;
+      case St.Ride: return `Riding ${g.liftById(sk.liftId)?.name ?? 'a lift'}${home}`;
+      case St.Inside: return `Inside ${g.buildingById(sk.buildingId)?.name ?? 'a building'}`;
+      default: return sk.then === 'leave' ? 'Leaving the resort' : sk.then === 'enter' ? `Walking to ${g.buildingById(sk.buildingId)?.name ?? 'a building'}` : `On the move${home}`;
+    }
+  }
+
+  // ---------------------------------------------------------------- goal, alerts, labels, toasts
+
+  private renderLeft() {
+    const g = this.game;
+    const issuesKey = g.issues.map((i) => i.text).join('|');
+    if (g.goalIndex === this.lastGoal && issuesKey === this.lastIssues) return;
+    this.lastGoal = g.goalIndex;
+    this.lastIssues = issuesKey;
+    this.leftcol.innerHTML = '';
+    const goal = g.goal;
+    if (goal) {
+      const bar = h('i'), txt = h('span.num');
+      this.leftcol.append(h('div.card.goal', { id: 'goalcard' },
+        h('small', `Goal ${g.goalIndex + 1} of ${GOALS.length}`), h('p', goal.text),
+        h('div.row', h('div.bar', bar), txt, h('span', `+${$(goal.reward)}`))));
+      const update = () => {
+        if (g.goal !== goal) return;
+        const [cur, target] = goal.progress(g);
+        bar.style.width = `${Math.min(100, (cur / target) * 100)}%`;
+        txt.textContent = target > 1 ? `${Math.min(cur, target)}/${target}` : '';
+      };
+      this.goalUpdate = update;
+      update();
+    } else {
+      this.goalUpdate = null;
+      this.leftcol.append(h('div.card.goal', h('small', 'All goals complete'), h('p', 'You run a proper ski resort. Keep building!')));
+    }
+    if (g.issues.length) {
+      this.leftcol.append(h('div.card.alerts', ...g.issues.slice(0, 4).map((i) => {
+        const [name, ...rest] = i.text.split(': ');
+        return h('button', { onclick: () => {
+          if (this.tools.active) this.tools.setTool('select');
+          this.tools.select({ kind: i.kind, id: i.id });
+        } }, h('b', '⚠ ' + name + ' '), rest.join(': '));
+      })));
+    }
+  }
+  private goalUpdate: (() => void) | null = null;
+
+  private syncLabels() {
+    const g = this.game;
+    const want = new Set<string>();
+    if (this.showLabels) {
+      for (const l of g.lifts) want.add(`lift:${l.id}`);
+      for (const r of g.runs) want.add(`run:${r.id}`);
+      for (const b of g.buildings) want.add(`building:${b.id}`);
+    }
+    for (const [key, el] of this.labelEls) {
+      el.remove();
+      this.labelEls.delete(key);
+    }
+    for (const key of want) {
+      const [kind, idStr] = key.split(':');
+      const id = +idStr;
+      const el = h('div.label', { onclick: () => {
+        if (this.tools.active) return;
+        this.tools.select({ kind: kind as Selection['kind'], id });
+      } });
+      if (kind === 'lift') {
+        const l = g.liftById(id)!;
+        el.append(h('span.swatch', { style: `background:#${l.color.toString(16).padStart(6, '0')}` }), l.name);
+      } else if (kind === 'run') {
+        const r = g.runById(id)!;
+        el.append(diffIcon(r.difficulty), r.name);
+      } else el.append(g.buildingById(id)!.name);
+      this.labelEls.set(key, el);
+      this.labelsEl.append(el);
+    }
+  }
+
+  private placeLabels() {
+    const g = this.game, w = this.world;
+    const W = this.root.clientWidth, H = this.root.clientHeight;
+    const far = this.rig.dist > 1150;
+    for (const [key, el] of this.labelEls) {
+      const [kind, idStr] = key.split(':');
+      const id = +idStr;
+      let p: { x: number; y: number } | null = null;
+      let hide = false;
+      if (kind === 'lift') {
+        const l = g.liftById(id);
+        if (l) {
+          const s = l.plan.supports[l.plan.supports.length - 1];
+          p = w.project(s.x, s.top + 9, s.z, W, H);
+          const q = el.querySelector('.q');
+          if (l.queue.length > 5) {
+            if (q) q.textContent = `${l.queue.length} waiting`;
+            else el.append(h('span.q', `${l.queue.length} waiting`));
+          } else q?.remove();
+        }
+      } else if (kind === 'run') {
+        const r = g.runById(id);
+        if (r) {
+          const i = Math.floor(r.plan.n * 0.45);
+          p = w.project(r.plan.x[i], r.plan.y[i] + 5, r.plan.z[i], W, H);
+        }
+        hide = far;
+      } else {
+        const b = g.buildingById(id);
+        if (b) p = w.project(b.x, b.y + 20, b.z, W, H);
+        hide = this.rig.dist > 700;
+      }
+      if (!p || hide || p.x < -50 || p.x > W + 50 || p.y < 40 || p.y > H) el.style.display = 'none';
+      else {
+        el.style.display = '';
+        el.style.transform = `translate(-50%, -100%) translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
+      }
+    }
+  }
+
+  toast(text: string, kind = 'info') {
+    const el = h(`div.toast.${kind}`, text);
+    this.toasts.append(el);
+    while (this.toasts.children.length > 3) this.toasts.firstChild!.remove();
+    setTimeout(() => el.classList.add('out'), 3800);
+    setTimeout(() => el.remove(), 4300);
+  }
+
+  private tick() {
+    for (const fn of this.live) fn();
+    for (const fn of this.panelLive) fn();
+    this.renderLeft();
+    this.goalUpdate?.();
+  }
+
+  /** Called every frame; text refreshes a few times a second, labels follow the camera. */
+  update(dt: number) {
+    this.acc += dt;
+    if (this.acc > 0.2) {
+      this.acc = 0;
+      this.tick();
+    }
+    this.placeLabels();
+    const sel = this.tools.selection;
+    this.world.trackSkier(sel?.kind === 'skier' && this.game.skiers.get(sel.id).alive ? this.game.skiers.get(sel.id) : null);
+  }
+
+  /** Title card with the three ways to start. */
+  static start(root: HTMLElement, hasSave: boolean, choose: (kind: 'demo' | 'empty' | 'random' | 'continue') => void) {
+    const el = h('div.start');
+    const pick = (kind: 'demo' | 'empty' | 'random' | 'continue') => () => {
+      el.remove();
+      choose(kind);
+    };
+    el.append(h('div.box',
+      h('h1', { html: 'Ski <span>Tycoon</span>' }),
+      h('p', 'Build lifts up the mountain and runs back down, then watch your guests carve them up. Keep queues short, match runs to every skill level, and feed everyone.'),
+      hasSave ? h('button.choice.primary', { onclick: pick('continue') }, h('b', 'Continue'), h('span', 'Pick up your saved resort')) : null,
+      h(`button.choice${hasSave ? '' : '.primary'}`, { onclick: pick('demo') }, h('b', 'Demo resort'), h('span', 'A small working resort to watch and expand')),
+      h('button.choice', { onclick: pick('empty') }, h('b', 'Empty mountain'), h('span', 'Start from the village with goals to guide you')),
+      h('button.choice', { onclick: pick('random') }, h('b', 'Random mountain'), h('span', 'A brand new peak every time')),
+      h('small', 'Prototype. Drag to move, right-drag or twist to rotate, scroll or pinch to zoom.')));
+    root.append(el);
+  }
+}

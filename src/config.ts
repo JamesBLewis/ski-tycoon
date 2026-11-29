@@ -1,0 +1,41 @@
+/** Shared tuning constants. World units are abstract; the UI shows them as metres via M_PER_UNIT. */
+export const WORLD_SIZE = 1200;
+export const GRID = 96;
+export const M_PER_UNIT = 2;
+
+export const VILLAGE = { x: 0, z: 430 };
+/** Lift bases and run ends inside this radius count as "in the village". */
+export const VILLAGE_RADIUS = 115;
+/** Lift stations and run ends closer than this are connected. */
+export const LINK_RADIUS = 38;
+/** Guests will walk this far from a junction to reach a lodge or hut. */
+export const AMENITY_RADIUS = 80;
+
+/** Slope thresholds in degrees: below [0] is green, [1] blue, [2] black, above is double black. */
+export const SLOPE_CLASSES = [13.5, 23, 32] as const;
+
+export const DIFF_NAMES = ['Green', 'Blue', 'Black', 'Double Black'] as const;
+export const DIFF_COLORS = ['#2fa84f', '#2d7dd2', '#1c2230', '#1c2230'] as const;
+export const DIFF_HEX = [0x2fa84f, 0x2d7dd2, 0x1c2230, 0xc0392b] as const;
+export const SKILL_NAMES = ['Beginner', 'Intermediate', 'Advanced', 'Expert'] as const;
+
+/** Game clock: minutes of game time per real second at 1x speed. */
+export const GAME_MIN_PER_SEC = 2;
+export const OPEN_HOUR = 8;
+export const CLOSE_HOUR = 17;
+export const NIGHT_SPEEDUP = 14;
+
+export const START_MONEY = 80000;
+export const MAX_GUESTS = 600;
+
+export function slopeClass(deg: number): number {
+  if (deg < SLOPE_CLASSES[0]) return 0;
+  if (deg < SLOPE_CLASSES[1]) return 1;
+  if (deg < SLOPE_CLASSES[2]) return 2;
+  return 3;
+}
+
+export interface Vec2 {
+  x: number;
+  z: number;
+}

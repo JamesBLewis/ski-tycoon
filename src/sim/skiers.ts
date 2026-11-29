@@ -1,0 +1,806 @@
+import { clamp, TAU } from '../core/rng';
+import { MAX_GUESTS, VILLAGE, type Vec2 } from '../config';
+import type { Game } from './game';
+import { PREF, type GEdge, type GNode, type NodeKind } from './graph';
+import { guestName } from './names';
+import { newRunSample } from './runs';
+
+export const enum St { Walk, Queue, Ride, Ski, Inside, Fallen }
+type Then = 'node' | 'enter' | 'leave';
+export type Mode = 'free' | 'food' | 'home';
+
+export interface Thought {
+  time: number;
+  text: string;
+  mood: number;
+}
+
+const BASE_SPEED = [8.5, 13, 18, 23];
+const WAVELENGTH = [34, 42, 52, 62];
+const AMPLITUDE = [0.78, 0.66, 0.55, 0.46];
+const SKILL_MIX = [0.34, 0.36, 0.2, 0.1];
+export const JACKETS = [0xe5484d, 0xf2a03d, 0xf7d046, 0x3fb68b, 0x2fa3d9, 0x5b6ee1, 0xa35bd6, 0xe86fa8, 0x30c5c0, 0xff7f50, 0x9ccc3c, 0xf25f9c];
+export const HATS = [0xf7d046, 0xe5484d, 0x30c5c0, 0xffffff, 0xa35bd6, 0x3fb68b, 0xff7f50, 0x2fa3d9];
+/** Where the shuttle drops guests off, relative to the village centre. */
+export const BUS_STOP = { x: VILLAGE.x + 34, z: VILLAGE.z + 86 };
+
+export class Skier {
+  id = 0;
+  alive = false;
+  name = '';
+  skill = 0;
+  boarder = false;
+  jacket = 0;
+  hat = 0;
+  x = 0; y = 0; z = 0;
+  heading = 0;
+  lean = 0;
+  hidden = false;
+  state: St = St.Walk;
+  mode: Mode = 'free';
+  happiness = 70;
+  hunger = 0;
+  energy = 100;
+  /** Energy lost per second; sets how long this guest stays. */
+  drain = 0.7;
+  spent = 0;
+  // walking
+  wx = 0; wz = 0;
+  walkSpeed = 5.5;
+  then: Then = 'node';
+  thenKind: NodeKind = 'village';
+  thenLift = -1; thenRun = -1; thenS = 0;
+  // skiing
+  runId = -1;
+  s = 0; targetS = 0;
+  phase = 0; bias = 0; v = 0;
+  skiedOnRun = 0;
+  // lifts
+  liftId = -1;
+  carrier = -1; seat = 0;
+  waited = 0;
+  // buildings
+  buildingId = -1;
+  timer = 0;
+  // history
+  thoughts: Thought[] = [];
+  runsSkied = new Map<number, number>();
+  seen = new Set<number>();
+  runCount = 0;
+  rideCount = 0;
+  arrived = 0;
+  warnedHungry = false;
+  saidGoodbye = false;
+  strandedAt = -1;
+}
+
+const tmpSample = newRunSample();
+const tmpV: Vec2 = { x: 0, z: 0 };
+const tmpP = { x: 0, y: 0, z: 0 };
+
+/** All guests: spawning, the per-guest state machine, and the decisions they make at junctions. */
+export class SkierSystem {
+  pool: Skier[] = [];
+  count = 0;
+  turnedAway = [0, 0, 0, 0];
+
+  constructor(private game: Game) {
+    for (let i = 0; i < MAX_GUESTS; i++) {
+      const s = new Skier();
+      s.id = i;
+      this.pool.push(s);
+    }
+  }
+
+  get(id: number): Skier { return this.pool[id]; }
+
+  // ---------------------------------------------------------------- spawning
+
+  /** Which skill levels currently have something to ski from the village. */
+  viableSkills(): boolean[] {
+    const g = this.game.graph;
+    const ok = [false, false, false, false];
+    for (const e of g.village.out) {
+      const n = g.nodes[e.to];
+      if (n.kind !== 'liftBase') continue;
+      const appeal = g.liftAppeal.get(n.liftId);
+      for (let k = 0; k < 4; k++) {
+        if (g.home[k][n.id] < Infinity && appeal && appeal[k] > 0) ok[k] = true;
+      }
+    }
+    return ok;
+  }
+
+  spawn(): Skier | null {
+    const game = this.game, rng = game.rng;
+    if (this.count >= MAX_GUESTS) return null;
+    let skill = 0;
+    const roll = rng.next();
+    let acc = 0;
+    for (let k = 0; k < 4; k++) {
+      acc += SKILL_MIX[k];
+      if (roll < acc) { skill = k; break; }
+    }
+    if (!this.viableSkills()[skill]) {
+      this.turnedAway[skill]++;
+      return null;
+    }
+    const sk = this.pool.find((s) => !s.alive);
+    if (!sk) return null;
+    const id = sk.id;
+    Object.assign(sk, new Skier());
+    sk.id = id;
+    sk.alive = true;
+    sk.name = guestName(rng);
+    sk.skill = skill;
+    sk.boarder = rng.chance(0.3);
+    sk.jacket = rng.pick(JACKETS);
+    sk.hat = rng.pick(HATS);
+    sk.x = BUS_STOP.x + rng.range(-7, 7);
+    sk.z = BUS_STOP.z + rng.range(-4, 4);
+    sk.y = game.terrain.heightAt(sk.x, sk.z);
+    sk.bias = rng.range(-0.3, 0.3);
+    sk.phase = rng.range(0, TAU);
+    sk.hunger = rng.range(0, 38);
+    sk.energy = 100;
+    sk.drain = 88 / rng.range(80, 160);
+    sk.arrived = game.time;
+    const ratio = game.ticketPrice / game.fairPrice;
+    sk.happiness = clamp(66 + rng.range(-8, 8) + clamp((1 - ratio) * 24, -26, 9), 5, 95);
+    sk.spent = game.ticketPrice;
+    game.earn(game.ticketPrice, 'tickets');
+    game.guestsToday++;
+    game.guestsTotal++;
+    if (ratio > 1.3) this.think(sk, `$${game.ticketPrice} for a lift ticket is a rip-off`, -1);
+    else if (ratio < 0.7) this.think(sk, 'The lift ticket is great value', 1);
+    this.walkTo(sk, VILLAGE.x + rng.range(-14, 14), VILLAGE.z + rng.range(-10, 14), 'node');
+    sk.thenKind = 'village';
+    this.count++;
+    return sk;
+  }
+
+  remove(sk: Skier, counted = true) {
+    if (!sk.alive) return;
+    this.detach(sk);
+    sk.alive = false;
+    this.count--;
+    if (counted) this.game.onGuestLeft(sk);
+  }
+
+  /** Take a guest off whatever lift, queue, run or building they are attached to. */
+  private detach(sk: Skier) {
+    const game = this.game;
+    if (sk.state === St.Queue || sk.state === St.Ride) {
+      const lift = game.liftById(sk.liftId);
+      if (lift) {
+        const qi = lift.queue.indexOf(sk.id);
+        if (qi >= 0) lift.queue.splice(qi, 1);
+        for (const c of lift.carriers) {
+          const ri = c.riders.indexOf(sk.id);
+          if (ri >= 0) c.riders.splice(ri, 1);
+        }
+      }
+    }
+    if (sk.state === St.Inside) {
+      const b = game.buildingById(sk.buildingId);
+      if (b) b.occupants = Math.max(0, b.occupants - 1);
+    }
+    if (sk.runId >= 0) {
+      const run = game.runById(sk.runId);
+      if (run) run.skiers = Math.max(0, run.skiers - 1);
+      sk.runId = -1;
+    }
+    sk.hidden = false;
+    sk.liftId = -1;
+  }
+
+  think(sk: Skier, text: string, mood: number) {
+    if (sk.thoughts.length && sk.thoughts[sk.thoughts.length - 1].text === text) return;
+    sk.thoughts.push({ time: this.game.time, text, mood });
+    if (sk.thoughts.length > 7) sk.thoughts.shift();
+    this.game.logThought(text, mood);
+  }
+
+  private joy(sk: Skier, amount: number) {
+    sk.happiness = clamp(sk.happiness + amount, 0, 100);
+  }
+
+  // ---------------------------------------------------------------- per-frame update
+
+  update(dt: number) {
+    const game = this.game;
+    for (const sk of this.pool) {
+      if (!sk.alive) continue;
+      sk.hunger = Math.min(100, sk.hunger + dt * 0.55);
+      if (sk.state !== St.Inside) sk.energy = Math.max(0, sk.energy - sk.drain * dt);
+      if (sk.hunger > 88 && sk.state !== St.Inside) {
+        this.joy(sk, -dt * 0.2);
+        if (!sk.warnedHungry) {
+          sk.warnedHungry = true;
+          this.think(sk, "I'm starving and there's nowhere to eat", -1);
+        }
+      }
+      switch (sk.state) {
+        case St.Walk: this.updateWalk(sk, dt); break;
+        case St.Queue: this.updateQueue(sk, dt); break;
+        case St.Ski: this.updateSki(sk, dt); break;
+        case St.Inside:
+          sk.timer -= dt;
+          if (sk.timer <= 0) this.leaveBuilding(sk);
+          break;
+        case St.Fallen:
+          sk.timer -= dt;
+          if (sk.timer <= 0) {
+            sk.state = St.Ski;
+            sk.v = 2;
+          }
+          break;
+      }
+    }
+    // Lifts close: anyone still out long after closing is taken down by patrol.
+    if (game.sweepNow) {
+      for (const sk of this.pool) if (sk.alive) this.remove(sk);
+    }
+  }
+
+  private walkTo(sk: Skier, x: number, z: number, then: Then, speed = 5.5) {
+    sk.state = St.Walk;
+    sk.wx = x;
+    sk.wz = z;
+    sk.then = then;
+    sk.walkSpeed = speed;
+    sk.lean = 0;
+  }
+
+  private updateWalk(sk: Skier, dt: number) {
+    const dx = sk.wx - sk.x, dz = sk.wz - sk.z;
+    const d = Math.hypot(dx, dz);
+    const stepLen = sk.walkSpeed * dt;
+    if (d <= stepLen + 0.01) {
+      sk.x = sk.wx;
+      sk.z = sk.wz;
+      sk.y = this.game.terrain.heightAt(sk.x, sk.z);
+      this.walkDone(sk);
+      return;
+    }
+    sk.x += (dx / d) * stepLen;
+    sk.z += (dz / d) * stepLen;
+    sk.y = this.game.terrain.heightAt(sk.x, sk.z);
+    sk.heading = Math.atan2(dx, dz);
+  }
+
+  private walkDone(sk: Skier) {
+    const game = this.game;
+    if (sk.then === 'leave') {
+      this.remove(sk);
+      return;
+    }
+    if (sk.then === 'enter') {
+      const b = game.buildingById(sk.buildingId);
+      if (b && b.open && b.occupants < b.type.capacity) {
+        b.occupants++;
+        b.visitsToday++;
+        b.visitsTotal++;
+        sk.state = St.Inside;
+        sk.hidden = true;
+        sk.timer = b.type.stay * game.rng.range(0.8, 1.25);
+        if (b.price > 0) {
+          sk.spent += b.price;
+          b.incomeToday += b.price;
+          game.earn(b.price, 'food');
+        }
+        return;
+      }
+      if (b && b.open) this.tooFull(sk, b.name);
+      this.returnToNode(sk);
+      return;
+    }
+    const node = this.resolve(sk);
+    if (node) this.arriveAt(sk, node);
+    else this.strand(sk, null);
+  }
+
+  private leaveBuilding(sk: Skier) {
+    const game = this.game;
+    const b = game.buildingById(sk.buildingId);
+    sk.hidden = false;
+    if (b) {
+      b.occupants = Math.max(0, b.occupants - 1);
+      sk.seen.add(b.id);
+      if (b.type.food) {
+        sk.hunger *= 1 - b.type.relief;
+        sk.energy = Math.min(100, sk.energy + b.type.energy);
+        sk.warnedHungry = false;
+        const pricey = b.price > b.type.price * 1.6;
+        this.joy(sk, pricey ? -2 : b.type.joy);
+        this.think(sk, pricey ? `${b.name} is overpriced` : `${b.name} hit the spot`, pricey ? -1 : 1);
+        if (sk.mode === 'food') sk.mode = 'free';
+      } else {
+        const lift = clamp((b.y - game.terrain.villageY) / (game.terrain.maxHeight * 0.7), 0.15, 1);
+        this.joy(sk, b.type.joy * (0.4 + lift * 1.6));
+        this.think(sk, lift > 0.55 ? `What a view from ${b.name}!` : `${b.name} is nice enough`, 1);
+      }
+    }
+    this.returnToNode(sk);
+  }
+
+  private tooFull(sk: Skier, name: string) {
+    this.think(sk, `${name} is full`, -1);
+    this.joy(sk, -3);
+    sk.mode = 'free';
+    sk.hunger = Math.min(sk.hunger, 58);
+  }
+
+  private returnToNode(sk: Skier) {
+    const node = this.resolve(sk);
+    if (!node) {
+      this.strand(sk, null);
+      return;
+    }
+    this.walkTo(sk, node.x, node.z, 'node');
+  }
+
+  /** Find the graph node this guest was heading to (the graph may have been rebuilt since). */
+  private resolve(sk: Skier): GNode | undefined {
+    const g = this.game.graph;
+    switch (sk.thenKind) {
+      case 'village': return g.village;
+      case 'liftBase': return g.baseOf(sk.thenLift);
+      case 'liftTop': return g.topOf(sk.thenLift);
+      default: return g.runNodeAt(sk.thenRun, sk.thenS);
+    }
+  }
+
+  private remember(sk: Skier, node: GNode) {
+    sk.thenKind = node.kind;
+    sk.thenLift = node.liftId;
+    sk.thenRun = node.runId;
+    sk.thenS = node.s;
+  }
+
+  private updateQueue(sk: Skier, dt: number) {
+    const game = this.game;
+    const lift = game.liftById(sk.liftId);
+    if (!lift || !lift.open) {
+      if (lift) {
+        const qi = lift.queue.indexOf(sk.id);
+        if (qi >= 0) lift.queue.splice(qi, 1);
+      }
+      this.strand(sk, null);
+      return;
+    }
+    const idx = lift.queue.indexOf(sk.id);
+    lift.queueSlot(Math.max(0, idx), tmpV);
+    const dx = tmpV.x - sk.x, dz = tmpV.z - sk.z;
+    const d = Math.hypot(dx, dz);
+    if (d > 0.15) {
+      const stepLen = Math.min(d, 6 * dt);
+      sk.x += (dx / d) * stepLen;
+      sk.z += (dz / d) * stepLen;
+      sk.y = game.terrain.heightAt(sk.x, sk.z);
+      if (d > 1) sk.heading = Math.atan2(dx, dz);
+    } else {
+      sk.heading = Math.atan2(lift.dirX, lift.dirZ);
+    }
+    sk.waited += dt;
+    if (sk.waited > 14) {
+      this.joy(sk, -dt * 0.4);
+      if (sk.waited > 22 && sk.waited - dt <= 22) this.think(sk, `The queue for ${lift.name} is far too long`, -1);
+    }
+  }
+
+  private updateSki(sk: Skier, dt: number) {
+    const game = this.game;
+    const run = game.runById(sk.runId);
+    if (!run) {
+      sk.runId = -1;
+      this.strand(sk, null);
+      return;
+    }
+    run.at(sk.s, tmpSample);
+    const over = run.difficulty - sk.skill;
+    let target = BASE_SPEED[sk.skill] * clamp(0.55 + tmpSample.slope / 24, 0.42, 1.5);
+    if (over > 0) target *= 0.62;
+    if (sk.boarder) target *= 0.94;
+    sk.v += (target - sk.v) * Math.min(1, dt * 1.4);
+    const ds = sk.v * dt;
+    sk.s += ds;
+    sk.skiedOnRun += ds;
+    sk.phase += (ds * TAU) / WAVELENGTH[sk.skill];
+    if (over > 0) sk.energy = Math.max(0, sk.energy - dt * over * 0.3);
+
+    if (over > 0 && game.rng.next() < dt * 0.035 * over) {
+      sk.state = St.Fallen;
+      sk.timer = 2.6;
+      this.joy(sk, -4);
+      this.think(sk, `I wiped out on ${run.name}`, -1);
+    }
+
+    if (sk.s >= sk.targetS) {
+      const node = game.graph.runNodeAt(run.id, sk.s);
+      if (node && node.s > sk.s + 4) {
+        sk.targetS = node.s; // the junction we were aiming for is gone; carry on
+      } else if (node) {
+        sk.s = node.s;
+        this.place(sk, run, dt);
+        this.arriveAt(sk, node);
+        return;
+      } else {
+        this.strand(sk, null);
+        return;
+      }
+    }
+    this.place(sk, run, dt);
+  }
+
+  /** Position a skiing guest: centreline plus a carved sideways offset. */
+  private place(sk: Skier, run: import('./runs').Run, dt: number) {
+    run.at(Math.min(sk.s, run.length), tmpSample);
+    const half = run.width * 0.5 - 2.2;
+    const off = clamp(sk.bias + AMPLITUDE[sk.skill] * Math.sin(sk.phase), -0.95, 0.95) * half;
+    const nx = -tmpSample.tz, nz = tmpSample.tx;
+    const x = tmpSample.x + nx * off, z = tmpSample.z + nz * off;
+    const dx = x - sk.x, dz = z - sk.z;
+    if (dx * dx + dz * dz > 1e-5) {
+      const h = Math.atan2(dx, dz);
+      let dh = h - sk.heading;
+      while (dh > Math.PI) dh -= TAU;
+      while (dh < -Math.PI) dh += TAU;
+      sk.heading += dh * Math.min(1, dt * 12);
+    }
+    sk.lean = Math.cos(sk.phase) * 0.38;
+    sk.x = x;
+    sk.z = z;
+    sk.y = this.game.terrain.heightAt(x, z);
+  }
+
+  // ---------------------------------------------------------------- decisions
+
+  /** A guest has reached a junction: update what they want, then pick where to go next. */
+  arriveAt(sk: Skier, node: GNode) {
+    const game = this.game, g = game.graph, tol = sk.skill;
+    this.remember(sk, node);
+    sk.strandedAt = -1;
+
+    if (sk.mode !== 'home') {
+      if (game.closing) {
+        sk.mode = 'home';
+      } else if (sk.energy < 12) {
+        sk.mode = 'home';
+        this.think(sk, sk.happiness > 60 ? "My legs are done. What a day!" : "I'm worn out, time to go", sk.happiness > 60 ? 1 : 0);
+      } else if (sk.happiness < 14) {
+        sk.mode = 'home';
+        this.think(sk, "I've had enough of this place", -1);
+      } else if (sk.hunger > 66 && g.food[tol][node.id] < Infinity) {
+        sk.mode = 'food';
+      } else if (sk.mode === 'food') {
+        sk.mode = 'free';
+      }
+    }
+
+    if (node.kind === 'village' && sk.mode === 'home') {
+      this.finishRun(sk);
+      this.walkTo(sk, BUS_STOP.x + game.rng.range(-6, 6), BUS_STOP.z + game.rng.range(-3, 3), 'leave');
+      return;
+    }
+
+    // Pop into a lodge, hut or lookout next to this junction.
+    if (sk.mode !== 'home' && node.amenities.length) {
+      let pick = -1, full = '';
+      for (const id of node.amenities) {
+        const b = game.buildingById(id);
+        if (!b || !b.open) continue;
+        if (b.type.food) {
+          if (sk.mode !== 'food') continue;
+          if (b.occupants < b.type.capacity) {
+            pick = id;
+            break;
+          }
+          full = b.name;
+        } else if (!sk.seen.has(id)) {
+          sk.seen.add(id); // decide once per lookout
+          if (pick < 0 && game.rng.chance(0.55)) pick = id;
+        }
+      }
+      if (pick < 0 && full && sk.mode === 'food') this.tooFull(sk, full);
+      if (pick >= 0) {
+        const b = game.buildingById(pick)!;
+        this.finishRun(sk);
+        sk.buildingId = pick;
+        b.door(tmpV);
+        this.walkTo(sk, tmpV.x + game.rng.range(-2, 2), tmpV.z + game.rng.range(-2, 2), 'enter');
+        return;
+      }
+    }
+
+    const edge = this.choose(sk, node);
+    if (!edge) {
+      if (node.kind === 'village') {
+        this.think(sk, "There's nothing here I can ski", -1);
+        this.joy(sk, -20);
+        this.walkTo(sk, BUS_STOP.x, BUS_STOP.z, 'leave');
+        return;
+      }
+      this.strand(sk, node);
+      return;
+    }
+    this.follow(sk, node, edge);
+  }
+
+  private choose(sk: Skier, node: GNode): GEdge | null {
+    const game = this.game, g = game.graph, tol = sk.skill;
+    const edges = node.out;
+    if (!edges.length) return null;
+
+    if (sk.mode === 'home' || sk.mode === 'food') {
+      const fields = sk.mode === 'home' ? g.home : g.food;
+      let useTol = tol;
+      if (fields[tol][node.id] === Infinity) {
+        if (sk.mode === 'food') {
+          sk.mode = 'free';
+        } else {
+          useTol = 3;
+          if (fields[3][node.id] === Infinity) return null;
+        }
+      }
+      if (sk.mode !== 'free') {
+        let best: GEdge | null = null, bc = Infinity;
+        for (const e of edges) {
+          if (e.diff > useTol) continue;
+          let c = e.cost + fields[useTol][e.to];
+          if (e.kind === 'walk') {
+            const n = g.nodes[e.to];
+            if (n.kind === 'liftBase') c += game.liftById(n.liftId)?.estWait ?? 0;
+          }
+          if (c < bc) {
+            bc = c;
+            best = e;
+          }
+        }
+        return best;
+      }
+    }
+
+    // Free skiing: weigh every option by how well it suits this guest.
+    let total = 0;
+    const weights: number[] = [];
+    for (const e of edges) {
+      const to = g.nodes[e.to];
+      let w = 0;
+      if (g.home[tol][to.id] < Infinity) {
+        if (e.kind === 'lift') {
+          w = 1;
+        } else if (e.kind === 'ski') {
+          w = PREF[sk.skill][e.diff] * (sk.runId === e.runId ? 4 : 1);
+          if (!sk.runsSkied.has(e.runId)) w *= 1.5;
+        } else if (to.kind === 'run') {
+          const next = to.out.find((o) => o.kind === 'ski');
+          if (next && g.home[tol][next.to] < Infinity) {
+            w = PREF[sk.skill][next.diff] * 0.85;
+            const times = sk.runsSkied.get(next.runId) ?? 0;
+            w *= times === 0 ? 1.6 : Math.max(0.45, 1 - times * 0.12);
+          }
+        } else if (to.kind === 'liftBase') {
+          const lift = game.liftById(to.liftId);
+          const appeal = g.liftAppeal.get(to.liftId);
+          if (lift && lift.open && appeal) w = (1.3 * appeal[sk.skill]) / (1 + (lift.estWait / 20) ** 2);
+        } else if (to.kind === 'village') {
+          w = 0.015;
+        }
+      }
+      weights.push(w);
+      total += w;
+    }
+    if (total <= 0) {
+      // Nothing suitable: get down by whatever means, however scary.
+      let best: GEdge | null = null, bc = Infinity;
+      for (const e of edges) {
+        const c = e.cost + g.home[3][e.to];
+        if (c < bc) {
+          bc = c;
+          best = e;
+        }
+      }
+      if (best && best.kind === 'ski' && best.diff > tol && sk.runId !== best.runId) {
+        this.think(sk, 'The only way down is too hard for me', -1);
+        this.joy(sk, -5);
+      }
+      return best;
+    }
+    let roll = game.rng.next() * total;
+    for (let i = 0; i < edges.length; i++) {
+      roll -= weights[i];
+      if (roll <= 0) return edges[i];
+    }
+    return edges[edges.length - 1];
+  }
+
+  private follow(sk: Skier, node: GNode, edge: GEdge) {
+    const game = this.game, g = game.graph;
+    const to = g.nodes[edge.to];
+    if (edge.kind === 'ski') {
+      const run = game.runById(edge.runId);
+      if (!run) return this.strand(sk, node);
+      if (sk.runId !== run.id) {
+        this.finishRun(sk);
+        sk.runId = run.id;
+        sk.skiedOnRun = 0;
+        run.skiers++;
+        sk.phase = 0;
+        sk.v = Math.max(sk.v, 3);
+      }
+      sk.s = node.s;
+      sk.targetS = to.s;
+      sk.state = St.Ski;
+      return;
+    }
+    this.finishRun(sk);
+    if (edge.kind === 'lift') {
+      const lift = game.liftById(edge.liftId);
+      if (!lift || !lift.open) return this.strand(sk, node);
+      lift.queue.push(sk.id);
+      sk.liftId = lift.id;
+      sk.waited = 0;
+      sk.state = St.Queue;
+      return;
+    }
+    // A short walk or glide to the next thing.
+    this.remember(sk, to);
+    let tx = to.x, tz = to.z;
+    if (to.kind === 'liftBase') {
+      const lift = game.liftById(to.liftId);
+      if (lift) {
+        lift.queueSlot(lift.queue.length, tmpV);
+        tx = tmpV.x;
+        tz = tmpV.z;
+      }
+    } else if (to.kind === 'village') {
+      tx += game.rng.range(-12, 12);
+      tz += game.rng.range(-8, 12);
+    } else if (to.kind === 'run') {
+      // Aim for this guest's own line on the run so they don't snap sideways when they set off.
+      const run = game.runById(to.runId);
+      if (run) {
+        run.at(to.s, tmpSample);
+        const off = sk.bias * (run.width * 0.5 - 2.2);
+        tx += -tmpSample.tz * off;
+        tz += tmpSample.tx * off;
+      }
+    }
+    this.walkTo(sk, tx, tz, 'node', to.kind === 'run' || node.kind === 'run' ? 7.5 : 5.5);
+  }
+
+  /** Called when a guest leaves a run: was it fun? */
+  private finishRun(sk: Skier) {
+    if (sk.runId < 0) return;
+    const game = this.game;
+    const run = game.runById(sk.runId);
+    sk.runId = -1;
+    sk.lean = 0;
+    if (!run) return;
+    run.skiers = Math.max(0, run.skiers - 1);
+    if (sk.skiedOnRun < Math.min(90, run.length * 0.5)) return;
+    const times = sk.runsSkied.get(run.id) ?? 0;
+    sk.runsSkied.set(run.id, times + 1);
+    sk.runCount++;
+    run.visitsToday++;
+    run.visitsTotal++;
+    const fresh = Math.max(0.35, 1 - times * 0.14);
+    const gap = sk.skill - run.difficulty;
+    if (gap === 0) {
+      this.joy(sk, 5 * fresh);
+      if (times === 0) this.think(sk, `${run.name} was brilliant!`, 1);
+    } else if (gap === 1) {
+      this.joy(sk, 2.6 * fresh);
+      if (times === 0 && game.rng.chance(0.4)) this.think(sk, `${run.name} was a nice cruise`, 1);
+    } else if (gap >= 2) {
+      this.joy(sk, 0.4);
+      if (times === 0) this.think(sk, `${run.name} is too easy for me`, 0);
+    } else {
+      this.joy(sk, -7);
+      this.think(sk, `${run.name} was terrifying`, -1);
+    }
+    const density = (run.skiers / (run.length * run.width)) * 1000;
+    if (density > 3.2) {
+      this.joy(sk, -2.5);
+      this.think(sk, `${run.name} is too crowded`, -1);
+    }
+    if (times === 4 && sk.runsSkied.size <= 2) this.think(sk, 'I wish there were more runs to try', 0);
+  }
+
+  /** No way on from here: trudge to the nearest place that leads home. */
+  strand(sk: Skier, from: GNode | null) {
+    const game = this.game, g = game.graph;
+    const wasOn = sk.runId >= 0 ? game.runById(sk.runId) : undefined;
+    this.detach(sk);
+    let best: GNode = g.village, bd = Infinity;
+    for (const n of g.nodes) {
+      if (n === from || g.home[3][n.id] === Infinity) continue;
+      if (n.kind === 'liftBase' && !game.liftById(n.liftId)?.open) continue;
+      const ny = game.terrain.heightAt(n.x, n.z);
+      if (ny > sk.y + 12) continue; // no hiking uphill
+      const d = Math.hypot(n.x - sk.x, n.z - sk.z);
+      if (d < bd) {
+        bd = d;
+        best = n;
+      }
+    }
+    if (bd === Infinity) bd = Math.hypot(best.x - sk.x, best.z - sk.z);
+    if (bd > 45 && sk.strandedAt !== best.id) {
+      this.joy(sk, -14);
+      this.think(sk, wasOn ? `${wasOn.name} goes nowhere. I had to walk!` : 'I got stuck and had to walk', -1);
+      if (wasOn) game.flagDeadEnd(wasOn.id);
+    }
+    sk.strandedAt = best.id;
+    this.remember(sk, best);
+    this.walkTo(sk, best.x, best.z, 'node', 4.2);
+  }
+
+  // ---------------------------------------------------------------- lifts
+
+  /** Move carriers, load from the queue at the base and unload at the top. */
+  updateLifts(dt: number) {
+    const game = this.game;
+    for (const lift of game.lifts) {
+      const L = lift.L, type = lift.type;
+      const hasRiders = lift.carriers.some((c) => c.riders.length > 0);
+      if (!lift.open && !hasRiders) continue;
+      const du = type.speed * dt;
+      const sideX = -lift.dirZ, sideZ = lift.dirX;
+      for (let ci = 0; ci < lift.carriers.length; ci++) {
+        const c = lift.carriers[ci];
+        const prev = c.u;
+        c.u += du;
+        if (prev < L && c.u >= L && c.riders.length) {
+          // Top station: everybody off.
+          const top = game.graph.topOf(lift.id);
+          for (const id of c.riders) {
+            const sk = this.pool[id];
+            lift.exitPoint(tmpV);
+            sk.x = tmpV.x + game.rng.range(-2.5, 2.5);
+            sk.z = tmpV.z + game.rng.range(-2.5, 2.5);
+            sk.y = game.terrain.heightAt(sk.x, sk.z);
+            sk.hidden = false;
+            sk.liftId = -1;
+            sk.rideCount++;
+            sk.state = St.Walk;
+            if (top) this.arriveAt(sk, top);
+            else this.strand(sk, null);
+          }
+          c.riders.length = 0;
+        }
+        if (c.u >= 2 * L) {
+          c.u -= 2 * L;
+          if (lift.open) {
+            const n = Math.min(type.seats, lift.queue.length);
+            for (let k = 0; k < n; k++) {
+              const sk = this.pool[lift.queue.shift()!];
+              sk.state = St.Ride;
+              sk.carrier = ci;
+              sk.seat = k;
+              sk.hidden = type.key === 'gondola';
+              c.riders.push(sk.id);
+              lift.ridersToday++;
+              lift.ridersTotal++;
+              lift.waitAvg += (sk.waited - lift.waitAvg) * 0.08;
+            }
+          }
+        }
+        if (c.riders.length) {
+          lift.cablePoint(c.u, tmpP);
+          const n = c.riders.length;
+          for (let k = 0; k < n; k++) {
+            const sk = this.pool[c.riders[k]];
+            const off = (k - (n - 1) / 2) * (type.surface ? 1.5 : 1.15);
+            sk.x = tmpP.x + sideX * off;
+            sk.z = tmpP.z + sideZ * off;
+            sk.y = type.surface ? game.terrain.heightAt(sk.x, sk.z) : tmpP.y - type.hang - 0.8;
+            sk.heading = Math.atan2(lift.dirX, lift.dirZ);
+            sk.lean = 0;
+          }
+        }
+      }
+      if (lift.queue.length === 0) lift.waitAvg *= 1 - Math.min(1, dt * 0.05);
+    }
+  }
+}

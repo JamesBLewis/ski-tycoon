@@ -1,0 +1,449 @@
+import { DIFF_NAMES, LINK_RADIUS, M_PER_UNIT, type Vec2 } from '../config';
+import { BUILDING_TYPES, planBuilding, siteHeight } from '../sim/buildings';
+import type { Game } from '../sim/game';
+import { LIFT_TYPES, planLift, type LiftPlan } from '../sim/lifts';
+import { planRun, runCost, RUN_DEFAULT_WIDTH, RUN_MAX_WIDTH, RUN_MIN_WIDTH, type RunPlan } from '../sim/runs';
+import type { Ring, World } from '../render/world';
+import type { CameraRig } from './camera';
+
+export type ToolKind = 'select' | 'lift' | 'run' | 'building' | 'bulldoze';
+export interface Selection {
+  kind: 'lift' | 'run' | 'building' | 'skier';
+  id: number;
+}
+export interface Chip {
+  text: string;
+  ok: boolean;
+}
+
+const m = (units: number) => `${Math.round(units * M_PER_UNIT)} m`;
+const money = (v: number) => `$${Math.round(v).toLocaleString()}`;
+
+/** The build and select tools: turns taps on the mountain into lifts, runs and buildings. */
+export class Tools {
+  kind: ToolKind = 'select';
+  liftType = 'double';
+  buildingType = 'lodge';
+  selection: Selection | null = null;
+  /** One-line description of what is being placed (or what to do next). */
+  status = '';
+  /** Why the current placement cannot be built, if it can't. */
+  problem = '';
+  /** Connection notes for the thing being placed. */
+  chips: Chip[] = [];
+  cost = 0;
+  canConfirm = false;
+  confirmLabel = 'Build';
+  runWidth = RUN_DEFAULT_WIDTH;
+  onChange: () => void = () => {};
+
+  private liftA: Vec2 | null = null;
+  private liftB: Vec2 | null = null;
+  private liftPinned = false;
+  private runPts: Vec2[] = [];
+  private runHover: Vec2 | null = null;
+  private runPlan: RunPlan | null = null;
+  private bPos: Vec2 | null = null;
+  private bRot = 0;
+  private bPinned = false;
+  private doomed: Selection | null = null;
+
+  constructor(private game: Game, private world: World, private rig: CameraRig, private dom: HTMLElement) {
+    rig.onTap = (x, y) => this.tap(x, y);
+    rig.onHover = (x, y) => this.hover(x, y);
+  }
+
+  get active(): boolean { return this.kind !== 'select'; }
+  get canUndo(): boolean { return this.kind === 'run' && this.runPts.length > 0; }
+  get hasDraft(): boolean {
+    return !!(this.liftA || this.runPts.length || this.bPos || this.doomed);
+  }
+
+  setTool(kind: ToolKind, sub?: string) {
+    this.reset();
+    this.kind = kind;
+    if (kind === 'lift' && sub) this.liftType = sub;
+    if (kind === 'building' && sub) this.buildingType = sub;
+    if (kind !== 'select') this.select(null);
+    this.world.ground.setBuildZones(kind === 'lift' || kind === 'run');
+    this.refresh();
+  }
+
+  private reset() {
+    this.liftA = this.liftB = null;
+    this.liftPinned = false;
+    this.runPts = [];
+    this.runHover = null;
+    this.runPlan = null;
+    this.bPos = null;
+    this.bPinned = false;
+    this.doomed = null;
+    this.world.clearPreviews();
+  }
+
+  select(sel: Selection | null) {
+    this.selection = sel;
+    this.world.ground.selectedRun = sel?.kind === 'run' ? sel.id : -1;
+    this.world.ground.redraw();
+    this.updateRings();
+    if (sel?.kind !== 'skier') this.rig.follow = null;
+    this.onChange();
+  }
+
+  /** Call after the resort changes: drop selections of things that no longer exist. */
+  validate() {
+    const s = this.selection, g = this.game;
+    if (!s) return;
+    const gone = (s.kind === 'lift' && !g.liftById(s.id)) || (s.kind === 'run' && !g.runById(s.id)) || (s.kind === 'building' && !g.buildingById(s.id));
+    if (gone) this.select(null);
+    else this.updateRings();
+  }
+
+  private updateRings() {
+    const rings: Ring[] = [];
+    const s = this.selection ?? this.doomed, g = this.game;
+    const color = this.doomed ? 0xff5d5d : 0xffcf3f;
+    if (s?.kind === 'lift') {
+      const l = g.liftById(s.id);
+      if (l) rings.push({ x: l.a.x, z: l.a.z, r: 13, color }, { x: l.b.x, z: l.b.z, r: 13, color });
+    } else if (s?.kind === 'building') {
+      const b = g.buildingById(s.id);
+      if (b) rings.push({ x: b.x, z: b.z, r: b.type.radius + 4, color });
+    } else if (s?.kind === 'run' && this.doomed) {
+      const r = g.runById(s.id);
+      if (r) rings.push({ x: r.plan.x[0], z: r.plan.z[0], r: 10, color }, { x: r.plan.x[r.plan.n - 1], z: r.plan.z[r.plan.n - 1], r: 10, color });
+    }
+    this.world.setRings(rings);
+  }
+
+  // ---------------------------------------------------------------- input
+
+  tap(x: number, y: number) {
+    const p = this.rig.pick(x, y);
+    switch (this.kind) {
+      case 'select': {
+        this.select(this.pickObject(x, y, p, true));
+        break;
+      }
+      case 'bulldoze': {
+        const hit = this.pickObject(x, y, p, false);
+        this.doomed = hit;
+        this.updateRings();
+        break;
+      }
+      case 'lift': {
+        if (!p) break;
+        if (!this.liftA) this.liftA = { x: p.x, z: p.z };
+        else {
+          this.liftB = { x: p.x, z: p.z };
+          this.liftPinned = true;
+        }
+        break;
+      }
+      case 'run': {
+        if (!p) break;
+        this.runPts.push(this.snapRunPoint({ x: p.x, z: p.z }, this.runPts.length === 0));
+        this.runHover = null;
+        break;
+      }
+      case 'building': {
+        if (!p) break;
+        this.bPos = { x: p.x, z: p.z };
+        this.bPinned = true;
+        break;
+      }
+    }
+    this.refresh();
+  }
+
+  hover(x: number, y: number) {
+    if (this.kind === 'select' || this.kind === 'bulldoze') return;
+    const p = this.rig.pick(x, y);
+    if (!p) return;
+    if (this.kind === 'lift') {
+      if (!this.liftA || this.liftPinned) return;
+      this.liftB = { x: p.x, z: p.z };
+    } else if (this.kind === 'run') {
+      if (!this.runPts.length) return;
+      this.runHover = this.snapRunPoint({ x: p.x, z: p.z }, false);
+    } else if (this.kind === 'building') {
+      if (this.bPinned) return;
+      this.bPos = { x: p.x, z: p.z };
+    }
+    this.refresh();
+  }
+
+  /** Pull a run's first point onto a lift's unloading spot, and later points onto lift bases. */
+  private snapRunPoint(p: Vec2, first: boolean): Vec2 {
+    const g = this.game;
+    let best: Vec2 | null = null, bd = LINK_RADIUS * 0.9;
+    const tmp = { x: 0, z: 0 };
+    for (const l of g.lifts) {
+      if (first) {
+        l.exitPoint(tmp);
+        const d = Math.hypot(tmp.x - p.x, tmp.z - p.z);
+        if (d < bd) {
+          bd = d;
+          best = { x: l.b.x + l.dirX * 12, z: l.b.z + l.dirZ * 12 };
+        }
+      } else {
+        const d = Math.hypot(l.a.x - p.x, l.a.z - p.z);
+        if (d < bd * 0.6) {
+          bd = d / 0.6;
+          best = { x: l.a.x - l.dirX * 14, z: l.a.z - l.dirZ * 14 };
+        }
+      }
+    }
+    return best ?? p;
+  }
+
+  private pickObject(sx: number, sy: number, p: { x: number; z: number } | null, guests: boolean): Selection | null {
+    const g = this.game, w = this.world;
+    const rect = this.dom.getBoundingClientRect();
+    const W = rect.width, H = rect.height;
+    const lx = sx - rect.left, ly = sy - rect.top;
+    if (guests) {
+      let best = -1, bd = 26;
+      for (const sk of g.skiers.pool) {
+        if (!sk.alive || sk.hidden) continue;
+        const s = w.project(sk.x, sk.y + 2, sk.z, W, H);
+        if (!s) continue;
+        const d = Math.hypot(s.x - lx, s.y - ly);
+        if (d < bd) {
+          bd = d;
+          best = sk.id;
+        }
+      }
+      if (best >= 0) return { kind: 'skier', id: best };
+    }
+    // Lifts: distance to the cable on screen.
+    let liftHit = -1, ld = 13;
+    for (const l of g.lifts) {
+      const s = l.plan.supports;
+      let prev = w.project(s[0].x, s[0].top, s[0].z, W, H);
+      for (let i = 1; i < s.length; i++) {
+        const cur = w.project(s[i].x, s[i].top, s[i].z, W, H);
+        if (prev && cur) {
+          const d = segDist(lx, ly, prev.x, prev.y, cur.x, cur.y);
+          if (d < ld) {
+            ld = d;
+            liftHit = l.id;
+          }
+        }
+        prev = cur;
+      }
+      if (p && (Math.hypot(l.a.x - p.x, l.a.z - p.z) < 11 || Math.hypot(l.b.x - p.x, l.b.z - p.z) < 11)) liftHit = l.id;
+    }
+    if (liftHit >= 0) return { kind: 'lift', id: liftHit };
+    if (!p) return null;
+    for (const b of g.buildings) {
+      if (Math.hypot(b.x - p.x, b.z - p.z) < b.type.radius + 2) return { kind: 'building', id: b.id };
+    }
+    let runHit = -1, rd = Infinity;
+    for (const r of g.runs) {
+      const near = r.nearest(p.x, p.z);
+      if (near.dist < r.width * 0.5 + 2 && near.dist < rd) {
+        rd = near.dist;
+        runHit = r.id;
+      }
+    }
+    return runHit >= 0 ? { kind: 'run', id: runHit } : null;
+  }
+
+  // ---------------------------------------------------------------- actions
+
+  undo() {
+    if (this.kind === 'run' && this.runPts.length) {
+      this.runPts.pop();
+      this.runHover = null;
+      this.refresh();
+    }
+  }
+
+  cancel() {
+    if (this.hasDraft) {
+      this.reset();
+      this.updateRings();
+      this.refresh();
+    } else if (this.kind !== 'select') {
+      this.setTool('select');
+    } else {
+      this.select(null);
+    }
+  }
+
+  rotate() {
+    this.bRot += Math.PI / 4;
+    this.refresh();
+  }
+
+  setRunWidth(w: number) {
+    this.runWidth = Math.max(RUN_MIN_WIDTH, Math.min(RUN_MAX_WIDTH, w));
+    this.refresh();
+  }
+
+  confirm() {
+    if (!this.canConfirm) return;
+    const g = this.game;
+    if (this.kind === 'lift' && this.liftA && this.liftB) {
+      const res = g.addLift(this.liftType, this.liftA, this.liftB);
+      if (res.ok) g.toast(`${res.item!.name} is running`, 'good');
+      else g.toast(res.reason, 'bad');
+      if (res.ok) this.reset();
+    } else if (this.kind === 'run') {
+      const res = g.addRun(this.runPts, this.runWidth);
+      if (res.ok) g.toast(`${res.item!.name} is open (${DIFF_NAMES[res.item!.difficulty]})`, 'good');
+      else g.toast(res.reason, 'bad');
+      if (res.ok) this.reset();
+    } else if (this.kind === 'building' && this.bPos) {
+      const res = g.addBuilding(this.buildingType, this.bPos.x, this.bPos.z, this.bRot);
+      if (res.ok) g.toast(`${res.item!.name} is open`, 'good');
+      else g.toast(res.reason, 'bad');
+      if (res.ok) this.reset();
+    } else if (this.kind === 'bulldoze' && this.doomed) {
+      const d = this.doomed;
+      this.doomed = null;
+      if (d.kind === 'lift') g.removeLift(d.id);
+      else if (d.kind === 'run') g.removeRun(d.id);
+      else if (d.kind === 'building') g.removeBuilding(d.id);
+      this.updateRings();
+    }
+    this.world.ground.setBuildZones(this.kind === 'lift' || this.kind === 'run');
+    this.refresh();
+  }
+
+  demolish(sel: Selection) {
+    const g = this.game;
+    this.select(null);
+    if (sel.kind === 'lift') g.removeLift(sel.id);
+    else if (sel.kind === 'run') g.removeRun(sel.id);
+    else if (sel.kind === 'building') g.removeBuilding(sel.id);
+  }
+
+  // ---------------------------------------------------------------- preview
+
+  /** Recompute the preview, cost and status line for whatever is being placed. */
+  refresh() {
+    const g = this.game, w = this.world;
+    this.status = '';
+    this.problem = '';
+    this.chips = [];
+    this.cost = 0;
+    this.canConfirm = false;
+    this.confirmLabel = 'Build';
+    if (this.kind === 'lift') this.refreshLift();
+    else if (this.kind === 'run') this.refreshRun();
+    else if (this.kind === 'building') this.refreshBuilding();
+    else if (this.kind === 'bulldoze') {
+      const d = this.doomed;
+      if (!d) this.status = 'Tap a lift, run or building to demolish it';
+      else {
+        const name = d.kind === 'lift' ? g.liftById(d.id)?.name : d.kind === 'run' ? g.runById(d.id)?.name : g.buildingById(d.id)?.name;
+        this.status = `Demolish ${name}? You get 30% of its cost back.`;
+        this.canConfirm = true;
+        this.confirmLabel = 'Demolish';
+      }
+    }
+    if (this.kind !== 'lift' && this.kind !== 'run') w.showLiftPreview(null);
+    if (this.kind !== 'building') w.showBuildingGhost(null);
+    if (this.cost > g.money && !this.problem && this.cost > 0) {
+      this.problem = `Not enough money (${money(this.cost)} needed)`;
+      this.canConfirm = false;
+    }
+    this.onChange();
+  }
+
+  private refreshLift() {
+    const g = this.game, w = this.world;
+    const type = LIFT_TYPES[this.liftType];
+    if (!this.liftA) {
+      this.status = `${type.name}: tap where the base station goes`;
+      w.showLiftPreview(null);
+      return;
+    }
+    const a = this.liftA;
+    if (g.inVillage(a)) this.chips.push({ text: 'Base is in the village', ok: true });
+    else {
+      const near = g.runs.find((r) => r.nearest(a.x, a.z).dist < LINK_RADIUS);
+      this.chips.push(near ? { text: `Base is beside ${near.name}`, ok: true } : { text: 'Base is not connected yet', ok: false });
+    }
+    if (!this.liftB) {
+      this.status = `${type.name}: now tap where the top station goes`;
+      w.showLiftPreview(null);
+      w.setRings([{ x: a.x, z: a.z, r: 9, color: 0x3ddc84 }]);
+      return;
+    }
+    const plan: LiftPlan = planLift(type, a, this.liftB, g.terrain);
+    const trees = plan.valid ? g.liftTreeCost(a, this.liftB, 4) : 0;
+    this.cost = plan.cost + trees;
+    this.status = `${type.name} · ${m(plan.length)} long · rises ${m(Math.max(0, plan.rise))} · ${Math.max(0, plan.supports.length - 2)} towers`;
+    this.problem = plan.valid ? '' : plan.reason;
+    this.canConfirm = plan.valid && this.liftPinned;
+    if (plan.valid && !this.liftPinned) this.status += ' · tap to place the top';
+    w.showLiftPreview(plan, a);
+    w.setRings([]);
+  }
+
+  private refreshRun() {
+    const g = this.game, w = this.world;
+    const pts = this.runHover ? [...this.runPts, this.runHover] : this.runPts;
+    if (!this.runPts.length) {
+      this.status = 'Tap the top of the run (beside a lift top works best)';
+      this.runPlan = null;
+      w.showRunPreview(null);
+      return;
+    }
+    const first = pts[0], last = pts[pts.length - 1];
+    const fromLift = g.lifts.find((l) => Math.hypot(l.b.x - first.x, l.b.z - first.z) < LINK_RADIUS + 8);
+    const fromRun = g.runs.find((r) => r.nearest(first.x, first.z).dist < LINK_RADIUS);
+    this.chips.push(fromLift ? { text: `Starts at ${fromLift.name}`, ok: true } : fromRun ? { text: `Branches off ${fromRun.name}`, ok: true } : { text: 'Top is not connected', ok: false });
+    if (pts.length < 2) {
+      this.status = 'Tap further down the hill to add points';
+      this.runPlan = null;
+      w.showRunPreview(null, this.runWidth, pts);
+      return;
+    }
+    const toLift = g.lifts.find((l) => Math.hypot(l.a.x - last.x, l.a.z - last.z) < LINK_RADIUS + 8);
+    const toRun = g.runs.find((r) => r.nearest(last.x, last.z).dist < LINK_RADIUS);
+    this.chips.push(
+      toLift ? { text: `Ends at ${toLift.name}`, ok: true }
+        : g.inVillage(last) ? { text: 'Ends in the village', ok: true }
+          : toRun ? { text: `Joins ${toRun.name}`, ok: true }
+            : { text: 'Bottom is a dead end', ok: false },
+    );
+    const plan = planRun(pts, this.runWidth, g.terrain);
+    this.runPlan = plan;
+    this.cost = runCost(plan, this.runWidth) + (plan.valid ? g.runTreeCost(plan, this.runWidth) : 0);
+    this.status = `${DIFF_NAMES[plan.difficulty]} run · ${m(plan.length)} · drops ${m(Math.max(0, plan.drop))} · steepest ${Math.round(plan.maxSlope)}°`;
+    this.problem = plan.valid ? '' : plan.reason;
+    // Only the tapped points count; the hover point is a look-ahead.
+    const real = this.runPts.length >= 2 ? planRun(this.runPts, this.runWidth, g.terrain) : null;
+    this.canConfirm = !!real?.valid;
+    if (real && !this.runHover) this.problem = real.valid ? '' : real.reason;
+    this.confirmLabel = 'Finish run';
+    w.showRunPreview(plan, this.runWidth, this.runPts);
+  }
+
+  private refreshBuilding() {
+    const g = this.game, w = this.world;
+    const type = BUILDING_TYPES[this.buildingType];
+    this.cost = type.cost;
+    if (!this.bPos) {
+      this.status = `${type.name}: tap where to build it`;
+      w.showBuildingGhost(null);
+      return;
+    }
+    const site = planBuilding(type, this.bPos.x, this.bPos.z, g.terrain);
+    this.status = `${type.name} · ${type.blurb}`;
+    this.problem = site.valid ? '' : site.reason;
+    this.canConfirm = site.valid && this.bPinned;
+    w.showBuildingGhost(type.key, this.bPos.x, siteHeight(g.terrain, this.bPos.x, this.bPos.z, type.radius), this.bPos.z, this.bRot, site.valid);
+  }
+}
+
+function segDist(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax, dy = by - ay;
+  const len2 = dx * dx + dy * dy || 1;
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
+  return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
+}
