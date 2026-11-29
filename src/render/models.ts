@@ -14,9 +14,6 @@ export const PAL = {
   concrete: 0xb9c0c9,
   door: 0x47301f,
   glassDark: 0x26303f,
-  pine: 0x1f5a45,
-  pineDark: 0x1f4439,
-  larch: 0xd89c34,
   trunk: 0x5d4030,
   asphalt: 0x4f5764,
   skin: 0xe8b796,
@@ -793,14 +790,39 @@ export function hoodGeometry(lift: Lift): THREE.BufferGeometry {
 
 // ---------------------------------------------------------------- nature and people
 
-export function treeGeometry(golden: boolean): THREE.BufferGeometry {
+/**
+ * A snow gum: a short bole that splits low into leaning, twisting stems with smooth streaky bark,
+ * each carrying an open, flat-topped clump of grey-green leaves that holds the snow. `old` gives the
+ * second form: a single leaning trunk that forks higher up, with redder bark and olive leaves.
+ * Kept to around a hundred triangles because there are thousands of them.
+ */
+export function treeGeometry(old: boolean): THREE.BufferGeometry {
   const b = new MeshBuilder();
-  const base = golden ? PAL.larch : PAL.pine;
-  const tip = golden ? 0xfff1cf : PAL.snow;
-  b.cyl(0, -2, 0, 0.55, 4.5, 5, PAL.trunk, 0.4, PAL.trunk, false);
-  b.cyl(0, 1.6, 0, 3.5, 5, 6, base, 0, tip, false);
-  b.cyl(0, 4.4, 0, 2.8, 4.6, 6, base, 0, tip, false);
-  b.cyl(0, 7.2, 0, 2.0, 4.4, 6, base, 0, tip, false);
+  const cream = old ? 0xdcc8b2 : 0xded6c2, streak = old ? 0xc4856a : 0x8a9b7c, grey = 0x8f8b7f;
+  const dark = old ? 0x4c5f36 : 0x35584c, leaf = old ? 0x76894f : 0x55806d, cap = old ? 0xdfe6d8 : PAL.snow;
+  // A clump of foliage: a dark underside, a broad shoulder of leaves, and snow lying on top.
+  const clump = (x: number, y: number, z: number, r: number) => {
+    b.cyl(x, y - 0.9, z, r * 0.8, 1.1, 5, dark, r, leaf, false);
+    b.cyl(x, y + 0.2, z, r, 1.5, 5, leaf, r * 0.5, leaf, false);
+    b.cyl(x, y + 1.7, z, r * 0.5, 0.8, 5, leaf, 0, cap, false);
+  };
+  if (!old) {
+    b.cyl(0, -2, 0, 0.85, 3.6, 5, grey, 0.6, cream, false);
+    b.beam([0, 1.4, 0], [-2.7, 6, 0.6], 0.6, cream);
+    b.beam([0, 1.4, 0], [2.1, 7, -1], 0.55, streak);
+    b.beam([0, 1.2, 0], [0.5, 5.2, 2.6], 0.42, cream);
+    clump(-2.9, 6.6, 0.6, 3.1);
+    clump(2.3, 7.7, -1.1, 3.3);
+    clump(0.6, 5.8, 2.8, 2.5);
+  } else {
+    b.beam([0, -2, 0], [1.1, 4, 0.4], 0.92, grey);
+    b.beam([1.1, 3.8, 0.4], [3.5, 8, -0.5], 0.52, streak);
+    b.beam([1.1, 3.8, 0.4], [-1, 8.8, 1.1], 0.52, cream);
+    b.beam([0.4, 1.3, 0.1], [-2.8, 4.7, -1.5], 0.4, cream);
+    clump(3.7, 8.6, -0.5, 3);
+    clump(-1.1, 9.4, 1.1, 3.2);
+    clump(-3, 5.3, -1.6, 2.4);
+  }
   return b.build();
 }
 
