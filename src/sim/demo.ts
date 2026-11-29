@@ -152,11 +152,22 @@ export function buildDemo(game: Game) {
   // Parking along the valley road, either side of the bus stop.
   let lots = 0;
   for (const [x, z] of [[-128, 522], [136, 528], [-176, 528], [184, 534], [-224, 532]]) {
-    if (lots < 2 && game.addBuilding('carpark', x, z, 0, { free: true }).ok) lots++;
+    if (lots >= 2) break;
+    const lot = game.addBuilding('carpark', x, z, 0, { free: true });
+    if (!lot.ok) continue;
+    lots++;
+    // A ticket kiosk beside each car park, so drivers do not have to trek to the village office.
+    for (const [dx, dz] of [[0, -27], [Math.sign(x) * -28, -8], [Math.sign(x) * 28, -8]]) {
+      if (game.addBuilding('kiosk', x + dx, z + dz, Math.atan2(-dx, -dz), { free: true }).ok) break;
+    }
+  }
+  // More posts than the village yard has beds for: a staff base by the nursery slope.
+  for (const [x, z] of [[-150, 452], [150, 456], [-190, 470], [190, 470], [-110, 440]]) {
+    if (game.addBuilding('staffbase', x, z, 0.3, { free: true }).ok) break;
   }
   // A working crew: two snowcats, a mechanic and a patroller. The first steep run gets a winch
   // anchor so the cats can groom it; any other stays a bumps run.
-  game.staff = { groomers: 2, mechanics: 1, patrol: 1 };
+  game.staff = { groomers: 2, mechanics: 1, patrol: 1, operators: 3 };
   game.groomers.syncFleet(2);
   const steep = game.runs.find((r) => r.needsWinch);
   if (steep) {
@@ -164,5 +175,9 @@ export function buildDemo(game: Game) {
     steep.groom = true;
   }
   game.changed();
+  // One operator for every lift, ticket window, lodge and hut.
+  game.staff.operators = Math.min(game.crew.beds, game.crew.posts().length);
+  game.crew.settle();
+  game.staffingChanged();
   game.money = 60000;
 }

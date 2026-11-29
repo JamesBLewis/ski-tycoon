@@ -1,5 +1,6 @@
 import { MAX_GUESTS } from '../config';
-import { BUS_CAPACITY, ROAD_COST_PER_UNIT } from '../sim/roads';
+import { ROAD_COST_PER_UNIT } from '../sim/roads';
+import { BUS_COST_PER_DAY, GUESTS_PER_BUS } from '../sim/traffic';
 import { DIFF_NAMES, M_PER_UNIT, SKILL_NAMES } from '../config';
 import { BUILDING_ORDER, BUILDING_TYPES } from '../sim/buildings';
 import type { Game } from '../sim/game';
@@ -70,6 +71,7 @@ const STAFF_INFO: Record<StaffRole, [string, string]> = {
   groomers: ['Groomers', 'Each drives one snowcat through the night.'],
   mechanics: ['Lift mechanics', 'Fewer breakdowns, and much faster repairs.'],
   patrol: ['Ski patrol', 'Reach injured guests and sled them down.'],
+  operators: ['Operators', 'Run the lifts, ticket windows, lodges and huts. Each rides out by snowmobile to open up.'],
 };
 
 export class UI {
@@ -365,7 +367,7 @@ export class UI {
         const toggle = h('button.btn.light.small', { onclick: () => g.setLiftOpen(l.id, !l.open) }, l.open ? 'Switch off' : 'Switch on');
         const status = h('span');
         this.panelLive.push(() => {
-          status.textContent = `${l.type.name} · ${!l.open ? 'Switched off' : l.broken ? 'Broken down' : l.windHold ? 'On wind hold' : l.accepting ? (l.closingSoon ? 'Last chair soon' : 'Running') : l.running ? 'Clearing the line' : `Closed until ${l.openHour}:00`}`;
+          status.textContent = `${l.type.name} · ${!l.open ? 'Switched off' : l.unstaffed ? (g.crew.working ? 'Waiting for its operator' : 'Operator off duty') : l.broken ? 'Broken down' : l.windHold ? 'On wind hold' : l.accepting ? (l.closingSoon ? 'Last chair soon' : 'Running') : l.running ? 'Clearing the line' : `Closed until ${l.openHour}:00`}`;
         });
         const stepper = (label: string, get: () => number, set: (v: number) => void) => {
           const val = h('b.num');
@@ -494,7 +496,7 @@ export class UI {
       } else if (sel.kind === 'building') {
         const b = g.buildingById(sel.id);
         if (!b) return;
-        body.append(head(nameInput(b.name, (v) => (b.name = v)), `${b.type.name} · ${b.open ? 'Open' : 'Closed'}`), h('div.hint', b.type.blurb));
+        body.append(head(nameInput(b.name, (v) => (b.name = v)), `${b.type.name} · ${!b.open ? 'Closed' : b.staffed ? 'Open' : 'Waiting for staff'}`), h('div.hint', b.type.blurb));
         if (b.type.price > 0) {
           const val = h('b.num', $(b.price));
           body.append(h('h3', 'Price per visit'), h('div.slider',
@@ -650,7 +652,7 @@ export class UI {
         return h('div.staff', h('div', h('b', STAFF_INFO[role][0]), h('span', `${STAFF_INFO[role][1]} ${$(WAGES[role])}/day each.`)),
           h('div.stepper.tight',
             h('button', { title: 'Let one go', onclick: () => g.setStaff(role, g.staff[role] - 1) }, '−'), val,
-            h('button', { title: 'Hire one', onclick: () => g.setStaff(role, Math.min(STAFF_MAX, g.staff[role] + 1)) }, '+')));
+            h('button', { title: 'Hire one', onclick: () => g.setStaff(role, Math.min(role === 'operators' ? g.crew.beds : STAFF_MAX, g.staff[role] + 1)) }, '+')));
       };
       const groomNote = h('div.hint'), patrolNote = h('div.hint'), snowNote = h('div.hint');
       this.panelLive.push(() => {
@@ -663,6 +665,19 @@ export class UI {
         const thin = g.runs.filter((r) => r.depth < THIN_COVER).length;
         snowNote.textContent = `Natural base ${Math.round(g.weather.base)} cm (lower runs hold less). ${thin ? `${thin} run${thin > 1 ? 's have' : ' has'} thin cover. ` : ''}${guns ? `Snow guns on ${guns} run${guns > 1 ? 's' : ''}${g.snowmakingOn ? ', running now.' : ', waiting for a cold night.'}` : 'No runs have snowmaking yet.'}`;
       });
+      const busVal = h('b.num'), trafficNote = h('div.hint'), ticketNote = h('div.hint'), crewNote = h('div.hint');
+      this.panelLive.push(() => {
+        busVal.textContent = String(g.buses);
+        const t = g.traffic, delay = Math.round(t.delayAvg);
+        const moving = t.vehicles.length;
+        trafficNote.textContent = delay > 14 ? `The road is jammed: arrivals are losing about ${delay} s each. Spread car parks over more roads, or add buses.`
+          : delay > 5 ? `Traffic is slow (${delay} s lost per arrival). ${moving} vehicles on the road.`
+            : moving ? `Traffic is flowing. ${moving} vehicle${moving === 1 ? '' : 's'} on the road.` : 'The roads are quiet.';
+        const desks = g.tickets.desks, open = desks.filter((d) => d.staffed).length;
+        ticketNote.textContent = `${open} of ${desks.length} ticket office${desks.length === 1 ? '' : 's'} open, ${g.tickets.queued} in the queue${g.tickets.waitAvg > 12 ? `, waiting about ${Math.round(g.tickets.waitAvg)} s. Build a ticket kiosk where guests arrive.` : '.'}`;
+        const posts = g.crew.posts().length, out = g.crew.sleds.filter((s) => s.state === 'out').length;
+        crewNote.textContent = `${posts} post${posts === 1 ? '' : 's'} to open each morning, housing for ${g.crew.beds}.${g.staff.operators < posts ? ` ${posts - g.staff.operators} will stay shut: hire more.` : ''}${out ? ` ${out} riding out now.` : ''}${g.staff.operators >= g.crew.beds && g.staff.operators < posts ? ' Build a staff base for more beds.' : ''}`;
+      });
       const arriveNote = h('div.hint');
       this.panelLive.push(() => {
         const spare = Math.min(g.arrivalCapacity, MAX_GUESTS) - g.guestDemand;
@@ -674,13 +689,19 @@ export class UI {
         h('h3', 'Forecast'), days, snowNote,
         h('h3', 'Getting here'),
         kv([
-          ['Shuttle buses', () => `${BUS_CAPACITY} guests`],
-          ['Car parks', () => `${g.carParks.length} · ${g.arrivalCapacity - BUS_CAPACITY} guests`],
+          ['By bus', () => `${g.buses * GUESTS_PER_BUS} guests`],
+          ['By car', () => `${g.carParks.length} car park${g.carParks.length === 1 ? '' : 's'} · ${g.carParks.length * 90} guests`],
           ['Room for', () => `${Math.min(g.arrivalCapacity, MAX_GUESTS)} guests`],
           ['Would like to come', () => `${g.guestDemand} guests`],
         ]),
         arriveNote,
-        h('h3', 'Staff'), staffRow('groomers'), groomNote, staffRow('mechanics'), staffRow('patrol'), patrolNote);
+        h('div.staff', h('div', h('b', 'Shuttle buses'), h('span', `Each brings ${GUESTS_PER_BUS} guests a day and keeps their cars off the road. ${$(BUS_COST_PER_DAY)}/day each.`)),
+          h('div.stepper.tight',
+            h('button', { title: 'One fewer', onclick: () => g.setBuses(g.buses - 1) }, '−'), busVal,
+            h('button', { title: 'One more', onclick: () => g.setBuses(g.buses + 1) }, '+'))),
+        trafficNote,
+        h('h3', 'Tickets'), ticketNote,
+        h('h3', 'Staff'), staffRow('operators'), crewNote, staffRow('groomers'), groomNote, staffRow('mechanics'), staffRow('patrol'), patrolNote);
     } else if (this.panel === 'menu') {
       body.classList.add('menu');
       body.append(head('Menu'),
@@ -806,7 +827,7 @@ export class UI {
         if (l) {
           const s = l.plan.supports[l.plan.supports.length - 1];
           p = w.project(s.x, s.top + 9, s.z, W, H);
-          this.chip(el, l.broken ? 'broken down' : l.windHold ? 'wind hold' : l.queue.length > 5 ? `${l.queue.length} waiting` : !l.open ? 'off' : !l.accepting && g.isOpen ? 'closed' : '', l.broken || l.windHold || l.queue.length > 5);
+          this.chip(el, l.unstaffed && g.isOpen ? 'no operator' : l.broken ? 'broken down' : l.windHold ? 'wind hold' : l.queue.length > 5 ? `${l.queue.length} waiting` : !l.open ? 'off' : !l.accepting && g.isOpen ? 'closed' : '', l.broken || l.windHold || l.queue.length > 5 || (l.unstaffed && g.isOpen));
         }
       } else if (kind === 'run') {
         const r = g.runById(id);

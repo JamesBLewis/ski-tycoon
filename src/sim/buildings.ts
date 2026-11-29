@@ -24,32 +24,44 @@ export interface BuildingType {
   visit: boolean;
   /** Guests who can arrive by car because of it. */
   parking: number;
+  /** Needs a member of staff on site before it can serve anyone. */
+  staffed: boolean;
+  /** Sells lift tickets. */
+  tickets: boolean;
 }
 
 
 export const BUILDING_TYPES: Record<string, BuildingType> = {
   lodge: {
     key: 'lodge', name: 'Lodge', blurb: 'A big restaurant. Hungry guests eat, rest and warm up.',
-    cost: 16000, upkeep: 38, capacity: 26, stay: 9, price: 16, food: true, relief: 1, energy: 22, joy: 6, radius: 17, visit: true, parking: 0,
+    cost: 16000, upkeep: 38, capacity: 26, stay: 9, price: 16, food: true, relief: 1, energy: 22, joy: 6, radius: 17, visit: true, parking: 0, staffed: true, tickets: false,
   },
   hut: {
     key: 'hut', name: 'Cocoa Hut', blurb: 'A small snack stop. Put one up the mountain.',
-    cost: 4500, upkeep: 10, capacity: 7, stay: 4.5, price: 7, food: true, relief: 0.65, energy: 8, joy: 4, radius: 8, visit: true, parking: 0,
+    cost: 4500, upkeep: 10, capacity: 7, stay: 4.5, price: 7, food: true, relief: 0.65, energy: 8, joy: 4, radius: 8, visit: true, parking: 0, staffed: true, tickets: false,
   },
   cafe: {
     key: 'cafe', name: 'Café', blurb: 'Coffee and cake. Quick, popular, and happiest next to a lift.',
-    cost: 7000, upkeep: 12, capacity: 10, stay: 4, price: 9, food: true, relief: 0.7, energy: 12, joy: 5, radius: 8, visit: true, parking: 0,
+    cost: 7000, upkeep: 12, capacity: 10, stay: 4, price: 9, food: true, relief: 0.7, energy: 12, joy: 5, radius: 8, visit: true, parking: 0, staffed: true, tickets: false,
   },
   lookout: {
     key: 'lookout', name: 'Lookout', blurb: 'A viewing deck. The higher it sits, the happier it makes guests.',
-    cost: 3000, upkeep: 4, capacity: 10, stay: 3.5, price: 0, food: false, relief: 0, energy: 0, joy: 5, radius: 8, visit: true, parking: 0,
+    cost: 3000, upkeep: 4, capacity: 10, stay: 3.5, price: 0, food: false, relief: 0, energy: 0, joy: 5, radius: 8, visit: true, parking: 0, staffed: false, tickets: false,
   },
 };
 BUILDING_TYPES.carpark = {
   key: 'carpark', name: 'Car Park', blurb: 'Room for 90 more guests to drive up. It has to sit beside a road.',
-  cost: 6500, upkeep: 5, capacity: 0, stay: 0, price: 0, food: false, relief: 0, energy: 0, joy: 0, radius: 17, visit: false, parking: 90,
+  cost: 6500, upkeep: 5, capacity: 0, stay: 0, price: 0, food: false, relief: 0, energy: 0, joy: 0, radius: 17, visit: false, parking: 90, staffed: false, tickets: false,
 };
-export const BUILDING_ORDER = ['lodge', 'cafe', 'hut', 'lookout', 'carpark'];
+BUILDING_TYPES.kiosk = {
+  key: 'kiosk', name: 'Ticket Kiosk', blurb: 'Two more ticket windows. Put one wherever guests arrive, and the morning queue halves.',
+  cost: 3200, upkeep: 6, capacity: 0, stay: 0, price: 0, food: false, relief: 0, energy: 0, joy: 0, radius: 7, visit: false, parking: 0, staffed: true, tickets: true,
+};
+BUILDING_TYPES.staffbase = {
+  key: 'staffbase', name: 'Staff Base', blurb: 'Bunks and a snowmobile garage for eight more operators. Build it near the lifts they open.',
+  cost: 9000, upkeep: 9, capacity: 0, stay: 0, price: 0, food: false, relief: 0, energy: 0, joy: 0, radius: 12, visit: false, parking: 0, staffed: false, tickets: false,
+};
+export const BUILDING_ORDER = ['lodge', 'cafe', 'hut', 'lookout', 'kiosk', 'staffbase', 'carpark'];
 
 export interface BuildingData {
   id: number;
@@ -75,6 +87,8 @@ export class Building {
   price: number;
   open: boolean;
   liftId: number;
+  /** Its member of staff has arrived for the day (always true for places that need nobody). */
+  staffed = true;
   occupants = 0;
   visitsToday = 0;
   visitsTotal = 0;
@@ -91,6 +105,11 @@ export class Building {
     this.open = data.open;
     this.liftId = data.liftId ?? -1;
     this.y = siteHeight(terrain, this.x, this.z, type.radius);
+  }
+
+  /** Open and with somebody behind the counter. */
+  get serving(): boolean {
+    return this.open && this.staffed;
   }
 
   /** Where guests walk to (just in front of the door). */

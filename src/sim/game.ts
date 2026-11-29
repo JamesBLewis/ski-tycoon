@@ -11,7 +11,10 @@ import { ResortGraph } from './graph';
 import { Lift, LIFT_CLOSE_RANGE, LIFT_COLORS, LIFT_OPEN_RANGE, LIFT_TYPES, LIFT_UPGRADES, planLift, type LiftData, type LiftUpgrade } from './lifts';
 import { buildingName, liftName, runName } from './names';
 import { Patrol } from './patrol';
-import { BUS_CAPACITY, MAIN_ROAD, nearestOnNetwork, nearestOnPath, PARKING_REACH, planRoad, Road, ROAD_WIDTH, type RoadData } from './roads';
+import { Crew, CREW_LEAD } from './crew';
+import { Tickets } from './tickets';
+import { BUS_COST_PER_DAY, GUESTS_PER_BUS, MAX_BUSES, Traffic } from './traffic';
+import { MAIN_ROAD, nearestOnNetwork, nearestOnPath, PARKING_REACH, planRoad, Road, ROAD_WIDTH, type RoadData } from './roads';
 import { MADE_SNOW_MAX, PARK_COST, Run, SNOWMAKING_RATE, WINCH_COST, planRun, runCost, type RunData, type RunUpgrade } from './runs';
 import { CLOSED_COVER, SKY_NAMES, Weather, type WeatherData } from './weather';
 import { SkierSystem, St, type Skier } from './skiers';
@@ -60,9 +63,12 @@ export interface SaveData {
   roads?: RoadData[];
   /** Earthworks: [vertex, height change, ...]. */
   terrain?: number[];
+  buses?: number;
 }
 
 const TREE_COST = 12;
+/** Game hours before first chair that guests start turning up. */
+const ARRIVE_LEAD = 1.3;
 /** Earthworks: brush size, height moved at the centre of one pass, and price per unit of height moved. */
 export const SCULPT_RADIUS = 42;
 const SCULPT_STRENGTH = 3.2;
@@ -70,10 +76,10 @@ const SCULPT_COST = 9;
 const REFUND = 0.3;
 const emptyLedger = (): Ledger => ({ tickets: 0, food: 0, rewards: 0, lifts: 0, wages: 0, energy: 0, upkeep: 0, grooming: 0, construction: 0 });
 
-export type StaffRole = 'groomers' | 'mechanics' | 'patrol';
+export type StaffRole = 'groomers' | 'mechanics' | 'patrol' | 'operators';
 export type Staff = Record<StaffRole, number>;
 /** Daily wage per member of staff. */
-export const WAGES: Staff = { groomers: 240, mechanics: 320, patrol: 260 };
+export const WAGES: Staff = { groomers: 240, mechanics: 320, patrol: 260, operators: 150 };
 export const STAFF_MAX = 8;
 /** While the snowcats work, the empty night passes this much faster (slow enough to watch). */
 const GROOMING_SPEEDUP = 3;
@@ -109,7 +115,12 @@ export class Game {
   readonly skiers: SkierSystem;
   readonly weather: Weather;
   readonly patrol: Patrol;
-  staff: Staff = { groomers: 1, mechanics: 0, patrol: 0 };
+  staff: Staff = { groomers: 1, mechanics: 0, patrol: 0, operators: 3 };
+  /** Shuttle buses contracted to run up the valley each day. */
+  buses = 4;
+  crew!: Crew;
+  tickets!: Tickets;
+  traffic!: Traffic;
   readonly groomers: Groomers;
   /** The network with everything open, used for warnings and for routing the snowcats. */
   dayGraph = new ResortGraph();
@@ -122,7 +133,7 @@ export class Game {
   money = START_MONEY;
   ticketPrice = 35;
   /** Game minutes since midnight of day 1. */
-  time = 7.9 * 60;
+  time = 6.6 * 60;
   speed = 1;
   rating = 62;
   ratingEma = 62;
@@ -144,6 +155,7 @@ export class Game {
   private listeners = new Map<string, Listener[]>();
   private flagged = new Set<number>();
   private fullDay = 0;
+  private jamDay = 0;
   roads: Road[] = [];
 
   constructor(readonly seed: number) {
@@ -154,9 +166,14 @@ export class Game {
     this.weather = new Weather(seed);
     this.patrol = new Patrol(this);
     this.groomers = new Groomers(this);
+    this.crew = new Crew(this);
+    this.tickets = new Tickets(this);
+    this.traffic = new Traffic(this);
     this.forest.clearCircle(DEPOT.x, DEPOT.z - 4, 30);
     this.rebuildGraph();
     this.groomers.syncFleet(this.staff.groomers);
+    this.crew.settle();
+    this.rebuildGraph();
   }
 
   // ---------------------------------------------------------------- events
@@ -194,7 +211,7 @@ export class Game {
   /** After dusk only floodlit runs can be skied. */
   get dark(): boolean { return this.hour >= DUSK || this.hour < DAWN; }
   /** Nothing to watch: the mountain is shut and empty, so the clock can race to morning. */
-  get idle(): boolean { return this.skiers.count === 0 && (this.hour >= this.closeHour + 0.25 || this.hour < this.openHour - 0.5); }
+  get idle(): boolean { return this.skiers.count === 0 && (this.hour >= this.closeHour + 0.25 || this.hour < this.openHour - CREW_LEAD - 0.05) && !this.traffic.inTransit; }
 
   tick(realDt: number) {
     if (this.speed === 0) return;
@@ -217,7 +234,14 @@ export class Game {
     const hours = (dt * GAME_MIN_PER_SEC) / 60;
 
     // A new day's weather arrives before dawn.
-    if (crossed(5)) this.newWeatherDay();
+    if (crossed(5)) {
+      this.newWeatherDay();
+      this.traffic.newDay();
+      this.tickets.newDay();
+    }
+    // The crew rides out before first chair and home again once the hill has emptied.
+    if (crossed(open - CREW_LEAD)) this.crew.startDay();
+    if (crossed(Math.min(23.5, close + 1))) this.crew.endDay();
     this.weather.update(hours, after);
     const fall = this.weather.rate(after) * hours;
     const melt = this.weather.tempAt(after) > 0 ? this.weather.meltRate(after) * hours : 0;
@@ -241,13 +265,22 @@ export class Game {
       let upkeep = 0;
       for (const b of this.buildings) if (b.open) upkeep += b.type.upkeep;
       if (upkeep) this.spend(upkeep * hours, 'upkeep');
-      this.spawnGuests(dt);
       // Floodlights burn power while guests are out after dark.
       if (this.dark) for (const r of this.runs) if (r.lit) this.spend(r.lightRunCost * hours, 'energy');
     }
-    // Staff are on the payroll around the clock.
-    const wages = (this.staff.groomers * WAGES.groomers + this.staff.mechanics * WAGES.mechanics + this.staff.patrol * WAGES.patrol) / 24;
+    // Guests set off early enough to be at the lifts for first chair.
+    if (after >= open - ARRIVE_LEAD && after < close) this.spawnGuests(dt);
+    // Staff are on the payroll around the clock, and the bus contract is paid by the day.
+    const wages = (this.staff.groomers * WAGES.groomers + this.staff.mechanics * WAGES.mechanics + this.staff.patrol * WAGES.patrol + this.staff.operators * WAGES.operators) / 24;
     if (wages) this.spend(wages * hours, 'wages');
+    if (this.buses) this.spend((this.buses * BUS_COST_PER_DAY * hours) / 24, 'upkeep');
+    this.crew.update(dt);
+    this.traffic.update(dt);
+    this.tickets.update(dt);
+    if (this.traffic.delayAvg > 14 && this.jamDay !== this.day) {
+      this.jamDay = this.day;
+      this.toast('Traffic is crawling up to the resort. Spread car parks over more roads, or contract more buses.', 'bad');
+    }
     this.updateBreakdowns(hours);
 
     this.skiers.updateLifts(dt);
@@ -292,7 +325,8 @@ export class Game {
       const hold = storm && l.topAltitude > l.windLimit;
       if (hold && !l.windHold && l.open) this.toast(`${l.name} is on wind hold until the storm eases`, 'bad');
       l.windHold = hold;
-      const accepting = l.open && !l.broken && !hold && h >= l.openHour && h < l.closeHour;
+      l.unstaffed = l.open && !this.crew.isStaffed('lift', l.id);
+      const accepting = l.open && !l.broken && !hold && !l.unstaffed && h >= l.openHour && h < l.closeHour;
       const soon = accepting && h >= l.closeHour - LAST_CHAIR_WARNING;
       if (accepting !== l.accepting || soon !== l.closingSoon) changed = true;
       l.accepting = accepting;
@@ -370,9 +404,26 @@ export class Game {
   }
 
   setStaff(role: StaffRole, count: number) {
-    this.staff[role] = clamp(Math.round(count), 0, STAFF_MAX);
+    this.staff[role] = clamp(Math.round(count), 0, role === 'operators' ? this.crew.beds : STAFF_MAX);
     this.groomers.syncFleet(this.staff.groomers);
+    this.crew.sync();
+    this.rebuildGraph();
     this.emit('saveable');
+  }
+
+  /** Is there anything at all for a guest to ski, once the lifts are turning? */
+  get viable(): boolean {
+    return this.skiers.viableSkills().some(Boolean);
+  }
+
+  setBuses(count: number) {
+    this.buses = clamp(Math.round(count), 0, MAX_BUSES);
+    this.emit('saveable');
+  }
+
+  /** An operator has reached (or left) their post: lifts and buildings open or shut accordingly. */
+  staffingChanged() {
+    this.rebuildGraph();
   }
 
   setLiftHours(id: number, openHour: number, closeHour: number) {
@@ -583,7 +634,7 @@ export class Game {
 
   /** How many guests can get to the resort at once: by shuttle bus, plus everyone who can park. */
   get arrivalCapacity(): number {
-    return BUS_CAPACITY + this.carParks.reduce((sum, b) => sum + b.type.parking, 0);
+    return this.buses * GUESTS_PER_BUS + this.carParks.reduce((sum, b) => sum + b.type.parking, 0);
   }
 
   /** Guests who would come today if only they could get here. */
@@ -616,8 +667,8 @@ export class Game {
     if (h > close - 2) return;
     const target = this.targetGuests;
     // Guests trickle in from opening, peaking mid-morning.
-    const window = h < open + 1 ? 0.55 : h < close - 4.5 ? 1 : 0.5;
-    const rate = clamp((target - this.skiers.count) / 22, 0, 3) * window;
+    const window = h < close - 4.5 ? 1 : 0.5;
+    const rate = clamp((target - this.skiers.count - this.traffic.inTransit) / 22, 0, 3) * window;
     if (this.turnedBack > 25 && this.skiers.count >= target - 4 && this.fullDay !== this.day) {
       this.fullDay = this.day;
       this.toast('Every bus seat and parking space is taken. Build a car park beside a road to let more guests in.', 'info');
@@ -625,7 +676,7 @@ export class Game {
     this.spawnAcc += rate * dt;
     while (this.spawnAcc >= 1) {
       this.spawnAcc -= 1;
-      this.skiers.spawn();
+      this.traffic.arrive();
     }
   }
 
@@ -643,6 +694,7 @@ export class Game {
 
   onGuestLeft(sk: Skier) {
     this.ratingEma += (sk.happiness - this.ratingEma) * 0.035;
+    this.traffic.guestLeft(sk.homeLot);
   }
 
   logThought(text: string, mood: number) {
@@ -659,6 +711,7 @@ export class Game {
   }
 
   private closeDay() {
+    this.traffic.flush();
     const l = this.ledger;
     // Demolition refunds can leave construction net positive for the day: count that as income.
     const income = l.tickets + l.food + l.rewards + Math.max(0, l.construction);
@@ -903,6 +956,8 @@ export class Game {
 
   /** Structures changed: rebuild the navigation graph and tell the views. */
   changed() {
+    this.crew.sync();
+    this.tickets.sync();
     this.rebuildGraph();
     this.version++;
     this.emit('structures');
@@ -959,6 +1014,11 @@ export class Game {
       if (!reach.has(base.id)) issues.push({ kind: 'lift', id: l.id, text: `${l.name}: guests can't reach the base station` });
       else if (g.home[3][top.id] === Infinity) issues.push({ kind: 'lift', id: l.id, text: `${l.name}: no run leads down from the top` });
     }
+    for (const p of this.crew.unfilled()) {
+      const text = `${p.name[0].toUpperCase()}${p.name.slice(1)}: nobody to open it. Hire another operator${this.staff.operators >= this.crew.beds ? ' (and build a staff base to house them)' : ''}`;
+      if (p.kind === 'lift') issues.push({ kind: 'lift', id: p.id, text });
+      else if (p.id >= 0) issues.push({ kind: 'building', id: p.id, text });
+    }
     for (const b of this.buildings) {
       if (b.type.parking && b.open && !this.nearRoad(b.x, b.z)) issues.push({ kind: 'building', id: b.id, text: `${b.name}: no road reaches it, so nobody can park here` });
     }
@@ -989,7 +1049,7 @@ export class Game {
       ratingEma: Math.round(this.ratingEma), guestsTotal: this.guestsTotal, peakGuests: this.peakGuests, goalIndex: this.goalIndex,
       nextId: this.nextId, history: this.history,
       lifts: this.lifts.map((l) => l.toData()), runs: this.runs.map((r) => r.toData()), buildings: this.buildings.map((b) => b.toData()),
-      staff: { ...this.staff }, weather: this.weather.toData(), roads: this.roads.map((r) => r.toData()), terrain: this.terrain.edits(),
+      staff: { ...this.staff }, weather: this.weather.toData(), roads: this.roads.map((r) => r.toData()), terrain: this.terrain.edits(), buses: this.buses,
     };
   }
 
@@ -1013,8 +1073,13 @@ export class Game {
     g.nextId = data.nextId;
     g.history = data.history ?? [];
     if (data.staff) g.staff = { ...g.staff, ...data.staff };
+    // Saves from before operators existed: hire one for every post there is housing for.
+    if (data.staff?.operators === undefined) g.staff.operators = Math.min(g.crew.beds, g.crew.posts().length);
+    if (data.buses !== undefined) g.buses = data.buses;
     g.groomers.syncFleet(g.staff.groomers);
     if (data.weather) g.weather.load(data.weather);
+    g.crew.settle();
+    g.tickets.sync();
     g.rebuildGraph();
     return g;
   }

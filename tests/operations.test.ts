@@ -3,6 +3,7 @@ import { buildDemo, DEMO_SEED } from '../src/sim/demo';
 import { Game } from '../src/sim/game';
 import { LIFT_TYPES, LIFT_UPGRADES } from '../src/sim/lifts';
 import { BUS_CAPACITY, planRoad } from '../src/sim/roads';
+import { LOT_BAYS } from '../src/sim/traffic';
 import { St } from '../src/sim/skiers';
 
 const until = (game: Game, hour: number, day = game.day) => {
@@ -284,5 +285,93 @@ describe('earthworks', () => {
     }
     expect(refused).toContain(run.name);
     expect(game.issues).toEqual([]);
+  });
+});
+
+describe('staff, tickets and traffic', () => {
+  it('opens nothing until the crew has ridden out, and sends them home at night', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    expect(game.hour).toBeLessThan(7);
+    expect(game.crew.sleds.length).toBe(game.crew.posts().length);
+    expect(game.crew.sleds.every((s) => s.state === 'home')).toBe(true);
+    until(game, 6.75);
+    expect(game.lifts.every((l) => l.unstaffed && !l.accepting)).toBe(true);
+    until(game, 6.95);
+    expect(game.crew.sleds.some((s) => s.state === 'out')).toBe(true);
+    // The furthest lift is still waiting for its operator.
+    expect(game.lifts.some((l) => l.unstaffed)).toBe(true);
+    until(game, 8.3);
+    expect(game.lifts.every((l) => l.accepting)).toBe(true);
+    expect(game.buildings.filter((b) => b.type.staffed).every((b) => b.serving)).toBe(true);
+    until(game, 19.5);
+    expect(game.crew.sleds.every((s) => s.state === 'home')).toBe(true);
+    expect(game.lifts.every((l) => l.unstaffed)).toBe(true);
+    // Being shut for the night is not a staffing problem.
+    expect(game.issues.filter((i) => i.kind !== 'run')).toEqual([]);
+  });
+
+  it('leaves a lift shut when there is nobody to run it', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    const posts = game.crew.posts().length;
+    game.setStaff('operators', posts - 2);
+    expect(game.issues.length).toBe(2);
+    expect(game.issues[0].text).toContain('Hire another operator');
+    until(game, 10);
+    const shut = game.crew.unfilled();
+    expect(shut.length).toBe(2);
+    for (const p of shut) {
+      if (p.kind === 'lift') expect(game.liftById(p.id)!.accepting).toBe(false);
+      else expect(game.buildingById(p.id)!.serving).toBe(false);
+    }
+    // Housing limits the payroll until a staff base is built.
+    game.setStaff('operators', 99);
+    expect(game.staff.operators).toBe(game.crew.beds);
+  });
+
+  it('brings guests in by road and sells every one of them a ticket', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    let peakVehicles = 0, sawBus = false, sawCar = false, maxParked = 0;
+    for (let i = 0; i < 400000 && game.hour < 12; i++) {
+      game.tick(0.1);
+      peakVehicles = Math.max(peakVehicles, game.traffic.vehicles.length);
+      for (const v of game.traffic.vehicles) {
+        if (v.kind === 'bus') sawBus = true;
+        else sawCar = true;
+      }
+      for (const n of game.traffic.parked.values()) maxParked = Math.max(maxParked, n);
+    }
+    expect(sawBus && sawCar).toBe(true);
+    expect(peakVehicles).toBeGreaterThan(3);
+    expect(peakVehicles).toBeLessThan(40);
+    expect(maxParked).toBeLessThanOrEqual(LOT_BAYS);
+    expect(game.skiers.count).toBeGreaterThan(150);
+    // Every ticket was sold over a counter, and the kiosks by the car parks took their share.
+    const sold = game.tickets.desks.reduce((n, d) => n + d.soldToday, 0);
+    expect(sold).toBe(game.guestsToday);
+    expect(game.tickets.desks.length).toBe(3);
+    for (const d of game.tickets.desks) expect(d.soldToday).toBeGreaterThan(15);
+    expect(game.traffic.delayAvg).toBeLessThan(8);
+    // By the small hours every car has gone home.
+    until(game, 4, 2);
+    expect(game.traffic.vehicles.length).toBe(0);
+    expect([...game.traffic.parked.values()].reduce((a, b) => a + b, 0)).toBe(0);
+  });
+
+  it('jams when one small car park has to take everybody', () => {
+    const quiet = new Game(DEMO_SEED);
+    buildDemo(quiet);
+    const busy = new Game(DEMO_SEED);
+    buildDemo(busy);
+    // No buses, and one of the two car parks shut: every guest drives to the same gate.
+    busy.setBuses(0);
+    busy.setBuildingOpen(busy.carParks[1].id, false);
+    until(quiet, 10.5);
+    until(busy, 10.5);
+    expect(busy.arrivalCapacity).toBe(90);
+    expect(busy.skiers.count).toBeLessThanOrEqual(90);
+    expect(quiet.skiers.count).toBeGreaterThan(busy.skiers.count);
   });
 });

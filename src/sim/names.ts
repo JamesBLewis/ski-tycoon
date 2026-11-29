@@ -12,6 +12,8 @@ const BUILDING_NAMES: Record<string, string[]> = {
   lodge: ['The Hearth', 'Timber Lodge', 'Fireside Lodge', 'The Antler', 'Snowline Lodge', 'The Larder', 'Elk Horn Lodge'],
   hut: ['Cocoa Corner', 'The Warm Mitten', 'Marshmallow Hut', 'Sip & Ski', 'The Thermos', 'Mug Shot', 'Fondue Stop'],
   cafe: ['The Top Shot', 'Cloud Café', 'Bean There', 'High Grounds', 'The Daily Grind', 'Latte Altitude', 'Peak Roast', 'Flat White Out'],
+  kiosk: ['Ticket Kiosk', 'Pass Office', 'Ticket Window', 'Day Pass Desk', 'Tickets East', 'Tickets West'],
+  staffbase: ['Staff Base', 'Liftie Lodge', 'The Bunkhouse', 'Crew Quarters', 'Upper Staff Base'],
   carpark: ['Lot A', 'Lot B', 'Lot C', 'Lot D', 'Lot E', 'Lot F', 'Lot G', 'Lot H', 'Overflow Lot', 'Creekside Lot', 'Sunny Lot'],
   lookout: ['Eagle Eye', 'Top of the World', 'Panorama Deck', 'Cloud Deck', 'The Perch', 'Vista Point'],
 };

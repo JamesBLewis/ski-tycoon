@@ -231,7 +231,7 @@ export class ResortGraph {
 
     for (const n of this.nodes) {
       for (const b of buildings) {
-        if (b.open && b.type.visit && dist(n.x, n.z, b.x, b.z) < AMENITY_RADIUS) n.amenities.push(b.id);
+        if (b.serving && b.type.visit && dist(n.x, n.z, b.x, b.z) < AMENITY_RADIUS) n.amenities.push(b.id);
       }
     }
 
@@ -243,7 +243,7 @@ export class ResortGraph {
     const N = this.nodes.length;
     const rev: GEdge[][] = Array.from({ length: N }, () => []);
     for (const n of this.nodes) for (const e of n.out) rev[e.to].push(e);
-    const foodIds = new Set(buildings.filter((b) => b.open && b.type.food).map((b) => b.id));
+    const foodIds = new Set(buildings.filter((b) => b.serving && b.type.food).map((b) => b.id));
     const none = new Set<number>();
     this.home = [];
     this.homeSafe = [];

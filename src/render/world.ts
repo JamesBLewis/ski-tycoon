@@ -15,7 +15,7 @@ import type { Terrain } from '../world/terrain';
 import { GroundTexture } from './ground';
 import { MeshBuilder } from './meshkit';
 import {
-  anchorGeometry, boxGeometry, buildingModel, carGeometry, carrierGeometry, floodlightGeometry, kickerGeometry, liftStructure, markerGeometry, PAL,
+  anchorGeometry, boxGeometry, buildingModel, busGeometry, carGeometry, carrierGeometry, snowmobileGeometry, floodlightGeometry, kickerGeometry, liftStructure, markerGeometry, PAL,
   patrolGeometry, railGeometry, skierParts, snowcatModel, snowGunGeometry, treeGeometry, villageModel, type Model,
 } from './models';
 import type { PatrolSprite } from '../sim/patrol';
@@ -78,6 +78,9 @@ export class World {
   private structMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
   private glowMat = new THREE.MeshBasicMaterial({ color: 0x33415a });
   private cars: THREE.InstancedMesh | null = null;
+  private roadCars!: THREE.InstancedMesh;
+  private roadBuses!: THREE.InstancedMesh;
+  private sleds!: THREE.InstancedMesh;
   private terrainMesh!: THREE.Mesh;
   private liftViews = new Map<number, { lift: Lift; group: THREE.Group; carriers: THREE.InstancedMesh; version: number }>();
   private structures = new THREE.Group();
@@ -361,6 +364,19 @@ export class World {
     };
     this.patrolMesh = mkPatrol(pg.patroller);
     this.sledMesh = mkPatrol(pg.sled);
+    // Traffic on the roads and the crew's snowmobiles.
+    const fleet = (geo: THREE.BufferGeometry, n: number, tinted: boolean) => {
+      const m = new THREE.InstancedMesh(geo, tinted ? new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }) : this.structMat, n);
+      m.frustumCulled = false;
+      m.castShadow = true;
+      m.count = 0;
+      if (tinted) for (let i = 0; i < n; i++) m.setColorAt(i, this.tmpC.setHex(0xffffff));
+      this.scene.add(m);
+      return m;
+    };
+    this.roadCars = fleet(carGeometry(), 120, true);
+    this.roadBuses = fleet(busGeometry(), 24, false);
+    this.sleds = fleet(snowmobileGeometry(), 80, false);
   }
 
   /** Falling snow: a box of flakes that follows the camera and wraps around, driven in the shader. */
@@ -619,9 +635,9 @@ export class World {
     }
 
     if (this.cars) {
-      const lots = this.game.carParks.length * 18;
-      const byCar = this.game.skiers.pool.reduce((n, s) => n + (s.alive && s.homeLot >= 0 ? 1 : 0), 0);
-      this.cars.count = Math.min(this.cars.instanceMatrix.count, lots, Math.ceil(byCar / 5));
+      let parked = 0;
+      for (const n of this.game.traffic.parked.values()) parked += n;
+      this.cars.count = Math.min(this.cars.instanceMatrix.count, parked);
     }
 
     // Chairs and cabins.
@@ -665,7 +681,7 @@ export class World {
       }
       const fallen = sk.state === St.Fallen || sk.state === St.Hurt;
       // On foot guests carry their gear and bob along; otherwise they are on their skis or board.
-      const walking = sk.state === St.Walk && sk.onFoot;
+      const walking = (sk.state === St.Walk && sk.onFoot) || sk.state === St.Ticket;
       const step = walking ? sk.stride * 1.45 : 0;
       d.position.set(sk.x, sk.y + (fallen ? 0.5 : walking ? Math.abs(Math.sin(step)) * 0.26 : 0), sk.z);
       if (walking) d.rotation.set(0, sk.heading, Math.sin(step) * 0.07, 'YXZ');
@@ -727,6 +743,41 @@ export class World {
       }
     }
     for (let i = cable; i < this.cables.length; i++) this.cables[i].visible = false;
+
+    // Buses and cars on the road.
+    let nCars = 0, nBuses = 0;
+    for (const v of game.traffic.vehicles) {
+      const mesh = v.kind === 'bus' ? this.roadBuses : this.roadCars;
+      const i = v.kind === 'bus' ? nBuses : nCars;
+      if (i >= mesh.instanceMatrix.count) continue;
+      d.position.set(v.x, v.y + 0.25, v.z);
+      d.rotation.set(0, v.heading, 0);
+      d.scale.setScalar(v.kind === 'bus' ? 1 : 1.25);
+      d.updateMatrix();
+      mesh.setMatrixAt(i, d.matrix);
+      if (v.kind === 'car') {
+        mesh.setColorAt(i, this.tmpC.setHex(v.color));
+        nCars++;
+      } else nBuses++;
+    }
+    this.roadCars.count = nCars;
+    this.roadBuses.count = nBuses;
+    this.roadCars.instanceMatrix.needsUpdate = true;
+    this.roadBuses.instanceMatrix.needsUpdate = true;
+    if (this.roadCars.instanceColor) this.roadCars.instanceColor.needsUpdate = true;
+
+    // The crew's snowmobiles: parked at base, out at their posts, or on the move.
+    const crew = game.crew.sleds;
+    for (let i = 0; i < Math.min(80, crew.length); i++) {
+      const s = crew[i];
+      d.position.set(s.x, s.y, s.z);
+      d.rotation.set(0, s.heading, 0);
+      d.scale.setScalar(1.15);
+      d.updateMatrix();
+      this.sleds.setMatrixAt(i, d.matrix);
+    }
+    this.sleds.count = Math.min(80, crew.length);
+    this.sleds.instanceMatrix.needsUpdate = true;
 
     // Ski patrol at work.
     const sprites = game.patrol.sprites(this.patrolSprites);

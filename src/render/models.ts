@@ -124,6 +124,33 @@ export function buildingModel(type: string, accent = 0xd94a3d): Model {
     w.box(0, 2.9, 3.3, 5, 1.3, 0.16, 0xffffff);
     b.cyl(5.6, -2, 2.5, 0.18, 5.6, 5, PAL.woodDark);
     b.box(5.6, 2.6, 2.5, 0.25, 1.1, 2.2, accent);
+  } else if (type === 'kiosk') {
+    // A ticket booth: two lit windows under an awning, rope lanes out front, a tall sign.
+    chalet(m, { sx: 8, sz: 5, wallH: 3.6, roofH: 2.2, chimney: false });
+    for (const sx of [-2, 2]) w.box(sx, 1.7, 2.6, 2.2, 1.5, 0.16, 0xffffff);
+    b.box(0, 1.5, 2.9, 7, 0.25, 0.7, PAL.woodLight);
+    for (let i = 0; i < 4; i++) b.box(-3 + i * 2, 3.7, 3.7, 2, 0.22, 2.2, i % 2 ? PAL.snow : accent);
+    for (const sx of [-3.6, -1.2, 1.2, 3.6]) {
+      for (const sz of [5, 8, 11]) b.box(sx, -1, sz, 0.2, 2.3, 0.2, PAL.steelDark, accent);
+      b.beam([sx, 1.15, 5], [sx, 1.15, 11], 0.1, accent);
+    }
+    b.cyl(5.4, -2, 1.5, 0.2, 9, 5, PAL.steelDark);
+    b.box(5.4, 5.6, 1.5, 0.3, 1.6, 3.2, accent);
+    w.box(5.58, 6, 1.5, 0.1, 0.8, 2.4, 0xffffff);
+  } else if (type === 'staffbase') {
+    // Bunkhouse with a snowmobile garage: roller doors, a fuel tank, a radio mast.
+    chalet(m, { sx: 16, sz: 10, wallH: 5.2, roofH: 4, chimney: true, wall: 0x6b7482 });
+    for (const sx of [-4.6, 0, 4.6]) {
+      b.box(sx, 0.9, 5.05, 3.6, 3.4, 0.2, 0xcfd6e0);
+      for (let k = 0; k < 4; k++) b.box(sx, 1.2 + k * 0.8, 5.18, 3.6, 0.08, 0.06, 0x8a93a0);
+    }
+    b.box(0, 4.5, 5.1, 14, 0.5, 0.3, accent);
+    b.box(-10.5, -4, -2, 3.2, 5.2, 5.6, PAL.concrete, PAL.snow);
+    b.cyl(-10.5, 1.2, -2, 1.3, 3.4, 8, 0xdfe5ec, 1.3, PAL.snow);
+    b.cyl(7, 6, -3.5, 0.14, 9, 5, PAL.steelDark);
+    for (const y of [10, 12.5]) b.box(7, y, -3.5, 1.6, 0.12, 0.12, PAL.steelDark);
+    w.box(7, 15, -3.5, 0.3, 0.3, 0.3, 0xffffff);
+    b.box(0, -8, 9.5, 17, 8.3, 8, 0xdfe6f0);
   } else if (type === 'carpark') {
     // A ploughed tarmac pad with painted bays, a pay booth and a pair of lamps.
     b.box(0, -10, 0, 33, 10.3, 23, 0x59616e, 0x646c79);
@@ -203,17 +230,14 @@ export function villageModel(place: (x: number, z: number) => number, cx: number
   firePit(m, 0, 0);
   for (const a of [0.4, 1.9, 3.5, 5.0]) b.box(Math.cos(a) * 5, -1, Math.sin(a) * 5, 2.6, 1.8, 0.9, PAL.wood, PAL.snow);
 
-  // Shuttle stop and a few parked cars on the road in.
-  put(34, 96, Math.PI / 2);
-  b.box(0, 0.6, 0, 3.6, 3.4, 10, 0xf2c94c, PAL.snow);
-  b.box(0, 2.2, 0, 3.7, 1.1, 8.6, PAL.glassDark);
-  for (const z of [-3.2, 3.2]) b.box(0, 0, z, 3.9, 1.2, 1.6, PAL.steelDark);
-  const cars: [number, number, number][] = [[-22, 104, 0xd94a3d], [-12, 104, 0x3d7dd9], [-2, 104, 0xe9edf2], [-32, 104, 0x3fb68b], [-42, 104, 0xf2a03d], [-52, 104, 0x5a6474]];
-  for (const [dx, dz, col] of cars) {
-    put(dx, dz, 0);
-    b.box(0, 0.5, 0, 3, 1.5, 6, col);
-    b.box(0, 2, -0.3, 2.7, 1.2, 3.2, PAL.glassDark, PAL.snow);
-  }
+  // Shuttle stop: a shelter and a sign beside the bay where the buses pull in.
+  put(42, 92, Math.PI / 2);
+  for (const z of [-3, 3]) b.cyl(0, 0, z, 0.16, 3.6, 5, PAL.steelDark);
+  b.box(0.6, 3.5, 0, 2.6, 0.24, 7.4, 0x3d7dd9, PAL.snow);
+  b.box(1.5, 0.3, 0, 0.14, 3.2, 7, PAL.glassDark);
+  b.box(0.7, 0.9, 0, 1, 0.2, 5.6, PAL.woodLight);
+  b.cyl(-1.2, 0, 5.2, 0.12, 5, 5, PAL.steelDark);
+  b.box(-1.2, 4.2, 5.2, 0.14, 1.4, 1.4, 0x3d7dd9);
   // Snowcat shed, doors facing the slopes.
   const shed = shedModel();
   const sy = place(cx + DEPOT_OFFSET.x, cz + DEPOT_OFFSET.z + 4);
@@ -222,6 +246,44 @@ export function villageModel(place: (x: number, z: number) => number, cx: number
   m.extra = shed;
   put(0, 0, 0);
   return m;
+}
+
+/** A snowmobile and its rider. Origin on the snow under the seat; +Z is forward. */
+export function snowmobileGeometry(): THREE.BufferGeometry {
+  const b = new MeshBuilder();
+  const hull = 0xf2c94c, dark = 0x20242e;
+  b.box(0, 0.25, -1, 1.1, 0.45, 2.6, dark);
+  b.box(0, 0.55, 0.4, 1.3, 0.75, 2.4, hull);
+  b.box(0, 1.25, 1.1, 1.15, 0.5, 0.9, hull, 0x2a2e36);
+  b.box(0, 1.55, 1.45, 1, 0.55, 0.12, PAL.glassDark);
+  b.box(0, 1.2, -0.7, 0.9, 0.3, 1.7, dark);
+  b.box(0, 1.7, 0.75, 1.5, 0.1, 0.1, dark);
+  for (const sx of [-1, 1]) {
+    b.beam([sx * 0.4, 0.7, 1.4], [sx * 0.85, 0.12, 2.1], 0.12, dark);
+    b.box(sx * 0.85, 0, 2, 0.3, 0.1, 1.9, 0x39414f);
+  }
+  // Rider in staff blue.
+  b.box(0, 1.5, -0.45, 1.15, 1.4, 0.8, 0x2f6fb5);
+  b.box(-0.7, 1.9, 0.15, 0.3, 0.3, 1.1, 0x2f6fb5);
+  b.box(0.7, 1.9, 0.15, 0.3, 0.3, 1.1, 0x2f6fb5);
+  b.box(0, 2.9, -0.45, 0.7, 0.6, 0.7, 0x20242e);
+  b.box(-0.45, 0.7, -0.2, 0.4, 0.9, 0.9, dark);
+  b.box(0.45, 0.7, -0.2, 0.4, 0.9, 0.9, dark);
+  return b.build();
+}
+
+/** A shuttle bus. Origin on the road at its middle; +Z is forward. */
+export function busGeometry(): THREE.BufferGeometry {
+  const b = new MeshBuilder();
+  b.box(0, 0.7, 0, 3.4, 3.2, 11.5, 0xf2c94c, PAL.snow);
+  b.box(0, 2.1, -0.2, 3.5, 1.1, 10.4, PAL.glassDark);
+  b.box(0, 2.0, 5.7, 3, 1.4, 0.2, PAL.glassDark);
+  b.box(0, 0.9, 5.76, 2.6, 0.5, 0.12, 0x2a2e36);
+  b.box(0, 3.4, 5.5, 1.8, 0.4, 0.3, 0x2a2e36);
+  for (const sx of [-1, 1]) for (const sz of [-3.6, 3.6]) b.box(sx * 1.6, 0, sz, 0.5, 1.2, 1.6, 0x2a2e36);
+  // Ski racks along the roof.
+  b.box(0, 4, -1, 2.6, 0.3, 6, 0x8a93a0);
+  return b.build();
 }
 
 /** A parked car. Vertex colours are tinted per instance, so the body is white and the glass grey. */

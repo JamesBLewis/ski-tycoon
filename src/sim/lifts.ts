@@ -269,6 +269,8 @@ export class Lift {
   /** Game hours of repair work still to do. */
   repairLeft = 0;
   breakdowns = 0;
+  /** Switched on, but its operator has not arrived (or there is nobody to send). */
+  unstaffed = false;
   /** Stopped because a storm is blowing across its top station. */
   windHold = false;
   /** Height of the top station as a fraction of the mountain. */

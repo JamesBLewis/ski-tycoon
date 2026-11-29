@@ -264,7 +264,8 @@ export class Groomers {
    * Waypoints from where the cat is to a node of the resort, following the pistes wherever it
    * can (in either direction: a cat can climb what guests ski down), then on to `end`.
    */
-  private route(cat: Cat, goal: GNode, end: Vec2): Vec2[] {
+  /** A drivable way across the mountain, following the pistes, from wherever `cat` is to `end`. */
+  route(cat: { x: number; z: number }, goal: GNode, end: Vec2): Vec2[] {
     const g: ResortGraph = this.game.dayGraph;
     const N = g.nodes.length;
     const adj: { to: number; runId: number; cost: number }[][] = Array.from({ length: N }, () => []);
