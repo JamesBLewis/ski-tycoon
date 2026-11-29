@@ -148,6 +148,12 @@ export function buildDemo(game: Game) {
     }
   }
   game.addBuilding('lodge', -34, 398, 0.5, { free: true });
+  // Somewhere to go, at the bottom and half way up.
+  for (const [x, z] of [[-58, 446], [58, 446], [-70, 420]]) if (game.addBuilding('toilet', x, z, 0, { free: true }).ok) break;
+  if (game.lifts[1]) {
+    const top = game.lifts[1].b;
+    for (const [dx, dz] of [[-40, 24], [44, 34], [-46, -12], [26, 44]]) if (game.addBuilding('toilet', top.x + dx, top.z + dz, 0, { free: true }).ok) break;
+  }
   addNursery(game);
   // Parking along the valley road, either side of the bus stop.
   let lots = 0;

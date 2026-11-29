@@ -28,7 +28,13 @@ export interface BuildingType {
   staffed: boolean;
   /** Sells lift tickets. */
   tickets: boolean;
+  /** Public toilets. */
+  toilet?: boolean;
 }
+
+/** The most a guest will pay for the toilet without a fight. */
+export const TOILET_FAIR = 2;
+export const TOILET_MAX = 8;
 
 
 export const BUILDING_TYPES: Record<string, BuildingType> = {
@@ -53,6 +59,10 @@ BUILDING_TYPES.carpark = {
   key: 'carpark', name: 'Car Park', blurb: 'Room for 90 more guests to drive up. It has to sit beside a road.',
   cost: 6500, upkeep: 5, capacity: 0, stay: 0, price: 0, food: false, relief: 0, energy: 0, joy: 0, radius: 17, visit: false, parking: 90, staffed: false, tickets: false,
 };
+BUILDING_TYPES.toilet = {
+  key: 'toilet', name: 'Toilets', blurb: 'Everyone needs one eventually. Free to use... unless you decide otherwise.',
+  cost: 2600, upkeep: 4, capacity: 6, stay: 2.4, price: 0, food: false, relief: 0, energy: 0, joy: 0, radius: 7, visit: true, parking: 0, staffed: false, tickets: false, toilet: true,
+};
 BUILDING_TYPES.kiosk = {
   key: 'kiosk', name: 'Ticket Kiosk', blurb: 'Two more ticket windows. Put one wherever guests arrive, and the morning queue halves.',
   cost: 3200, upkeep: 6, capacity: 0, stay: 0, price: 0, food: false, relief: 0, energy: 0, joy: 0, radius: 7, visit: false, parking: 0, staffed: true, tickets: true,
@@ -61,7 +71,7 @@ BUILDING_TYPES.staffbase = {
   key: 'staffbase', name: 'Staff Base', blurb: 'Bunks and a snowmobile garage for eight more operators. Build it near the lifts they open.',
   cost: 9000, upkeep: 9, capacity: 0, stay: 0, price: 0, food: false, relief: 0, energy: 0, joy: 0, radius: 12, visit: false, parking: 0, staffed: false, tickets: false,
 };
-export const BUILDING_ORDER = ['lodge', 'cafe', 'hut', 'lookout', 'kiosk', 'staffbase', 'carpark'];
+export const BUILDING_ORDER = ['lodge', 'cafe', 'hut', 'toilet', 'lookout', 'kiosk', 'staffbase', 'carpark'];
 
 export interface BuildingData {
   id: number;

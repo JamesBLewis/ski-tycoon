@@ -1,3 +1,4 @@
+import { TOILET_FAIR } from './buildings';
 import { clamp, TAU } from '../core/rng';
 import { MAX_GUESTS, VILLAGE, type Vec2 } from '../config';
 import type { Game } from './game';
@@ -8,7 +9,7 @@ import { THIN_COVER } from './weather';
 
 export const enum St { Walk, Queue, Ride, Ski, Inside, Fallen, Hurt, Ticket }
 type Then = 'node' | 'enter' | 'leave' | 'ticket';
-export type Mode = 'free' | 'food' | 'home';
+export type Mode = 'free' | 'food' | 'loo' | 'home';
 
 export interface Thought {
   time: number;
@@ -43,6 +44,11 @@ export class Skier {
   mode: Mode = 'free';
   happiness = 70;
   hunger = 0;
+  /** How badly they need the toilet, 0 to 100. */
+  bladder = 0;
+  /** They go looking for a toilet once past this (it rises after one turns out to cost too much). */
+  looAt = 62;
+  warnedLoo = false;
   energy = 100;
   /** Energy lost per second; sets how long this guest stays. */
   drain = 0.7;
@@ -173,6 +179,7 @@ export class SkierSystem {
     sk.bias = sk.lane = rng.range(-0.3, 0.3);
     sk.phase = rng.range(0, TAU);
     sk.hunger = rng.range(0, 38);
+    sk.bladder = rng.range(0, 35);
     sk.energy = 100;
     sk.drain = 88 / rng.range(80, 160);
     sk.arrived = game.time;
@@ -259,6 +266,16 @@ export class SkierSystem {
     for (const sk of this.pool) {
       if (!sk.alive) continue;
       sk.hunger = Math.min(100, sk.hunger + dt * 0.55);
+      if (sk.state !== St.Inside) sk.bladder = Math.min(100, sk.bladder + dt * 0.42);
+      if (sk.bladder > 90 && sk.state !== St.Inside) {
+        const heading = sk.mode === 'loo';
+        this.joy(sk, -dt * (heading ? 0.06 : 0.22));
+        if (!sk.warnedLoo) {
+          sk.warnedLoo = true;
+          const any = game.buildings.some((b) => b.type.toilet && b.serving);
+          this.think(sk, heading ? 'I really need the toilet' : any ? "I'm bursting, and the toilets are miles away" : "I'm bursting, and this resort has no toilets", heading ? 0 : -1);
+        }
+      }
       if (sk.state !== St.Inside) sk.energy = Math.max(0, sk.energy - sk.drain * dt);
       if (sk.hunger > 88 && sk.state !== St.Inside) {
         // Hungry and on the way to food is bearable; hungry with nowhere to go is not.
@@ -378,7 +395,20 @@ export class SkierSystem {
     if (b) {
       b.occupants = Math.max(0, b.occupants - 1);
       sk.seen.add(b.id);
-      if (b.type.food) {
+      if (b.type.toilet) {
+        sk.bladder = 0;
+        sk.looAt = 62;
+        sk.warnedLoo = false;
+        if (b.price > TOILET_FAIR) {
+          this.joy(sk, -3);
+          this.think(sk, `$${b.price} to use the toilet is daylight robbery`, -1);
+        } else if (game.rng.chance(0.2)) {
+          this.joy(sk, 1);
+          this.think(sk, b.price > 0 ? `${b.name}: worth every cent` : `${b.name} is spotless`, 1);
+        }
+        if (sk.mode === 'loo') sk.mode = 'free';
+      } else if (b.type.food) {
+        sk.bladder = Math.min(100, sk.bladder + 20);
         sk.hunger *= 1 - b.type.relief;
         sk.energy = Math.min(100, sk.energy + b.type.energy);
         sk.warnedHungry = false;
@@ -398,6 +428,7 @@ export class SkierSystem {
   private tooFull(sk: Skier, name: string) {
     this.think(sk, `${name} is full`, -1);
     this.joy(sk, -3);
+    if (sk.mode === 'loo') sk.looAt = Math.min(99, sk.bladder + 7);
     sk.mode = 'free';
     sk.hunger = Math.min(sk.hunger, 58);
   }
@@ -731,9 +762,14 @@ export class SkierSystem {
       } else if (sk.happiness < 14) {
         sk.mode = 'home';
         this.think(sk, "I've had enough of this place", -1);
+      } else if (sk.bladder > Math.max(sk.looAt, 88) && g.loo[tol][node.id] < Infinity) {
+        // Bursting beats lunch.
+        sk.mode = 'loo';
       } else if (sk.hunger > 66 && g.food[tol][node.id] < Infinity) {
         sk.mode = 'food';
-      } else if (sk.mode === 'food') {
+      } else if (sk.bladder > sk.looAt && g.loo[tol][node.id] < Infinity) {
+        sk.mode = 'loo';
+      } else if (sk.mode === 'food' || sk.mode === 'loo') {
         sk.mode = 'free';
       }
     }
@@ -750,7 +786,22 @@ export class SkierSystem {
       for (const id of node.amenities) {
         const b = game.buildingById(id);
         if (!b || !b.serving) continue;
-        if (b.type.food) {
+        if (b.type.toilet) {
+          if (sk.mode !== 'loo') continue;
+          if (b.price > TOILET_FAIR && sk.bladder < 93) {
+            // The classic: they would rather hold it.
+            this.think(sk, `I'm not paying $${b.price} to use the toilet!`, -1);
+            this.joy(sk, -2);
+            sk.looAt = 93;
+            sk.mode = 'free';
+            continue;
+          }
+          if (b.occupants < b.type.capacity) {
+            pick = id;
+            break;
+          }
+          full = b.name;
+        } else if (b.type.food) {
           if (sk.mode !== 'food') continue;
           if (b.occupants < b.type.capacity) {
             pick = id;
@@ -762,7 +813,7 @@ export class SkierSystem {
           if (pick < 0 && game.rng.chance(0.55)) pick = id;
         }
       }
-      if (pick < 0 && full && sk.mode === 'food') this.tooFull(sk, full);
+      if (pick < 0 && full && (sk.mode === 'food' || sk.mode === 'loo')) this.tooFull(sk, full);
       if (pick >= 0) {
         const b = game.buildingById(pick)!;
         this.finishRun(sk);
@@ -799,11 +850,11 @@ export class SkierSystem {
     const edges = node.out;
     if (!edges.length) return null;
 
-    if (sk.mode === 'home' || sk.mode === 'food') {
-      const fields = sk.mode === 'home' ? g.home : g.food;
+    if (sk.mode === 'home' || sk.mode === 'food' || sk.mode === 'loo') {
+      const fields = sk.mode === 'home' ? g.home : sk.mode === 'loo' ? g.loo : g.food;
       let useTol = tol;
       if (fields[tol][node.id] === Infinity) {
-        if (sk.mode === 'food') {
+        if (sk.mode !== 'home') {
           sk.mode = 'free';
         } else {
           useTol = 3;

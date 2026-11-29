@@ -59,6 +59,8 @@ export class ResortGraph {
   homeSafe: Float32Array[] = [];
   /** food[tol][node] = seconds to reach a node with an open food building nearby. */
   food: Float32Array[] = [];
+  /** loo[tol][node] = seconds to reach a node with open toilets nearby. */
+  loo: Float32Array[] = [];
   private liftBase = new Map<number, GNode>();
   private liftTop = new Map<number, GNode>();
   private runNodes = new Map<number, GNode[]>();
@@ -244,16 +246,20 @@ export class ResortGraph {
     const rev: GEdge[][] = Array.from({ length: N }, () => []);
     for (const n of this.nodes) for (const e of n.out) rev[e.to].push(e);
     const foodIds = new Set(buildings.filter((b) => b.serving && b.type.food).map((b) => b.id));
+    const looIds = new Set(buildings.filter((b) => b.serving && b.type.toilet).map((b) => b.id));
     const none = new Set<number>();
     this.home = [];
     this.homeSafe = [];
     this.food = [];
+    this.loo = [];
     for (let tol = 0; tol < TOLS; tol++) {
       const homes = this.bases.map((v) => v.id);
       this.home.push(this.dijkstra(rev, homes, tol, none, none));
       this.homeSafe.push(closingSoon.size || closingRuns.size ? this.dijkstra(rev, homes, tol, closingSoon, closingRuns) : this.home[tol]);
       const sources = this.nodes.filter((n) => n.amenities.some((id) => foodIds.has(id))).map((n) => n.id);
       this.food.push(this.dijkstra(rev, sources, tol, none, none));
+      const loos = this.nodes.filter((n) => n.amenities.some((id) => looIds.has(id))).map((n) => n.id);
+      this.loo.push(this.dijkstra(rev, loos, tol, none, none));
     }
   }
 

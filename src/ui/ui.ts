@@ -1,3 +1,4 @@
+import { TOILET_FAIR, TOILET_MAX } from '../sim/buildings';
 import { MAX_GUESTS } from '../config';
 import { ROAD_COST_PER_UNIT } from '../sim/roads';
 import { BUS_COST_PER_DAY, GUESTS_PER_BUS } from '../sim/traffic';
@@ -497,7 +498,16 @@ export class UI {
         const b = g.buildingById(sel.id);
         if (!b) return;
         body.append(head(nameInput(b.name, (v) => (b.name = v)), `${b.type.name} · ${!b.open ? 'Closed' : b.staffed ? 'Open' : 'Waiting for staff'}`), h('div.hint', b.type.blurb));
-        if (b.type.price > 0) {
+        if (b.type.toilet) {
+          const show = (v: number) => (v === 0 ? 'Free' : `$${v.toFixed(2)}`);
+          const val = h('b.num', show(b.price));
+          body.append(h('h3', 'Charge per visit'), h('div.slider',
+            h('input', { type: 'range', min: 0, max: TOILET_MAX, step: 0.5, value: b.price, oninput: (e: Event) => {
+              b.price = +(e.target as HTMLInputElement).value;
+              val.textContent = show(b.price);
+            } }), val),
+            h('div.hint', `Above $${TOILET_FAIR}.00 most guests would rather hold it, until they really cannot.`));
+        } else if (b.type.price > 0) {
           const val = h('b.num', $(b.price));
           body.append(h('h3', 'Price per visit'), h('div.slider',
             h('input', { type: 'range', min: 2, max: b.type.price * 3, step: 1, value: b.price, oninput: (e: Event) => {
@@ -557,7 +567,7 @@ export class UI {
         this.panelLive.push(() => (follow.textContent = this.rig.follow === sk ? 'Stop following' : 'Follow'));
         body.append(head(h('h2', h('span.dot', { style: `background:#${sk.jacket.toString(16).padStart(6, '0')};width:14px;height:14px` }), sk.name),
           `${SKILL_NAMES[sk.skill]} ${sk.boarder ? 'snowboarder' : 'skier'}`), doing,
-          h('h3', 'Mood'), gauge('Happy', () => sk.happiness), gauge('Hunger', () => sk.hunger, true), gauge('Energy', () => sk.energy),
+          h('h3', 'Mood'), gauge('Happy', () => sk.happiness), gauge('Hunger', () => sk.hunger, true), gauge('Toilet', () => sk.bladder, true), gauge('Energy', () => sk.energy),
           kv([['Runs skied', () => `${sk.runCount}`], ['Lift rides', () => `${sk.rideCount}`], ['Spent', () => $(sk.spent)]]),
           h('h3', 'Thoughts'), list, h('div.rowbtns', follow));
       }

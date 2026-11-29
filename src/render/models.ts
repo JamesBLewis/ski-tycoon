@@ -124,6 +124,19 @@ export function buildingModel(type: string, accent = 0xd94a3d): Model {
     w.box(0, 2.9, 3.3, 5, 1.3, 0.16, 0xffffff);
     b.cyl(5.6, -2, 2.5, 0.18, 5.6, 5, PAL.woodDark);
     b.box(5.6, 2.6, 2.5, 0.25, 1.1, 2.2, accent);
+  } else if (type === 'toilet') {
+    // A neat little block: two doors, two signs, a frosted window strip and a vent stack.
+    chalet(m, { sx: 9, sz: 6, wallH: 3.8, roofH: 2.2, chimney: false, wall: 0xdfe5ec });
+    for (const [sx, col] of [[-2.3, 0x3d7dd9], [2.3, 0xe06c9f]] as [number, number][]) {
+      b.box(sx, 0.9, 3.05, 1.6, 2.7, 0.16, PAL.woodDark);
+      b.box(sx, 3.75, 3.1, 1.1, 0.9, 0.12, col);
+      b.box(sx + 0.55, 2.1, 3.16, 0.16, 0.16, 0.1, 0xf2c94c);
+    }
+    w.box(0, 3.6, -3.06, 6.5, 0.6, 0.12, 0xffffff);
+    b.cyl(3.4, 4.6, -1.5, 0.22, 2.6, 6, PAL.steel);
+    b.box(0, -6, 5, 8, 6.4, 3.4, PAL.concrete, PAL.snow);
+    b.cyl(-5.4, -2, 3.6, 0.16, 6.4, 5, PAL.steelDark);
+    b.box(-5.4, 3.3, 3.6, 0.2, 1.2, 1.6, accent);
   } else if (type === 'kiosk') {
     // A ticket booth: two lit windows under an awning, rope lanes out front, a tall sign.
     chalet(m, { sx: 8, sz: 5, wallH: 3.6, roofH: 2.2, chimney: false });

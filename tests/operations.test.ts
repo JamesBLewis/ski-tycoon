@@ -375,3 +375,28 @@ describe('staff, tickets and traffic', () => {
     expect(quiet.skiers.count).toBeGreaterThan(busy.skiers.count);
   });
 });
+
+describe('toilets', () => {
+  it('get used when free, and snubbed when they cost too much', () => {
+    const free = new Game(DEMO_SEED);
+    buildDemo(free);
+    const dear = new Game(DEMO_SEED);
+    buildDemo(dear);
+    const loos = (g: Game) => g.buildings.filter((b) => b.type.toilet);
+    expect(loos(free).length).toBeGreaterThanOrEqual(1);
+    for (const b of loos(dear)) b.price = 6;
+    until(free, 15);
+    until(dear, 15);
+    const visits = (g: Game) => loos(g).reduce((n, b) => n + b.visitsToday, 0);
+    const income = (g: Game) => loos(g).reduce((n, b) => n + b.incomeToday, 0);
+    expect(visits(free)).toBeGreaterThan(60);
+    expect(income(free)).toBe(0);
+    // Most would rather hold it; the desperate pay up and say so.
+    expect(visits(dear)).toBeLessThan(visits(free) * 0.7);
+    expect(income(dear)).toBeGreaterThan(0);
+    const said = (g: Game, text: string) => g.skiers.pool.some((s) => s.alive && s.thoughts.some((t) => t.text.includes(text)));
+    expect(said(dear, "I'm not paying $6 to use the toilet!")).toBe(true);
+    expect(said(free, "I'm not paying")).toBe(false);
+    expect(dear.rating).toBeLessThan(free.rating);
+  });
+});
