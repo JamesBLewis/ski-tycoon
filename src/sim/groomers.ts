@@ -1,7 +1,7 @@
 import { VILLAGE, type Vec2 } from '../config';
 import type { Game } from './game';
 import type { GNode, ResortGraph } from './graph';
-import { LANE_WIDTH, newRunSample, type Run } from './runs';
+import { newRunSample, type Run } from './runs';
 
 /** Where the snowcats live: a shed on the east side of the village. */
 export const DEPOT: Vec2 = { x: VILLAGE.x + 92, z: VILLAGE.z + 86 };
@@ -154,8 +154,7 @@ export class Groomers {
         continue;
       }
       const lanes = run.groomLanes;
-      const half = lanes * LANE_WIDTH * 0.5;
-      const off = Math.min(run.width * 0.5 - 2, Math.max(-run.width * 0.5 + 2, -half + (cat.lane + 0.5) * LANE_WIDTH));
+      const off = run.laneOffset(cat.lane);
       cat.s += (cat.up ? -1 : 1) * GROOM_SPEED * dt;
       const done = cat.up ? cat.s <= 0 : cat.s >= run.length;
       cat.s = Math.min(run.length, Math.max(0, cat.s));
