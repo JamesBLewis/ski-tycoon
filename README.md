@@ -9,7 +9,16 @@ then watch skiers and snowboarders ride them. Built with Three.js, TypeScript an
 |---|---|
 | ![Village close-up](docs/village.jpg) | ![The village at night](docs/night.jpg) |
 
-## Run it
+## Play it
+
+Once GitHub Pages is switched on for the repo (Settings → Pages → Source: **GitHub Actions**), every push to `main`
+is built and published by `.github/workflows/pages.yml` at:
+
+https://jamesblewis.github.io/ski-tycoon/
+
+It works on phones: drag to move, pinch to zoom, twist to rotate.
+
+## Run it locally
 
 ```bash
 npm install
