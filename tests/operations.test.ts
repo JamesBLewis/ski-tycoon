@@ -289,6 +289,23 @@ describe('earthworks', () => {
 });
 
 describe('staff, tickets and traffic', () => {
+  it('names each member of staff, keeps them through a rehire and a save', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    game.setStaff('mechanics', 3);
+    const names = game.staffNames('mechanics');
+    expect(names).toHaveLength(3);
+    const everyone = (['groomers', 'mechanics', 'patrol', 'operators'] as const).flatMap((r) => game.staffNames(r));
+    expect(new Set(everyone).size).toBe(everyone.length);
+    expect(everyone.every((n) => /^\S+ \S+$/.test(n))).toBe(true);
+    game.setStaff('mechanics', 2);
+    expect(game.staffNames('mechanics')).toEqual(names.slice(0, 2));
+    game.setStaff('mechanics', 3);
+    expect(game.staffNames('mechanics')).toEqual(names);
+    const again = Game.fromSave(JSON.parse(JSON.stringify(game.toSave())));
+    expect(again.staffNames('mechanics')).toEqual(names);
+  });
+
   it('opens nothing until the crew has ridden out, and sends them home at night', () => {
     const game = new Game(DEMO_SEED);
     buildDemo(game);

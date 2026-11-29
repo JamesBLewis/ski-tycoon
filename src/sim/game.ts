@@ -9,7 +9,7 @@ import { Building, BUILDING_TYPES, planBuilding, type BuildingData } from './bui
 import { DEPOT, Groomers } from './groomers';
 import { ResortGraph } from './graph';
 import { Lift, LIFT_CLOSE_RANGE, LIFT_COLORS, LIFT_OPEN_RANGE, LIFT_TYPES, LIFT_UPGRADES, planLift, type LiftData, type LiftUpgrade } from './lifts';
-import { buildingName, liftName, runName } from './names';
+import { buildingName, liftName, runName, staffName } from './names';
 import { Patrol } from './patrol';
 import { Crew, CREW_LEAD } from './crew';
 import { Tickets } from './tickets';
@@ -59,6 +59,7 @@ export interface SaveData {
   runs: RunData[];
   buildings: BuildingData[];
   staff?: Staff;
+  roster?: Roster;
   weather?: WeatherData;
   roads?: RoadData[];
   /** Earthworks: [vertex, height change, ...]. */
@@ -78,6 +79,7 @@ const emptyLedger = (): Ledger => ({ tickets: 0, food: 0, rewards: 0, lifts: 0, 
 
 export type StaffRole = 'groomers' | 'mechanics' | 'patrol' | 'operators';
 export type Staff = Record<StaffRole, number>;
+export type Roster = Record<StaffRole, string[]>;
 /** Daily wage per member of staff. */
 export const WAGES: Staff = { groomers: 240, mechanics: 320, patrol: 260, operators: 120 };
 export const STAFF_MAX = 8;
@@ -116,6 +118,8 @@ export class Game {
   readonly weather: Weather;
   readonly patrol: Patrol;
   staff: Staff = { groomers: 1, mechanics: 0, patrol: 0, operators: 3 };
+  /** Everyone who has worked each role, in hiring order. The first `staff[role]` are on the books. */
+  roster: Roster = { groomers: [], mechanics: [], patrol: [], operators: [] };
   /** Shuttle buses contracted to run up the valley each day. */
   buses = 2;
   crew!: Crew;
@@ -387,7 +391,8 @@ export class Game {
         if (l.repairLeft <= 0) {
           l.broken = false;
           changed = true;
-          this.toast(`${l.name} is repaired and turning again`, 'good');
+          const fixer = this.staffNames('mechanics')[l.breakdowns % Math.max(1, this.staff.mechanics)];
+          this.toast(`${l.name} is repaired and turning again${fixer ? ` (thanks, ${fixer.split(' ')[0]})` : ''}`, 'good');
         }
       } else if (l.accepting && this.day > 1 && this.rng.next() < ((BREAKDOWN_RATE[l.type.key] ?? 0.02) * hours) / (1 + 0.9 * this.staff.mechanics)) {
         l.broken = true;
@@ -397,10 +402,26 @@ export class Game {
         if (this.staff.mechanics === 0) {
           this.spend(CALLOUT_FEE, 'wages');
           this.toast(`${l.name} has broken down. With no mechanics on staff, a contractor is on the way ($${CALLOUT_FEE.toLocaleString()}).`, 'bad');
-        } else this.toast(`${l.name} has broken down. Your mechanics are on it.`, 'bad');
+        } else this.toast(`${l.name} has broken down. ${this.staffNames('mechanics')[l.breakdowns % this.staff.mechanics]} is on it.`, 'bad');
       }
     }
     if (changed) this.rebuildGraph();
+  }
+
+  /** Names of the staff currently employed in a role. Letting one go drops the newest hire. */
+  staffNames(role: StaffRole): string[] {
+    const list = this.roster[role];
+    if (list.length < this.staff[role]) {
+      // Its own generator, so naming staff never shifts the simulation's random sequence.
+      const rng = new Rng(this.seed * 31 + list.length * 7919 + ['groomers', 'mechanics', 'patrol', 'operators'].indexOf(role) * 104729);
+      const taken = new Set(Object.values(this.roster).flat());
+      while (list.length < this.staff[role]) {
+        const name = staffName(taken, rng);
+        taken.add(name);
+        list.push(name);
+      }
+    }
+    return list.slice(0, this.staff[role]);
   }
 
   setStaff(role: StaffRole, count: number) {
@@ -527,7 +548,8 @@ export class Game {
     }
     this.spend(cost, 'grooming');
     this.groomers.callOut(run);
-    this.toast(`A snowcat is on its way to ${run.name}`, 'good');
+    const driver = this.staffNames('groomers')[run.id % this.staff.groomers];
+    this.toast(`${driver} is taking a snowcat to ${run.name}`, 'good');
     return true;
   }
 
@@ -1050,7 +1072,7 @@ export class Game {
       ratingEma: Math.round(this.ratingEma), guestsTotal: this.guestsTotal, peakGuests: this.peakGuests, goalIndex: this.goalIndex,
       nextId: this.nextId, history: this.history,
       lifts: this.lifts.map((l) => l.toData()), runs: this.runs.map((r) => r.toData()), buildings: this.buildings.map((b) => b.toData()),
-      staff: { ...this.staff }, weather: this.weather.toData(), roads: this.roads.map((r) => r.toData()), terrain: this.terrain.edits(), buses: this.buses,
+      staff: { ...this.staff }, roster: this.roster, weather: this.weather.toData(), roads: this.roads.map((r) => r.toData()), terrain: this.terrain.edits(), buses: this.buses,
     };
   }
 
@@ -1074,6 +1096,7 @@ export class Game {
     g.nextId = data.nextId;
     g.history = data.history ?? [];
     if (data.staff) g.staff = { ...g.staff, ...data.staff };
+    if (data.roster) g.roster = { ...g.roster, ...data.roster };
     // Saves from before operators existed: hire one for every post there is housing for.
     if (data.staff?.operators === undefined) g.staff.operators = Math.min(g.crew.beds, g.crew.posts().length);
     if (data.buses !== undefined) g.buses = data.buses;
