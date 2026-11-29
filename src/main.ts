@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import './style.css';
 import { CameraRig } from './input/camera';
 import { Tools } from './input/tools';
@@ -34,9 +35,40 @@ interface Session {
   rig: CameraRig;
   tools: Tools;
   ui: UI;
-  canvas: HTMLCanvasElement;
 }
 let session: Session | null = null;
+
+// One canvas and one WebGL context for the life of the page. Phones are quick to kill a tab that
+// keeps creating contexts, so starting a new resort only swaps the scene.
+let canvas: HTMLCanvasElement | null = null;
+let renderer: THREE.WebGLRenderer | null = null;
+function getRenderer(): THREE.WebGLRenderer {
+  if (!renderer) {
+    canvas = document.createElement('canvas');
+    stage.appendChild(canvas);
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      fail('The graphics context was lost. Reload the page to carry on (your resort is saved each time you build).');
+    });
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  }
+  return renderer;
+}
+
+/** Put a readable message on screen instead of failing silently. */
+let failed = false;
+function fail(message: string) {
+  if (failed) return;
+  failed = true;
+  const card = document.createElement('div');
+  card.className = 'fatal';
+  const title = document.createElement('b');
+  title.textContent = "Ski Tycoon couldn't keep running";
+  const body = document.createElement('p');
+  body.textContent = message;
+  card.append(title, body);
+  uiRoot.append(card);
+}
 
 type StartKind = 'demo' | 'empty' | 'random' | 'continue';
 
@@ -64,17 +96,17 @@ function makeGame(kind: StartKind, resume?: SaveData): Game {
 let playing = false;
 
 function start(kind: StartKind, resume?: SaveData) {
+  const gl = getRenderer();
+  const dom = gl.domElement;
   if (session) {
     session.rig.dispose();
     session.world.dispose();
-    session.canvas.remove();
+    session = null;
   }
-  const canvas = document.createElement('canvas');
-  stage.appendChild(canvas);
   const game = makeGame(kind, resume);
-  const world = new World(canvas, game);
-  const rig = new CameraRig(world.camera, canvas, game.terrain);
-  const tools = new Tools(game, world, rig, canvas);
+  const world = new World(gl, game);
+  const rig = new CameraRig(world.camera, dom, game.terrain);
+  const tools = new Tools(game, world, rig, dom);
   const ui = new UI(uiRoot, game, world, rig, tools, {
     save: () => writeSave(game),
     newGame: (k) => {
@@ -85,16 +117,19 @@ function start(kind: StartKind, resume?: SaveData) {
   game.on('structures', () => world.syncStructures());
   game.on('dayEnd', () => writeSave(game));
   game.on('structures', () => writeSave(game));
-  session = { game, world, rig, tools, ui, canvas };
+  session = { game, world, rig, tools, ui };
   (window as any).app = session;
   resize();
   if (kind === 'demo' && !resume) rig.frame(30, 170, 950, 0.5, 0.58);
   else rig.frame(0, 100, 1500, 0.3, 0.6);
 }
 
+let sizedW = 0, sizedH = 0;
 function resize() {
   if (!session) return;
-  session.world.resize(stage.clientWidth || innerWidth, stage.clientHeight || innerHeight);
+  sizedW = stage.clientWidth || innerWidth;
+  sizedH = stage.clientHeight || innerHeight;
+  session.world.resize(sizedW, sizedH);
 }
 addEventListener('resize', resize);
 
@@ -114,11 +149,14 @@ addEventListener('keydown', (e) => {
 });
 
 let last = performance.now();
+let badFrames = 0;
 function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  if (session) {
+  if (session && !failed) {
     const { game, world, rig, ui } = session;
+    // Embedded frames can start with no size and get one later without a resize event.
+    if ((stage.clientWidth || innerWidth) !== sizedW || (stage.clientHeight || innerHeight) !== sizedH) resize();
     try {
       game.tick(dt);
       if (!playing) rig.drift(dt * 0.035);
@@ -128,9 +166,11 @@ function frame(now: number) {
       world.update();
       ui.update(dt);
       world.render();
+      badFrames = 0;
     } catch (err) {
-      // One bad frame should not freeze the whole game.
+      // One bad frame should not freeze the whole game, but a run of them means it is broken.
       console.error(err);
+      if (++badFrames > 30) fail(String((err as Error)?.message ?? err));
     }
   }
   requestAnimationFrame(frame);
@@ -154,14 +194,27 @@ function boot(data: { save?: SaveData } = {}) {
     start(kind, resume);
   };
   const auto = new URLSearchParams(location.search).get('start') as StartKind | null;
-  if (data?.save?.v === 1) choose('continue', data.save);
-  else if (auto) choose(auto);
-  else {
-    // Show the mountain behind the title card straight away.
-    start('empty');
-    session!.game.speed = 0;
-    session!.game.time = 10.5 * 60;
-    UI.start(uiRoot, !!readSave(), (kind) => choose(kind));
+  try {
+    if (data?.save?.v === 1) choose('continue', data.save);
+    else if (auto) choose(auto);
+    else {
+      // Show the mountain behind the title card straight away.
+      start('empty');
+      session!.game.speed = 0;
+      session!.game.time = 10.5 * 60;
+      UI.start(uiRoot, !!readSave(), (kind) => {
+        try {
+          choose(kind);
+        } catch (err) {
+          console.error(err);
+          fail(String((err as Error)?.message ?? err));
+        }
+      });
+    }
+  } catch (err) {
+    console.error(err);
+    const msg = String((err as Error)?.message ?? err);
+    fail(/webgl|context/i.test(msg) ? `This browser could not start WebGL 2, which the game needs. (${msg})` : msg);
   }
   requestAnimationFrame(frame);
 }

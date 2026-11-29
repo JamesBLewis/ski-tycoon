@@ -62,7 +62,6 @@ export interface Ring {
 export class World {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(32, 1, 4, 14000);
-  readonly renderer: THREE.WebGLRenderer;
   readonly ground: GroundTexture;
   /** 0 by day, 1 at night: drives window glow. */
   glow = 0;
@@ -105,10 +104,10 @@ export class World {
   focus = new THREE.Vector3();
   focusDist = 800;
 
-  constructor(canvas: HTMLCanvasElement, private game: Game) {
+  /** The renderer is created once by the app and shared: a new resort only rebuilds the scene. */
+  constructor(readonly renderer: THREE.WebGLRenderer, private game: Game) {
     this.terrain = game.terrain;
     this.mobile = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, this.mobile ? 1.75 : 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -462,13 +461,28 @@ export class World {
     composer.render();
   }
 
+  /** Free everything this resort put on the GPU. The shared renderer itself lives on. */
   dispose() {
     this.composer?.dispose();
+    this.composer = null;
+    const materials = new Set<THREE.Material>();
+    this.scene.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      mesh.geometry?.dispose();
+      const m = mesh.material;
+      if (Array.isArray(m)) m.forEach((x) => materials.add(x));
+      else if (m) materials.add(m);
+    });
+    for (const m of materials) m.dispose();
+    for (const geo of this.ghostCache.values()) geo.dispose();
+    this.sun.shadow.dispose();
     this.ground.texture.dispose();
-    this.renderer.dispose();
+    this.skyTex.dispose();
+    this.renderer.renderLists.dispose();
   }
 
   resize(w: number, h: number) {
+    if (w < 2 || h < 2) return;
     this.renderer.setSize(w, h, false);
     this.composer?.setPixelRatio(this.renderer.getPixelRatio());
     this.composer?.setSize(w, h);
