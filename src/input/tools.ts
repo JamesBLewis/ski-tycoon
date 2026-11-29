@@ -2,7 +2,7 @@ import { DIFF_NAMES, LINK_RADIUS, M_PER_UNIT, type Vec2 } from '../config';
 import { BUILDING_TYPES, planBuilding, siteHeight } from '../sim/buildings';
 import type { Game } from '../sim/game';
 import { LIFT_TYPES, planLift, type LiftPlan } from '../sim/lifts';
-import { planRun, runCost, RUN_DEFAULT_WIDTH, RUN_MAX_WIDTH, RUN_MIN_WIDTH, type RunPlan } from '../sim/runs';
+import { newRunSample, planRun, runCost, RUN_DEFAULT_WIDTH, RUN_MAX_WIDTH, RUN_MIN_WIDTH, type RunPlan } from '../sim/runs';
 import type { Ring, World } from '../render/world';
 import type { CameraRig } from './camera';
 
@@ -194,7 +194,21 @@ export class Tools {
         }
       }
     }
-    return best ?? p;
+    if (best) return best;
+    // Otherwise lock onto another run's centreline, so branches and merges join up cleanly.
+    // The very first point reaches further; later points only snap when placed on the other piste.
+    let near: Vec2 | null = null, nd = Infinity;
+    const tmpS = newRunSample();
+    for (const r of g.runs) {
+      const hit = r.nearest(p.x, p.z);
+      const reach = first ? Math.max(LINK_RADIUS * 0.7, r.width * 0.5 + 4) : r.width * 0.5 + 3;
+      if (hit.dist < reach && hit.dist < nd) {
+        nd = hit.dist;
+        r.at(hit.s, tmpS);
+        near = { x: tmpS.x, z: tmpS.z };
+      }
+    }
+    return near ?? p;
   }
 
   private pickObject(sx: number, sy: number, p: { x: number; z: number } | null, guests: boolean): Selection | null {

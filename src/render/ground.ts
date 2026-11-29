@@ -2,10 +2,15 @@ import * as THREE from 'three';
 import { DEG } from '../core/rng';
 import { LINK_RADIUS, slopeClass, VILLAGE, VILLAGE_RADIUS, WORLD_SIZE } from '../config';
 import type { Game } from '../sim/game';
+import type { Run } from '../sim/runs';
 import { BUS_STOP } from '../sim/skiers';
 
 export const SLOPE_OVERLAY = ['#58c878', '#5aa4ec', '#4a5263', '#c2475a'];
 const EDGE = ['#2fa84f', '#2d7dd2', '#1f2633', '#1f2633'];
+
+/** Snow wear is drawn in a few steps so the texture is only repainted when a run visibly changes. */
+export const WEAR_LEVELS = 6;
+export const wearLevel = (run: Run) => Math.round((run.condition / 100) * WEAR_LEVELS);
 
 export interface ZoneRing {
   x: number;
@@ -25,6 +30,8 @@ export class GroundTexture {
   private slopeCanvas: HTMLCanvasElement | null = null;
   private k: number;
   showSlope = false;
+  /** Wear level each run was last painted at. */
+  private drawnWear = new Map<number, number>();
   selectedRun = -1;
   zones: ZoneRing[] = [];
 
@@ -119,47 +126,87 @@ export class GroundTexture {
       ctx.globalAlpha = 1;
     }
 
-    for (const run of this.game.runs) {
+    // Pistes are painted in passes so that runs which meet or cross merge into one surface:
+    // every outline first, then every fill on top, so no edge line cuts across another run.
+    const runs = this.game.runs;
+    const trace = (run: Run) => {
       const p = run.plan;
-      const path = () => {
-        ctx.beginPath();
-        ctx.moveTo(this.px(p.x[0]), this.px(p.z[0]));
-        for (let i = 1; i < p.n; i++) ctx.lineTo(this.px(p.x[i]), this.px(p.z[i]));
-      };
-      ctx.lineCap = 'butt';
-      if (run.id === this.selectedRun) {
-        ctx.strokeStyle = '#ffcf3f';
-        ctx.lineWidth = (run.width + 9) * k;
-        path();
-        ctx.stroke();
-      }
+      ctx.beginPath();
+      ctx.moveTo(this.px(p.x[0]), this.px(p.z[0]));
+      for (let i = 1; i < p.n; i++) ctx.lineTo(this.px(p.x[i]), this.px(p.z[i]));
+    };
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const run of runs) {
+      if (run.id !== this.selectedRun) continue;
+      ctx.strokeStyle = '#ffcf3f';
+      ctx.lineWidth = (run.width + 9) * k;
+      trace(run);
+      ctx.stroke();
+    }
+    for (const run of runs) {
       ctx.strokeStyle = EDGE[run.difficulty];
       ctx.lineWidth = (run.width + 3.2) * k;
-      path();
+      trace(run);
       ctx.stroke();
       if (run.difficulty === 3) {
         ctx.strokeStyle = '#d6404f';
         ctx.lineWidth = (run.width + 1.2) * k;
-        path();
+        trace(run);
         ctx.stroke();
       }
-      ctx.strokeStyle = this.showSlope ? 'rgba(236,242,250,0.82)' : '#e9f0f9';
+    }
+    for (const run of runs) {
+      const p = run.plan;
+      const wear = 1 - wearLevel(run) / WEAR_LEVELS; // 0 = fresh corduroy, 1 = skied out
+      this.drawnWear.set(run.id, wearLevel(run));
+      // Fresh snow is bright; skied-off snow goes grey-blue and icy.
+      const tone = (fresh: number, worn: number) => Math.round(fresh + (worn - fresh) * wear);
+      ctx.strokeStyle = this.showSlope ? 'rgba(236,242,250,0.82)' : `rgb(${tone(233, 205)},${tone(240, 216)},${tone(249, 232)})`;
       ctx.lineWidth = run.width * k;
-      path();
+      trace(run);
       ctx.stroke();
-      // Corduroy: faint grooming lines along the run.
-      ctx.strokeStyle = 'rgba(150,172,205,0.3)';
-      ctx.lineWidth = Math.max(1, 0.5 * k);
-      const lanes = Math.floor(run.width / 3.2);
-      for (let lane = 1; lane < lanes; lane++) {
-        const off = (lane / lanes - 0.5) * run.width;
-        ctx.beginPath();
-        for (let i = 0; i < p.n; i++) {
-          const x = this.px(p.x[i] - p.tz[i] * off), z = this.px(p.z[i] + p.tx[i] * off);
-          if (i) ctx.lineTo(x, z);
-          else ctx.moveTo(x, z);
+
+      // Corduroy: grooming lines along the run, fading as skiers carve them away.
+      if (wear < 0.85) {
+        ctx.strokeStyle = `rgba(150,172,205,${(0.32 * (1 - wear)).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1, 0.5 * k);
+        ctx.lineCap = 'butt';
+        const lanes = Math.floor(run.width / 3.2);
+        for (let lane = 1; lane < lanes; lane++) {
+          const off = (lane / lanes - 0.5) * run.width;
+          ctx.beginPath();
+          for (let i = 0; i < p.n; i++) {
+            const x = this.px(p.x[i] - p.tz[i] * off), z = this.px(p.z[i] + p.tx[i] * off);
+            if (i) ctx.lineTo(x, z);
+            else ctx.moveTo(x, z);
+          }
+          ctx.stroke();
         }
-        ctx.stroke();
+        ctx.lineCap = 'round';
+      }
+
+      // Moguls: bumps appear in a staggered pattern and multiply as the run wears.
+      if (wear > 0.25) {
+        const density = (wear - 0.25) / 0.75;
+        ctx.fillStyle = `rgba(110,134,176,${(0.2 + 0.4 * density).toFixed(3)})`;
+        const stepS = 5.2, stepW = 5.4;
+        const rows = Math.floor(run.length / stepS);
+        const cols = Math.max(1, Math.floor((run.width - 5) / stepW));
+        let seed = run.id * 7919 + 17;
+        for (let r = 1; r < rows; r++) {
+          const f = ((r * stepS) / run.length) * (p.n - 1);
+          const i = Math.min(p.n - 1, Math.floor(f));
+          for (let c = 0; c < cols; c++) {
+            seed = (seed * 1664525 + 1013904223) >>> 0;
+            if (seed / 4294967296 > density) continue;
+            const off = ((c + (r % 2 ? 0.75 : 0.25)) / cols - 0.5) * (run.width - 5);
+            const x = this.px(p.x[i] - p.tz[i] * off), z = this.px(p.z[i] + p.tx[i] * off);
+            ctx.beginPath();
+            ctx.ellipse(x, z, 1.5 * k, 1.05 * k, Math.atan2(p.tz[i], p.tx[i]) + Math.PI / 2, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
       }
     }
 
@@ -178,6 +225,12 @@ export class GroundTexture {
     }
     ctx.setLineDash([]);
     this.texture.needsUpdate = true;
+  }
+
+  /** True if any run's snow has visibly changed since the last repaint. */
+  get wearChanged(): boolean {
+    for (const run of this.game.runs) if (this.drawnWear.get(run.id) !== wearLevel(run)) return true;
+    return false;
   }
 
   /** Rings marking everywhere a new lift or run could connect. */

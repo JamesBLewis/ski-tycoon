@@ -15,7 +15,22 @@ export interface RunData {
   name: string;
   pts: Vec2[];
   width: number;
+  /** Groomed every night. Optional so older saves still load. */
+  groom?: boolean;
+  /** Snow condition, 0 (scraped off and mogulled) to 100 (fresh corduroy). */
+  condition?: number;
 }
+
+/** How fast skiers chew up the snow: condition lost per unit skied, per unit of piste area. */
+const WEAR_RATE = 10;
+/** Below this a run has bumped up so badly that it skis a grade harder. */
+export const ROUGH_BELOW = 25;
+/** A rough run goes back to its normal grade once groomed above this. */
+const SMOOTH_ABOVE = 55;
+/** Grooming price per unit of piste area. */
+const GROOM_RATE = 0.02;
+/** How fast a snowcat climbs a run, in units per second. */
+export const GROOM_SPEED = 11;
 
 export interface RunPlan {
   valid: boolean;
@@ -160,6 +175,14 @@ export class Run {
   width: number;
   plan!: RunPlan;
   /** Live count of skiers on the run, maintained by the skier system. */
+  /** Snow condition, 0..100. Skiers wear it down; grooming restores it. */
+  condition = 100;
+  /** Send a snowcat up this run every night. */
+  groom = true;
+  /** Bumped up enough to ski one grade harder than it is rated. */
+  rough = false;
+  /** Distance from the top that a working snowcat has reached, or -1 when none is on the run. */
+  catAt = -1;
   skiers = 0;
   visitsToday = 0;
   visitsTotal = 0;
@@ -169,6 +192,9 @@ export class Run {
     this.name = data.name;
     this.pts = data.pts.map((p) => ({ x: p.x, z: p.z }));
     this.width = data.width;
+    this.groom = data.groom ?? true;
+    this.condition = data.condition ?? 100;
+    this.rough = this.condition < ROUGH_BELOW;
     this.rebuild(terrain);
   }
 
@@ -177,7 +203,35 @@ export class Run {
   }
 
   get length() { return this.plan.length; }
+  /** The grade on the trail map, from the terrain alone. */
   get difficulty() { return this.plan.difficulty; }
+  /** How the run actually skis today: a grade harder once it is badly bumped up. */
+  get rating() { return Math.min(3, this.plan.difficulty + (this.rough ? 1 : 0)); }
+  /** What one grooming pass costs. */
+  get groomCost() { return Math.round((this.length * this.width * GROOM_RATE) / 5) * 5; }
+
+  /**
+   * A skier has travelled `dist` along the run. Narrow, steep and busy runs wear fastest.
+   * Returns true if the run just tipped over into "rough".
+   */
+  wear(dist: number): boolean {
+    this.condition = Math.max(0, this.condition - (dist * WEAR_RATE * (1 + this.plan.difficulty * 0.3)) / (this.length * this.width));
+    if (!this.rough && this.condition < ROUGH_BELOW) {
+      this.rough = true;
+      return true;
+    }
+    return false;
+  }
+
+  /** Set the condition after grooming. Returns true if the run stopped being rough. */
+  restore(condition: number): boolean {
+    this.condition = Math.min(100, Math.max(this.condition, condition));
+    if (this.rough && this.condition > SMOOTH_ABOVE) {
+      this.rough = false;
+      return true;
+    }
+    return false;
+  }
 
   /** Interpolated centreline sample at distance s from the top. */
   at(s: number, out: RunSample): RunSample {
@@ -207,7 +261,7 @@ export class Run {
   }
 
   toData(): RunData {
-    return { id: this.id, name: this.name, pts: this.pts.map((p) => ({ x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 })), width: this.width };
+    return { id: this.id, name: this.name, pts: this.pts.map((p) => ({ x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 })), width: this.width, groom: this.groom, condition: Math.round(this.condition) };
   }
 }
 

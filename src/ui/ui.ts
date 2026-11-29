@@ -103,7 +103,7 @@ export class UI {
       });
       return h('div.stat', small, b);
     };
-    const today = () => g.ledger.tickets + g.ledger.food + g.ledger.upkeep;
+    const today = () => g.ledger.tickets + g.ledger.food + g.ledger.lifts + g.ledger.upkeep + g.ledger.grooming;
     const meter = h('i');
     this.live.push(() => {
       meter.style.width = `${Math.round(g.rating)}%`;
@@ -320,18 +320,38 @@ export class UI {
       if (sel.kind === 'lift') {
         const l = g.liftById(sel.id);
         if (!l) return;
-        const toggle = h('button.btn.light.small', { onclick: () => g.setLiftOpen(l.id, !l.open) }, l.open ? 'Close lift' : 'Open lift');
-        body.append(head(nameInput(l.name, (v) => (l.name = v)), `${l.type.name} · ${l.open ? 'Open' : 'Closed'}`),
+        const toggle = h('button.btn.light.small', { onclick: () => g.setLiftOpen(l.id, !l.open) }, l.open ? 'Switch off' : 'Switch on');
+        const status = h('span');
+        this.panelLive.push(() => {
+          status.textContent = `${l.type.name} · ${!l.open ? 'Switched off' : l.accepting ? (l.closingSoon ? 'Last chair soon' : 'Running') : l.running ? 'Clearing the line' : `Closed until ${l.openHour}:00`}`;
+        });
+        const stepper = (label: string, get: () => number, set: (v: number) => void) => {
+          const val = h('b.num');
+          this.panelLive.push(() => (val.textContent = `${get()}:00`));
+          return h('div.stepper', h('span', label),
+            h('button', { title: 'Earlier', onclick: () => set(get() - 1) }, '−'), val,
+            h('button', { title: 'Later', onclick: () => set(get() + 1) }, '+'));
+        };
+        body.append(head(nameInput(l.name, (v) => (l.name = v)), status),
           ...issues('lift', l.id),
+          h('h3', 'Operating hours'),
+          stepper('Opens', () => l.openHour, (v) => g.setLiftHours(l.id, v, l.closeHour)),
+          stepper('Closes', () => l.closeHour, (v) => g.setLiftHours(l.id, l.openHour, v)),
+          h('div.hint', 'Every hour it turns costs money. Guests head home after the last lift closes.'),
+          h('h3', 'Today'),
+          kv([
+            ['Running cost', () => `${$(l.runCost)}/hr`],
+            ['Spent running it', () => $(l.costToday)],
+            ['Riders', () => `${l.ridersToday}`],
+            ['In the queue', () => `${l.queue.length}`],
+            ['Typical wait', () => `${Math.round(l.waitAvg)} s`],
+          ]),
+          h('h3', 'The lift'),
           kv([
             ['Length', () => metres(l.L)],
             ['Vertical rise', () => metres(l.plan.rise)],
             ['Ride time', () => `${Math.round(l.rideTime)} s`],
             ['Capacity', () => `${l.capacityPerHour} guests/hr`],
-            ['In the queue', () => `${l.queue.length}`],
-            ['Typical wait', () => `${Math.round(l.waitAvg)} s`],
-            ['Riders today', () => `${l.ridersToday}`],
-            ['Upkeep', () => `${$(l.type.upkeep)}/hr`],
           ]),
           h('div.rowbtns', toggle,
             h('button.btn.light.small', { onclick: () => this.rig.focusOn((l.a.x + l.b.x) / 2, (l.a.z + l.b.z) / 2, Math.max(260, l.L * 1.5)) }, 'Show'),
@@ -339,8 +359,33 @@ export class UI {
       } else if (sel.kind === 'run') {
         const r = g.runById(sel.id);
         if (!r) return;
+        const snowBar = h('i'), snowVal = h('span.num'), snowText = h('div.hint');
+        this.panelLive.push(() => {
+          const c = Math.round(r.condition);
+          snowBar.style.width = `${c}%`;
+          snowBar.className = c > 60 ? '' : c > 30 ? 'mid' : 'low';
+          snowVal.textContent = String(c);
+          snowText.textContent = r.catAt >= 0 ? 'A snowcat is grooming it now.'
+            : r.rough ? `Skied into moguls: it now skis like a ${DIFF_NAMES[r.rating]} run until it is groomed.`
+              : c > 85 ? 'Fresh corduroy. Guests love it.'
+                : c > 45 ? 'Skied in, still pleasant.'
+                  : 'Chopped up and icy. Less skilled guests are not enjoying it.';
+        });
+        const nightly = h('button.btn.light.small', { onclick: () => g.setRunGroom(r.id, !r.groom) });
+        const now = h('button.btn.light.small', { onclick: () => g.groomNow(r.id) });
+        this.panelLive.push(() => {
+          nightly.textContent = r.groom ? `Groomed nightly (${$(r.groomCost)})` : 'Not groomed: turn on';
+          nightly.classList.toggle('active', r.groom);
+          now.textContent = `Groom now (${$(g.groomNowCost(r))})`;
+          (now as HTMLButtonElement).disabled = r.condition > 97;
+        });
         body.append(head(nameInput(r.name, (v) => (r.name = v)), h('span', diffIcon(r.difficulty), ` ${DIFF_NAMES[r.difficulty]} run`)),
           ...issues('run', r.id),
+          h('h3', 'Snow'),
+          h('div.gauge', h('span', 'Condition'), h('div.bar', snowBar), snowVal),
+          snowText,
+          h('div.rowbtns', nightly, now),
+          h('h3', 'The run'),
           kv([
             ['Length', () => metres(r.length)],
             ['Vertical drop', () => metres(r.plan.drop)],
@@ -477,7 +522,9 @@ export class UI {
           ['Lift tickets', () => $(g.ledger.tickets)],
           ['Food and drink', () => $(g.ledger.food)],
           ['Goal rewards', () => $(g.ledger.rewards)],
-          ['Upkeep', () => $(g.ledger.upkeep)],
+          ['Running the lifts', () => $(g.ledger.lifts)],
+          ['Grooming', () => $(g.ledger.grooming)],
+          ['Building upkeep', () => $(g.ledger.upkeep)],
           ['Construction', () => $(g.ledger.construction)],
           ['Cash', () => $(g.money)],
         ]),
@@ -607,17 +654,14 @@ export class UI {
         if (l) {
           const s = l.plan.supports[l.plan.supports.length - 1];
           p = w.project(s.x, s.top + 9, s.z, W, H);
-          const q = el.querySelector('.q');
-          if (l.queue.length > 5) {
-            if (q) q.textContent = `${l.queue.length} waiting`;
-            else el.append(h('span.q', `${l.queue.length} waiting`));
-          } else q?.remove();
+          this.chip(el, l.queue.length > 5 ? `${l.queue.length} waiting` : !l.open ? 'off' : !l.accepting && g.isOpen ? 'closed' : '', l.queue.length > 5);
         }
       } else if (kind === 'run') {
         const r = g.runById(id);
         if (r) {
           const i = Math.floor(r.plan.n * 0.45);
           p = w.project(r.plan.x[i], r.plan.y[i] + 5, r.plan.z[i], W, H);
+          this.chip(el, r.rough ? 'needs grooming' : '', true);
         }
         hide = far;
       } else {
@@ -631,6 +675,18 @@ export class UI {
         el.style.transform = `translate(-50%, -100%) translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
       }
     }
+  }
+
+  /** Show, update or remove the little status chip on a label. */
+  private chip(el: HTMLElement, text: string, urgent: boolean) {
+    const q = el.querySelector('.q') as HTMLElement | null;
+    if (!text) {
+      q?.remove();
+      return;
+    }
+    const chip = q ?? el.appendChild(h('span.q'));
+    if (chip.textContent !== text) chip.textContent = text;
+    chip.classList.toggle('quiet', !urgent);
   }
 
   toast(text: string, kind = 'info') {

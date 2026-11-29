@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Lift } from '../sim/lifts';
+import { QUEUE_FENCED_LANES, QUEUE_LANE_GAP, QUEUE_ROW_GAP, QUEUE_ROWS, QUEUE_START, type Lift } from '../sim/lifts';
 import { MeshBuilder } from './meshkit';
 
 export const PAL = {
@@ -227,8 +227,34 @@ function station(m: Model, lift: Lift, top: boolean) {
   b.disc(0, h, 2.2, g / 2, 0.35, 10, PAL.steelDark);
 }
 
-/** Towers, stations and cables for one lift, in world coordinates. */
-export function liftStructure(lift: Lift): Model {
+/** Rope-and-post fences marking the switchback lanes of the lift queue. */
+function queueFences(b: MeshBuilder, lift: Lift, height: (x: number, z: number) => number) {
+  b.at(0, 0, 0);
+  const sideX = -lift.dirZ, sideZ = lift.dirX;
+  const near = QUEUE_START - 1.6, far = QUEUE_START + (QUEUE_ROWS - 1) * QUEUE_ROW_GAP + 1.6;
+  const at = (back: number, side: number): [number, number, number] => {
+    const x = lift.a.x - lift.dirX * back + sideX * side, z = lift.a.z - lift.dirZ * back + sideZ * side;
+    return [x, height(x, z), z];
+  };
+  // One fence either side of each lane; alternate ends are left open so the line can turn.
+  for (let k = 0; k <= QUEUE_FENCED_LANES; k++) {
+    const side = lift.gauge * 0.5 + QUEUE_LANE_GAP * 0.5 - k * QUEUE_LANE_GAP;
+    const inner = k > 0 && k < QUEUE_FENCED_LANES;
+    const from = inner && k % 2 === 0 ? near + 3.4 : near;
+    const to = inner && k % 2 === 1 ? far - 3.4 : far;
+    const posts = Math.max(2, Math.round((to - from) / 4.2));
+    let prev: [number, number, number] | null = null;
+    for (let i = 0; i <= posts; i++) {
+      const p = at(from + ((to - from) * i) / posts, side);
+      b.box(p[0], p[1] - 1, p[2], 0.26, 2.5, 0.26, PAL.woodDark, 0xf2a03d);
+      if (prev) b.beam([prev[0], prev[1] + 1.25, prev[2]], [p[0], p[1] + 1.25, p[2]], 0.12, 0xf2a03d);
+      prev = p;
+    }
+  }
+}
+
+/** Towers, stations, queue fences and cables for one lift, in world coordinates. */
+export function liftStructure(lift: Lift, height: (x: number, z: number) => number): Model {
   const m = newModel();
   const b = m.body;
   const s = lift.plan.supports;
@@ -247,6 +273,7 @@ export function liftStructure(lift: Lift): Model {
     for (const sx of [-1, 1]) b.box((sx * g) / 2, h - 0.45, 0, 0.4, 0.35, heavy ? 4 : 2.6, PAL.steelDark);
     b.box(0, h + 0.4, 0, 1, 0.5, 1, lift.color, PAL.snow);
   }
+  queueFences(b, lift, height);
   b.at(0, 0, 0);
   const sideX = -lift.dirZ, sideZ = lift.dirX;
   for (let i = 0; i < s.length - 1; i++) {
@@ -296,7 +323,7 @@ export function treeGeometry(golden: boolean): THREE.BufferGeometry {
 }
 
 /** Guests are drawn as four instanced parts so jackets and hats can be tinted per person. */
-export function skierParts(): { jacket: THREE.BufferGeometry; hat: THREE.BufferGeometry; skis: THREE.BufferGeometry; board: THREE.BufferGeometry } {
+export function skierParts(): Record<'jacket' | 'hat' | 'skis' | 'board' | 'skisCarried' | 'boardCarried', THREE.BufferGeometry> {
   const white = 0xffffff;
   const jacket = new MeshBuilder();
   jacket.box(0, 1.3, 0, 1.25, 1.5, 0.85, white);
@@ -321,7 +348,40 @@ export function skierParts(): { jacket: THREE.BufferGeometry; hat: THREE.BufferG
   body(board);
   // The body is turned sideways for boarders, so the board runs along local X.
   board.box(0, 0, 0, 3.3, 0.12, 0.8, 0x3a3f8f);
-  return { jacket: jacket.build(), hat: hat.build(), skis: skis.build(), board: board.build() };
+  // On foot: skis over the shoulder, or the board under one arm.
+  const skisCarried = new MeshBuilder();
+  body(skisCarried);
+  skisCarried.beam([0.78, 0.9, -0.9], [0.62, 4.4, 0.75], 0.24, 0x39414f);
+  skisCarried.beam([0.98, 0.9, -0.9], [0.82, 4.4, 0.75], 0.24, 0x39414f);
+  const boardCarried = new MeshBuilder();
+  body(boardCarried);
+  boardCarried.box(1.12, 0.7, 0, 0.16, 2.9, 0.85, 0x3a3f8f);
+  return { jacket: jacket.build(), hat: hat.build(), skis: skis.build(), board: board.build(), skisCarried: skisCarried.build(), boardCarried: boardCarried.build() };
+}
+
+/** A snowcat (piste groomer). Origin on the snow under its centre; +Z is forwards. */
+export function snowcatModel(): Model {
+  const m = newModel();
+  const { body: b, glow: w } = m;
+  const red = 0xd94a3d;
+  for (const sx of [-1, 1]) {
+    b.box(sx * 2.1, 0, 0, 1.3, 1.5, 8.4, PAL.steelDark);
+    b.box(sx * 2.1, 1.5, 0, 1.5, 0.25, 8.0, PAL.snow);
+  }
+  b.box(0, 0.9, 0.2, 3.4, 1.5, 7.2, red);
+  b.box(0, 2.4, 1.1, 3.2, 2.1, 3.2, red, PAL.snow);
+  b.box(0, 2.9, 1.2, 3.3, 1.2, 3.3, PAL.glassDark);
+  b.box(0, 4.5, 1.1, 3.4, 0.2, 3.4, PAL.snow);
+  // Front blade and rear tiller.
+  b.box(0, 0.1, 5.2, 6.4, 1.7, 0.5, 0xf2c94c);
+  b.beam([-1.2, 1.2, 4.2], [-1.2, 0.9, 5.1], 0.3, PAL.steelDark);
+  b.beam([1.2, 1.2, 4.2], [1.2, 0.9, 5.1], 0.3, PAL.steelDark);
+  b.box(0, 0.1, -5.3, 6.2, 0.7, 1.5, PAL.steel);
+  b.box(0, 0.05, -6.4, 6.4, 0.25, 1.2, 0xf2c94c);
+  // Work lights.
+  for (const sx of [-1, 1]) w.box(sx * 1.1, 4.7, 2.5, 0.6, 0.45, 0.4, 0xffffff);
+  w.box(0, 4.75, 0.2, 0.5, 0.5, 0.5, 0xffffff);
+  return m;
 }
 
 export function markerGeometry(): THREE.BufferGeometry {

@@ -1,17 +1,17 @@
 import { Rng, clamp } from '../core/rng';
 import {
-  CLOSE_HOUR, GAME_MIN_PER_SEC, MAX_GUESTS, NIGHT_SPEEDUP, OPEN_HOUR, START_MONEY, VILLAGE, VILLAGE_RADIUS, type Vec2,
+  CLOSE_HOUR, DIFF_NAMES, GAME_MIN_PER_SEC, MAX_GUESTS, NIGHT_SPEEDUP, OPEN_HOUR, START_MONEY, VILLAGE, VILLAGE_RADIUS, type Vec2,
 } from '../config';
 import { Forest } from '../world/forest';
 import { Terrain } from '../world/terrain';
 import { Building, BUILDING_TYPES, planBuilding, type BuildingData } from './buildings';
 import { ResortGraph } from './graph';
-import { Lift, LIFT_COLORS, LIFT_TYPES, planLift, type LiftData } from './lifts';
+import { Lift, LIFT_CLOSE_RANGE, LIFT_COLORS, LIFT_OPEN_RANGE, LIFT_TYPES, planLift, type LiftData } from './lifts';
 import { buildingName, liftName, runName } from './names';
-import { Run, planRun, runCost, type RunData } from './runs';
+import { GROOM_SPEED, Run, planRun, runCost, type RunData } from './runs';
 import { SkierSystem, St, type Skier } from './skiers';
 
-export type LedgerKey = 'tickets' | 'food' | 'rewards' | 'upkeep' | 'construction';
+export type LedgerKey = 'tickets' | 'food' | 'rewards' | 'lifts' | 'upkeep' | 'grooming' | 'construction';
 export type Ledger = Record<LedgerKey, number>;
 export interface DaySummary {
   day: number;
@@ -54,7 +54,9 @@ export interface SaveData {
 
 const TREE_COST = 12;
 const REFUND = 0.3;
-const emptyLedger = (): Ledger => ({ tickets: 0, food: 0, rewards: 0, upkeep: 0, construction: 0 });
+const emptyLedger = (): Ledger => ({ tickets: 0, food: 0, rewards: 0, lifts: 0, upkeep: 0, grooming: 0, construction: 0 });
+/** Guests stop relying on a lift this many hours before it shuts. */
+const LAST_CHAIR_WARNING = 0.75;
 type Listener = (...args: any[]) => void;
 
 export const GOALS: Goal[] = [
@@ -131,11 +133,22 @@ export class Game {
 
   get day(): number { return Math.floor(this.time / 1440) + 1; }
   get hour(): number { return (this.time / 60) % 24; }
-  get isOpen(): boolean { return this.hour >= OPEN_HOUR && this.hour < CLOSE_HOUR; }
-  /** Lifts have stopped loading sightseers: everyone heads home. */
+  /** The resort opens with its first lift and closes with its last. */
+  get openHour(): number {
+    let h = Infinity;
+    for (const l of this.lifts) if (l.open && l.openHour < h) h = l.openHour;
+    return h === Infinity ? OPEN_HOUR : h;
+  }
+  get closeHour(): number {
+    let h = -Infinity;
+    for (const l of this.lifts) if (l.open && l.closeHour > h) h = l.closeHour;
+    return h === -Infinity ? CLOSE_HOUR : h;
+  }
+  get isOpen(): boolean { return this.hour >= this.openHour && this.hour < this.closeHour; }
+  /** The last lift has stopped loading: everyone heads home. */
   get closing(): boolean { return !this.isOpen; }
   /** Nothing to watch: the mountain is shut and empty, so the clock can race to morning. */
-  get idle(): boolean { return this.skiers.count === 0 && (this.hour >= CLOSE_HOUR + 0.25 || this.hour < OPEN_HOUR - 0.5); }
+  get idle(): boolean { return this.skiers.count === 0 && (this.hour >= this.closeHour + 0.25 || this.hour < this.openHour - 0.5); }
 
   tick(realDt: number) {
     if (this.speed === 0) return;
@@ -153,22 +166,39 @@ export class Game {
     this.time += dt * GAME_MIN_PER_SEC;
     const after = this.hour;
     const crossed = (h: number) => before < h && after >= h;
-    this.sweepNow = crossed(19.5);
+    const open = this.openHour, close = this.closeHour;
+    this.sweepNow = crossed(Math.min(23.4, close + 2.5));
+    const hours = (dt * GAME_MIN_PER_SEC) / 60;
+
+    // Lifts open and close on their own timetables.
+    if (this.refreshLiftStates()) this.rebuildGraph();
+    for (const l of this.lifts) {
+      if (crossed(l.closeHour) && l.open && l.closeHour < close) this.toast(`${l.name} has closed for the day`, 'info');
+    }
+    if (crossed(open)) this.toast('The lifts are open!', 'info');
+    if (crossed(close)) this.toast('Last chair. Guests are heading home.', 'info');
 
     if (this.isOpen) {
-      const hours = (dt * GAME_MIN_PER_SEC) / 60;
       let upkeep = 0;
-      for (const l of this.lifts) if (l.open) upkeep += l.type.upkeep;
       for (const b of this.buildings) if (b.open) upkeep += b.type.upkeep;
       if (upkeep) this.spend(upkeep * hours, 'upkeep');
       this.spawnGuests(dt);
     }
-    if (crossed(OPEN_HOUR)) this.toast('The lifts are open!', 'info');
-    if (crossed(CLOSE_HOUR)) this.toast('Last chair. Guests are heading home.', 'info');
 
     this.skiers.updateLifts(dt);
+    // A lift costs money for every hour it turns, including while it clears the last riders.
+    for (const l of this.lifts) {
+      if (!l.running) continue;
+      const cost = l.runCost * hours;
+      l.costToday += cost;
+      this.spend(cost, 'lifts');
+    }
     this.skiers.update(dt);
     if (this.skiers.count > this.peakGuests) this.peakGuests = this.skiers.count;
+
+    // The cats go out once most guests are off the hill.
+    if (crossed(Math.min(23.2, close + 1.5))) this.startNightGrooming();
+    this.updateGrooming(dt);
 
     this.slowTimer += dt;
     if (this.slowTimer > 0.5) {
@@ -176,7 +206,94 @@ export class Game {
       this.updateRating();
       this.checkGoals();
     }
-    if (crossed(20)) this.closeDay();
+    if (crossed(Math.min(23.6, close + 3))) this.closeDay();
+  }
+
+  /** Work out which lifts are taking riders right now. Returns true if anything changed. */
+  private refreshLiftStates(): boolean {
+    const h = this.hour;
+    let changed = false;
+    for (const l of this.lifts) {
+      const accepting = l.open && h >= l.openHour && h < l.closeHour;
+      const soon = accepting && h >= l.closeHour - LAST_CHAIR_WARNING;
+      if (accepting !== l.accepting || soon !== l.closingSoon) changed = true;
+      l.accepting = accepting;
+      l.closingSoon = soon;
+    }
+    return changed;
+  }
+
+  setLiftHours(id: number, openHour: number, closeHour: number) {
+    const lift = this.liftById(id);
+    if (!lift) return;
+    lift.openHour = clamp(Math.round(openHour), LIFT_OPEN_RANGE[0], LIFT_OPEN_RANGE[1]);
+    lift.closeHour = clamp(Math.round(closeHour), LIFT_CLOSE_RANGE[0], LIFT_CLOSE_RANGE[1]);
+    this.rebuildGraph();
+    this.emit('saveable');
+  }
+
+  // ---------------------------------------------------------------- snow and grooming
+
+  /** A run has been skied into moguls and now skis a grade harder. */
+  runWentRough(run: Run) {
+    this.rebuildGraph();
+    this.toast(`${run.name} is badly chopped up and now skis like a ${DIFF_NAMES[run.rating]} run. It needs grooming.`, 'bad');
+  }
+
+  /** After the lifts close, a snowcat sets off up every run that is booked for grooming. */
+  private startNightGrooming() {
+    let sent = 0, cost = 0;
+    for (const r of this.runs) {
+      if (!r.groom || r.condition > 97 || r.catAt >= 0) continue;
+      r.catAt = r.length;
+      cost += r.groomCost;
+      sent++;
+    }
+    if (!sent) return;
+    this.spend(cost, 'grooming');
+    this.toast(`${sent} snowcat${sent > 1 ? 's are' : ' is'} out grooming ($${cost.toLocaleString()})`, 'info');
+  }
+
+  private updateGrooming(dt: number) {
+    let smoothed = false;
+    for (const r of this.runs) {
+      if (r.catAt < 0) continue;
+      const ds = Math.min(r.catAt, GROOM_SPEED * dt);
+      // Condition climbs as the cat works its way up, reaching 100 at the top.
+      if (r.restore(r.condition + ((100 - r.condition) * ds) / Math.max(r.catAt, 1e-3))) smoothed = true;
+      r.catAt -= ds;
+      if (r.catAt <= 0.01) {
+        r.catAt = -1;
+        if (r.restore(100)) smoothed = true;
+      }
+    }
+    if (smoothed) this.rebuildGraph();
+  }
+
+  /** Daytime grooming costs double: the cat has to work around the skiers. */
+  groomNowCost(run: Run): number { return run.groomCost * 2; }
+
+  groomNow(id: number): boolean {
+    const run = this.runById(id);
+    if (!run) return false;
+    const cost = this.groomNowCost(run);
+    if (cost > this.money) {
+      this.toast(`Not enough money to groom ${run.name}`, 'bad');
+      return false;
+    }
+    this.spend(cost, 'grooming');
+    run.catAt = -1;
+    if (run.restore(100)) this.rebuildGraph();
+    this.toast(`${run.name} has been groomed`, 'good');
+    this.emit('saveable');
+    return true;
+  }
+
+  setRunGroom(id: number, groom: boolean) {
+    const run = this.runById(id);
+    if (!run) return;
+    run.groom = groom;
+    this.emit('saveable');
   }
 
   /** How many guests the resort would like to hold right now. */
@@ -191,11 +308,11 @@ export class Game {
   }
 
   private spawnGuests(dt: number) {
-    const h = this.hour;
-    if (h > 15) return;
+    const h = this.hour, open = this.openHour, close = this.closeHour;
+    if (h > close - 2) return;
     const target = this.targetGuests;
     // Guests trickle in from opening, peaking mid-morning.
-    const window = h < 9 ? 0.55 : h < 12.5 ? 1 : 0.5;
+    const window = h < open + 1 ? 0.55 : h < close - 4.5 ? 1 : 0.5;
     const rate = clamp((target - this.skiers.count) / 22, 0, 3) * window;
     this.spawnAcc += rate * dt;
     while (this.spawnAcc >= 1) {
@@ -237,16 +354,20 @@ export class Game {
     const l = this.ledger;
     // Demolition refunds can leave construction net positive for the day: count that as income.
     const income = l.tickets + l.food + l.rewards + Math.max(0, l.construction);
-    const expenses = -(l.upkeep + Math.min(0, l.construction));
+    const running = l.lifts + l.upkeep + l.grooming;
+    const expenses = -(running + Math.min(0, l.construction));
     this.history.push({ day: this.day, guests: this.guestsToday, income, expenses, rating: Math.round(this.rating) });
     if (this.history.length > 14) this.history.shift();
-    const profit = l.tickets + l.food + l.upkeep;
+    const profit = l.tickets + l.food + running;
     this.toast(`Day ${this.day} done: ${this.guestsToday} guests, ${profit >= 0 ? 'profit' : 'loss'} of $${Math.abs(Math.round(profit)).toLocaleString()}`, profit >= 0 ? 'good' : 'bad');
     this.ledger = emptyLedger();
     this.guestsToday = 0;
     this.thoughts.clear();
     this.skiers.turnedAway = [0, 0, 0, 0];
-    for (const lift of this.lifts) lift.ridersToday = 0;
+    for (const lift of this.lifts) {
+      lift.ridersToday = 0;
+      lift.costToday = 0;
+    }
     for (const r of this.runs) r.visitsToday = 0;
     for (const b of this.buildings) {
       b.visitsToday = 0;
@@ -419,6 +540,7 @@ export class Game {
   }
 
   private rebuildGraph() {
+    this.refreshLiftStates();
     this.graph.build(this.lifts, this.runs, this.buildings);
     this.updateFairPrice();
     this.findIssues();
@@ -426,7 +548,19 @@ export class Game {
 
   /** Static checks on the network so the player hears about dead ends before guests do. */
   private findIssues() {
-    const g = this.graph;
+    // Judge the network as it is with every switched-on lift running, so a resort does not
+    // light up with warnings each night just because the lifts have stopped.
+    const states = this.lifts.map((l) => [l.accepting, l.closingSoon] as const);
+    for (const l of this.lifts) {
+      l.accepting = l.open;
+      l.closingSoon = false;
+    }
+    const g = new ResortGraph();
+    g.build(this.lifts, this.runs, this.buildings);
+    this.lifts.forEach((l, i) => {
+      l.accepting = states[i][0];
+      l.closingSoon = states[i][1];
+    });
     const issues: Issue[] = [];
     // What can be reached from the village at all?
     const reach = new Set<number>([g.village.id]);
@@ -451,6 +585,9 @@ export class Game {
       const start = nodes[0], end = nodes[nodes.length - 1];
       if (g.home[3][end.id] === Infinity) issues.push({ kind: 'run', id: r.id, text: `${r.name}: a dead end. Finish it at a lift, another run or the village` });
       else if (!nodes.some((n) => reach.has(n.id)) || !reach.has(start.id) && !nodes.some((n) => n !== end && reach.has(n.id))) issues.push({ kind: 'run', id: r.id, text: `${r.name}: nothing leads to the top of this run` });
+    }
+    for (const r of this.runs) {
+      if (r.rough) issues.push({ kind: 'run', id: r.id, text: `${r.name}: chopped up and skiing like a ${DIFF_NAMES[r.rating]}. It needs grooming` });
     }
     this.issues = issues;
     this.flagged.clear();

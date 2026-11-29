@@ -8,12 +8,12 @@ import { DIFF_HEX, MAX_GUESTS, VILLAGE, WORLD_SIZE, type Vec2 } from '../config'
 import { BUILDING_TYPES } from '../sim/buildings';
 import type { Game } from '../sim/game';
 import type { Lift, LiftPlan } from '../sim/lifts';
-import type { RunPlan } from '../sim/runs';
+import { newRunSample, type RunPlan } from '../sim/runs';
 import { St } from '../sim/skiers';
 import type { Terrain } from '../world/terrain';
 import { GroundTexture } from './ground';
 import { MeshBuilder } from './meshkit';
-import { buildingModel, carrierGeometry, liftStructure, markerGeometry, PAL, skierParts, treeGeometry, villageModel, type Model } from './models';
+import { buildingModel, carrierGeometry, liftStructure, markerGeometry, PAL, skierParts, snowcatModel, treeGeometry, villageModel, type Model } from './models';
 
 interface LightKey {
   h: number;
@@ -79,8 +79,10 @@ export class World {
   private markers: THREE.InstancedMesh | null = null;
   private jacketMesh!: THREE.InstancedMesh;
   private hatMesh!: THREE.InstancedMesh;
-  private skiMesh!: THREE.InstancedMesh;
-  private boardMesh!: THREE.InstancedMesh;
+  /** Lower-body and gear variants: skis on, board on, skis carried, board carried. */
+  private gearMeshes: THREE.InstancedMesh[] = [];
+  private cats: THREE.Group[] = [];
+  private frame = 0;
   private shownColor = new Int32Array(MAX_GUESTS).fill(-1);
   private previewMesh: THREE.Mesh;
   private previewMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.82, side: THREE.DoubleSide, depthWrite: false });
@@ -91,6 +93,7 @@ export class World {
   private ringGeo = new THREE.RingGeometry(0.86, 1, 40).rotateX(-Math.PI / 2);
   private selectRing: THREE.Mesh;
   private dummy = new THREE.Object3D();
+  private catSample = newRunSample();
   private tmpC = new THREE.Color();
   private zero = new THREE.Matrix4().makeScale(0, 0, 0);
   private shadowR = 0;
@@ -294,8 +297,7 @@ export class World {
     };
     this.jacketMesh = mk(parts.jacket);
     this.hatMesh = mk(parts.hat);
-    this.skiMesh = mk(parts.skis);
-    this.boardMesh = mk(parts.board);
+    this.gearMeshes = [mk(parts.skis), mk(parts.board), mk(parts.skisCarried), mk(parts.boardCarried)];
   }
 
   // ---------------------------------------------------------------- structures
@@ -312,7 +314,7 @@ export class World {
     }
     for (const lift of game.lifts) {
       if (this.liftViews.has(lift.id)) continue;
-      const group = this.addModel(this.scene, liftStructure(lift));
+      const group = this.addModel(this.scene, liftStructure(lift, (x, z) => this.terrain.heightAt(x, z)));
       const carriers = new THREE.InstancedMesh(carrierGeometry(lift), this.structMat, lift.carriers.length);
       carriers.frustumCulled = false;
       carriers.castShadow = true;
@@ -342,7 +344,10 @@ export class World {
       for (let i = 2; i < p.n - 1; i += every) {
         for (const side of [-1, 1]) {
           const off = side * (run.width * 0.5 + 1.2);
-          spots.push({ x: p.x[i] - p.tz[i] * off, z: p.z[i] + p.tx[i] * off, c: DIFF_HEX[run.difficulty] });
+          const x = p.x[i] - p.tz[i] * off, z = p.z[i] + p.tx[i] * off;
+          // No pole where this edge opens onto another run: the pistes merge there.
+          if (game.runs.some((o) => o !== run && o.nearest(x, z).dist < o.width * 0.5 + 1)) continue;
+          spots.push({ x, z, c: DIFF_HEX[run.difficulty] });
         }
       }
     }
@@ -409,8 +414,7 @@ export class World {
         if (this.shownColor[i] !== -2) {
           this.jacketMesh.setMatrixAt(i, this.zero);
           this.hatMesh.setMatrixAt(i, this.zero);
-          this.skiMesh.setMatrixAt(i, this.zero);
-          this.boardMesh.setMatrixAt(i, this.zero);
+          for (const m of this.gearMeshes) m.setMatrixAt(i, this.zero);
           this.shownColor[i] = -2;
         }
         continue;
@@ -423,21 +427,41 @@ export class World {
         colorDirty = true;
       }
       const fallen = sk.state === St.Fallen;
-      d.position.set(sk.x, sk.y + (fallen ? 0.5 : 0), sk.z);
-      if (sk.boarder) d.rotation.set(sk.state === St.Ski ? sk.lean : 0, sk.heading - Math.PI / 2 + (sk.state === St.Ski ? 0 : Math.PI / 2), fallen ? 1.35 : 0, 'YXZ');
+      // On foot guests carry their gear and bob along; otherwise they are on their skis or board.
+      const walking = sk.state === St.Walk && sk.onFoot;
+      const step = walking ? sk.stride * 1.45 : 0;
+      d.position.set(sk.x, sk.y + (fallen ? 0.5 : walking ? Math.abs(Math.sin(step)) * 0.26 : 0), sk.z);
+      if (walking) d.rotation.set(0, sk.heading, Math.sin(step) * 0.07, 'YXZ');
+      else if (sk.boarder) d.rotation.set(sk.state === St.Ski ? sk.lean : 0, sk.heading - Math.PI / 2 + (sk.state === St.Ski ? 0 : Math.PI / 2), fallen ? 1.35 : 0, 'YXZ');
       else d.rotation.set(fallen ? -1.35 : 0, sk.heading, sk.lean, 'YXZ');
       d.scale.setScalar(1.22);
       d.updateMatrix();
       this.jacketMesh.setMatrixAt(i, d.matrix);
       this.hatMesh.setMatrixAt(i, d.matrix);
-      (sk.boarder ? this.boardMesh : this.skiMesh).setMatrixAt(i, d.matrix);
-      (sk.boarder ? this.skiMesh : this.boardMesh).setMatrixAt(i, this.zero);
+      const gear = (walking ? 2 : 0) + (sk.boarder ? 1 : 0);
+      for (let g = 0; g < 4; g++) this.gearMeshes[g].setMatrixAt(i, g === gear ? d.matrix : this.zero);
     }
-    for (const m of [this.jacketMesh, this.hatMesh, this.skiMesh, this.boardMesh]) m.instanceMatrix.needsUpdate = true;
+    for (const m of [this.jacketMesh, this.hatMesh, ...this.gearMeshes]) m.instanceMatrix.needsUpdate = true;
     if (colorDirty) {
       this.jacketMesh.instanceColor!.needsUpdate = true;
       this.hatMesh.instanceColor!.needsUpdate = true;
     }
+
+    // Snowcats working their way up the runs.
+    let cat = 0;
+    for (const run of game.runs) {
+      if (run.catAt < 0) continue;
+      if (!this.cats[cat]) this.cats[cat] = this.addModel(this.scene, snowcatModel());
+      const g = this.cats[cat++];
+      run.at(run.catAt, this.catSample);
+      g.visible = true;
+      g.position.set(this.catSample.x, this.terrain.heightAt(this.catSample.x, this.catSample.z), this.catSample.z);
+      g.rotation.y = Math.atan2(-this.catSample.tx, -this.catSample.tz);
+    }
+    for (let i = cat; i < this.cats.length; i++) this.cats[i].visible = false;
+
+    // Repaint the snow when a run has visibly worn or been groomed (checked a couple of times a second).
+    if (++this.frame % 30 === 0 && this.ground.wearChanged) this.ground.redraw();
 
     if (Math.abs(game.hour - this.lastHour) > 0.02) this.setDaylight(game.hour);
     // Haze starts behind whatever the camera is looking at, however far out it is zoomed.

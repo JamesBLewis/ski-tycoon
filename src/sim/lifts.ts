@@ -21,8 +21,9 @@ export interface LiftType {
   maxSlope: number;
   baseCost: number;
   costPerUnit: number;
-  /** Upkeep per game hour. */
+  /** Running cost per game hour while the lift turns: a fixed part plus a part per unit of line. */
   upkeep: number;
+  upkeepPerUnit: number;
   /** Surface lifts drag riders along the snow. */
   surface: boolean;
   hang: number;
@@ -32,22 +33,22 @@ export const LIFT_TYPES: Record<string, LiftType> = {
   tbar: {
     key: 'tbar', name: 'T-Bar', blurb: 'Cheap and short. Great for a beginner area.',
     seats: 2, speed: 6.5, spacing: 15, cableH: 5, minClear: 3.2, maxSpan: 45, minLen: 40, maxLen: 260, maxSlope: 20,
-    baseCost: 3500, costPerUnit: 14, upkeep: 14, surface: true, hang: 3.6,
+    baseCost: 3500, costPerUnit: 14, upkeep: 18, upkeepPerUnit: 0.1, surface: true, hang: 3.6,
   },
   double: {
     key: 'double', name: 'Double Chair', blurb: 'A slow, affordable workhorse.',
     seats: 2, speed: 8.5, spacing: 15, cableH: 11, minClear: 6, maxSpan: 75, minLen: 60, maxLen: 520, maxSlope: 38,
-    baseCost: 9000, costPerUnit: 26, upkeep: 30, surface: false, hang: 4.2,
+    baseCost: 9000, costPerUnit: 26, upkeep: 45, upkeepPerUnit: 0.16, surface: false, hang: 4.2,
   },
   quad: {
     key: 'quad', name: 'Quad Chair', blurb: 'Fast, with double the seats. Clears big queues.',
     seats: 4, speed: 11.5, spacing: 20, cableH: 12, minClear: 6.5, maxSpan: 85, minLen: 80, maxLen: 700, maxSlope: 40,
-    baseCost: 22000, costPerUnit: 48, upkeep: 62, surface: false, hang: 4.4,
+    baseCost: 22000, costPerUnit: 48, upkeep: 95, upkeepPerUnit: 0.24, surface: false, hang: 4.4,
   },
   gondola: {
     key: 'gondola', name: 'Gondola', blurb: 'Long, high and fast. Reaches the summits.',
     seats: 8, speed: 15, spacing: 46, cableH: 17, minClear: 9, maxSpan: 130, minLen: 150, maxLen: 1100, maxSlope: 46,
-    baseCost: 48000, costPerUnit: 82, upkeep: 125, surface: false, hang: 5.2,
+    baseCost: 48000, costPerUnit: 82, upkeep: 170, upkeepPerUnit: 0.3, surface: false, hang: 5.2,
   },
 };
 export const LIFT_ORDER = ['tbar', 'double', 'quad', 'gondola'];
@@ -62,7 +63,21 @@ export interface LiftData {
   b: Vec2;
   open: boolean;
   color: number;
+  /** Daily operating hours (24h clock). Optional so older saves still load. */
+  openHour?: number;
+  closeHour?: number;
 }
+
+/** Queue maze layout: rows of two per lane, distance from the station, and spacing. */
+export const QUEUE_ROWS = 9;
+export const QUEUE_START = 8;
+export const QUEUE_ROW_GAP = 2.3;
+export const QUEUE_LANE_GAP = 3.6;
+/** Lanes that get rope fences (longer queues spill out past them). */
+export const QUEUE_FENCED_LANES = 3;
+
+export const LIFT_OPEN_RANGE = [6, 11] as const;
+export const LIFT_CLOSE_RANGE = [13, 20] as const;
 
 export interface Support {
   /** Horizontal distance from the base station. */
@@ -172,7 +187,17 @@ export class Lift {
   name: string;
   a: Vec2;
   b: Vec2;
+  /** Switched on by the player. Whether it is actually turning also depends on the clock. */
   open: boolean;
+  openHour: number;
+  closeHour: number;
+  /** Taking new riders right now (switched on and inside its operating hours). */
+  accepting = false;
+  /** Closes within the hour: guests stop relying on it to get home. */
+  closingSoon = false;
+  /** Carriers are moving (accepting, or still clearing the last riders after closing). */
+  running = false;
+  costToday = 0;
   color: number;
   plan!: LiftPlan;
   dirX = 0;
@@ -194,6 +219,8 @@ export class Lift {
     this.a = { ...data.a };
     this.b = { ...data.b };
     this.open = data.open;
+    this.openHour = data.openHour ?? 8;
+    this.closeHour = data.closeHour ?? 17;
     this.color = data.color;
     this.rebuild(terrain);
   }
@@ -228,6 +255,11 @@ export class Lift {
     return Math.round((this.capacityPerSec * 60) / GAME_MIN_PER_SEC);
   }
 
+  /** What it costs to keep this lift turning for one game hour. */
+  get runCost(): number {
+    return Math.round(this.type.upkeep + this.type.upkeepPerUnit * this.L);
+  }
+
   get rideTime(): number {
     return this.L / this.type.speed;
   }
@@ -252,15 +284,22 @@ export class Lift {
     return out;
   }
 
-  /** Where the i-th person in the queue stands. */
-  queueSlot(i: number, out: Vec2): Vec2 {
-    const w = 4;
-    const row = Math.floor(i / w), col = i % w;
-    const back = 8 + row * 2.6;
-    const side = (col - (w - 1) / 2) * 2.1 + this.gauge * 0.5;
+  /**
+   * Where the i-th person in the queue stands. The line is a switchback maze beside the loading
+   * area: pairs shuffle up one lane, turn, and come back down the next. Returns the direction
+   * that lane moves in (+1 towards the station, -1 away from it).
+   */
+  queueSlot(i: number, out: Vec2): number {
+    const pair = Math.floor(i / 2), col = i % 2;
+    const lane = Math.floor(pair / QUEUE_ROWS), q = pair % QUEUE_ROWS;
+    const towards = lane % 2 === 0;
+    const along = towards ? q : QUEUE_ROWS - 1 - q;
+    const back = QUEUE_START + along * QUEUE_ROW_GAP;
+    // Lane 0 lines up with the uphill cable; further lanes stack away from the operator's hut.
+    const side = this.gauge * 0.5 - lane * QUEUE_LANE_GAP + (col - 0.5) * 1.5;
     out.x = this.a.x - this.dirX * back - this.dirZ * side;
     out.z = this.a.z - this.dirZ * back + this.dirX * side;
-    return out;
+    return towards ? 1 : -1;
   }
 
   /** Where riders step off at the top. */
@@ -272,6 +311,6 @@ export class Lift {
 
   toData(): LiftData {
     const r = (v: number) => Math.round(v * 10) / 10;
-    return { id: this.id, type: this.type.key, name: this.name, a: { x: r(this.a.x), z: r(this.a.z) }, b: { x: r(this.b.x), z: r(this.b.z) }, open: this.open, color: this.color };
+    return { id: this.id, type: this.type.key, name: this.name, a: { x: r(this.a.x), z: r(this.a.z) }, b: { x: r(this.b.x), z: r(this.b.z) }, open: this.open, color: this.color, openHour: this.openHour, closeHour: this.closeHour };
   }
 }

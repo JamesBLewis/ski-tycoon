@@ -44,6 +44,8 @@ export class ResortGraph {
   village!: GNode;
   /** home[tol][node] = seconds to reach the village using runs of difficulty <= tol. */
   home: Float32Array[] = [];
+  /** Like `home`, but without any lift that is about to close: "can I still get home later?" */
+  homeSafe: Float32Array[] = [];
   /** food[tol][node] = seconds to reach a node with an open food building nearby. */
   food: Float32Array[] = [];
   private liftBase = new Map<number, GNode>();
@@ -78,7 +80,7 @@ export class ResortGraph {
       const top = add('liftTop', l.b.x, l.b.z, l.id);
       this.liftBase.set(l.id, base);
       this.liftTop.set(l.id, top);
-      if (l.open) link(base, top, 'lift', l.rideTime + 12, l.id);
+      if (l.accepting) link(base, top, 'lift', l.rideTime + 12, l.id);
     }
 
     // Where two runs cross mid-way, skiers can switch from one to the other.
@@ -129,7 +131,7 @@ export class ResortGraph {
         list.push(add('run', tmp.x, tmp.z, -1, r.id, s));
       }
       for (let i = 0; i < list.length - 1; i++) {
-        link(list[i], list[i + 1], 'ski', (list[i + 1].s - list[i].s) / 14 + 1, -1, r.id, r.difficulty);
+        link(list[i], list[i + 1], 'ski', (list[i + 1].s - list[i].s) / 14 + 1, -1, r.id, r.rating);
       }
       this.runNodes.set(r.id, list);
     }
@@ -203,25 +205,28 @@ export class ResortGraph {
       }
     }
 
-    this.computeFields(buildings);
+    this.computeFields(buildings, new Set(lifts.filter((l) => l.closingSoon).map((l) => l.id)));
     this.computeAppeal(lifts);
   }
 
-  private computeFields(buildings: Building[]) {
+  private computeFields(buildings: Building[], closingSoon: Set<number>) {
     const N = this.nodes.length;
     const rev: GEdge[][] = Array.from({ length: N }, () => []);
     for (const n of this.nodes) for (const e of n.out) rev[e.to].push(e);
     const foodIds = new Set(buildings.filter((b) => b.open && b.type.food).map((b) => b.id));
+    const none = new Set<number>();
     this.home = [];
+    this.homeSafe = [];
     this.food = [];
     for (let tol = 0; tol < TOLS; tol++) {
-      this.home.push(this.dijkstra(rev, [this.village.id], tol));
+      this.home.push(this.dijkstra(rev, [this.village.id], tol, none));
+      this.homeSafe.push(closingSoon.size ? this.dijkstra(rev, [this.village.id], tol, closingSoon) : this.home[tol]);
       const sources = this.nodes.filter((n) => n.amenities.some((id) => foodIds.has(id))).map((n) => n.id);
-      this.food.push(this.dijkstra(rev, sources, tol));
+      this.food.push(this.dijkstra(rev, sources, tol, none));
     }
   }
 
-  private dijkstra(rev: GEdge[][], sources: number[], tol: number): Float32Array {
+  private dijkstra(rev: GEdge[][], sources: number[], tol: number, skipLifts: Set<number>): Float32Array {
     const N = this.nodes.length;
     const d = new Float32Array(N).fill(Infinity);
     const done = new Uint8Array(N);
@@ -237,7 +242,7 @@ export class ResortGraph {
       if (u < 0) break;
       done[u] = 1;
       for (const e of rev[u]) {
-        if (e.diff > tol) continue;
+        if (e.diff > tol || (e.kind === 'lift' && skipLifts.has(e.liftId))) continue;
         const nd = d[u] + e.cost;
         if (nd < d[e.from]) d[e.from] = nd;
       }
