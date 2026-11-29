@@ -290,10 +290,12 @@ export class World {
       sb.quad(p, q, mid(q), mid(p), 0xdfe7f2);
       sb.quad(mid(p), mid(q), [q[0], floor, q[2]], [p[0], floor, p[2]], 0x596273);
     };
+    // Each wall is wound so that it faces outwards: walking the north and east edges forwards,
+    // and the south and west edges backwards. (The material only draws front faces.)
     for (let i = 0; i < n; i++) {
       wall(i, i + 1);
-      wall(n * n1 + i, n * n1 + i + 1);
-      wall(i * n1, (i + 1) * n1);
+      wall(n * n1 + i + 1, n * n1 + i);
+      wall((i + 1) * n1, i * n1);
       wall(i * n1 + n, (i + 1) * n1 + n);
     }
     const skirt = new THREE.Mesh(sb.build(), this.structMat);
