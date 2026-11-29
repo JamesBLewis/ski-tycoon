@@ -16,7 +16,7 @@ import type { Terrain } from '../world/terrain';
 import { GroundTexture } from './ground';
 import { MeshBuilder } from './meshkit';
 import {
-  anchorGeometry, birdGeometry, boxGeometry, buildingModel, busGeometry, emuGeometry, kangarooGeometry, wombatGeometry, carGeometry, carrierGeometry, snowmobileGeometry, floodlightGeometry, kickerGeometry, liftStructure, markerGeometry, PAL,
+  anchorGeometry, birdGeometry, HOOD_HINGE, hoodGeometry, boxGeometry, buildingModel, busGeometry, emuGeometry, kangarooGeometry, wombatGeometry, carGeometry, carrierGeometry, snowmobileGeometry, floodlightGeometry, kickerGeometry, liftStructure, markerGeometry, PAL,
   patrolGeometry, railGeometry, skierParts, snowcatModel, snowGunGeometry, treeGeometry, villageModel, type Model,
 } from './models';
 import type { PatrolSprite } from '../sim/patrol';
@@ -84,7 +84,7 @@ export class World {
   private sleds!: THREE.InstancedMesh;
   private fauna!: Record<Species | BirdKind, THREE.InstancedMesh>;
   private terrainMesh!: THREE.Mesh;
-  private liftViews = new Map<number, { lift: Lift; group: THREE.Group; carriers: THREE.InstancedMesh; version: number }>();
+  private liftViews = new Map<number, { lift: Lift; group: THREE.Group; carriers: THREE.InstancedMesh; hoods: THREE.InstancedMesh | null; version: number }>();
   private structures = new THREE.Group();
   private treeMeshes: THREE.InstancedMesh[] = [];
   private treeSlot!: Int32Array;
@@ -443,7 +443,13 @@ export class World {
       carriers.frustumCulled = false;
       carriers.castShadow = true;
       group.add(carriers);
-      this.liftViews.set(lift.id, { lift, group, carriers, version: lift.version });
+      let hoods: THREE.InstancedMesh | null = null;
+      if (lift.has('bubble')) {
+        hoods = new THREE.InstancedMesh(hoodGeometry(lift), this.structMat, lift.carriers.length);
+        hoods.frustumCulled = false;
+        group.add(hoods);
+      }
+      this.liftViews.set(lift.id, { lift, group, carriers, hoods, version: lift.version });
     }
 
     // Buildings are few and cheap: rebuild them all.
@@ -648,20 +654,30 @@ export class World {
 
     // Chairs and cabins.
     const d = this.dummy;
-    const p = { x: 0, y: 0, z: 0 };
-    for (const { lift, carriers } of this.liftViews.values()) {
-      const yaw = Math.atan2(lift.dirX, lift.dirZ);
+    const p: { x: number; y: number; z: number; heading?: number } = { x: 0, y: 0, z: 0 };
+    for (const { lift, carriers, hoods } of this.liftViews.values()) {
       for (let i = 0; i < lift.carriers.length; i++) {
         const u = lift.carriers[i].u;
         lift.cablePoint(u, p);
+        const yaw = p.heading ?? 0;
         d.position.set(p.x, p.y, p.z);
-        d.rotation.set(0, u <= lift.L ? yaw : yaw + Math.PI, 0);
+        d.rotation.set(0, yaw, 0);
         // A magic carpet's belt returns underneath, out of sight.
         d.scale.setScalar(lift.type.key === 'carpet' && u > lift.L ? 0 : 1);
         d.updateMatrix();
         carriers.setMatrixAt(i, d.matrix);
+        if (hoods) {
+          // Bubbles lift as the chair comes into a terminal and close again on the way out.
+          const open = Math.min(1, lift.inStation(u) * 1.6);
+          d.position.set(p.x + Math.sin(yaw) * HOOD_HINGE.z, p.y - lift.type.hang + HOOD_HINGE.y, p.z + Math.cos(yaw) * HOOD_HINGE.z);
+          d.rotation.set(-open * 1.7, yaw, 0, 'YXZ');
+          d.scale.setScalar(1);
+          d.updateMatrix();
+          hoods.setMatrixAt(i, d.matrix);
+        }
       }
       carriers.instanceMatrix.needsUpdate = true;
+      if (hoods) hoods.instanceMatrix.needsUpdate = true;
     }
 
     // Guests.

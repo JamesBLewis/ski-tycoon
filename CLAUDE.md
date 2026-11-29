@@ -94,6 +94,16 @@ comes from `Crew`: each operator rides a snowmobile from the village yard or a s
 or a building whose type has `staffed: true`) and the post opens when they arrive. `Building.serving` is `open && staffed`;
 use it rather than `open` for anything guests interact with.
 
+### Lifts
+
+`planLift` places supports: for aerial lifts the two end supports are low terminals (`stationHeight`) and the next one in
+is the first tower, so the rope drops to seat height at each station. A carrier's position `u` runs once round the loop:
+up the line, half a turn round the top bullwheel (`arc`), down, and round the bottom one; `cablePoint(u)` gives position
+and heading. Riders board at `LOAD_AT` and get off at `L - UNLOAD_AT`, so nobody rides round a wheel. Guests go
+queue (`St.Queue`, front row is the wait line) to load board (`St.Load`, `lift.loading`) to carrier (`St.Ride`).
+`speedAt(u)` is constant for fixed grips; detachable lifts and gondolas crawl inside `TERMINAL`, and carriers are kept an
+equal time apart (`respace`), which is what makes them bunch in stations. Upgrades can declare a prerequisite (`needs`).
+
 ### Terrain and rendering
 
 `Terrain` is a jittered grid heightfield. `heightAt` matches the rendered facets exactly, so simulation and picture agree.
