@@ -1096,7 +1096,9 @@ export class SkierSystem {
     // Snow condition: corduroy is a treat, scraped-off moguls are not (unless you came for bumps).
     if (run.condition > 88) {
       this.joy(sk, 1.2);
-      if (game.rng.chance(0.12)) this.think(sk, `Fresh corduroy on ${run.name}!`, 1);
+      // Only a run a snowcat has been over has corduroy; a new one is just smooth snow.
+      const cord = run.groomed >= run.groomLanes * 0.5;
+      if (game.rng.chance(0.12)) this.think(sk, cord ? `Fresh corduroy on ${run.name}!` : `Lovely smooth snow on ${run.name}`, 1);
     } else if (run.condition < 45) {
       const worn = 1 - run.condition / 45;
       if (sk.skill >= 2 && run.difficulty >= 2) {
