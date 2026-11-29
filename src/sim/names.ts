@@ -23,6 +23,7 @@ const BUILDING_NAMES: Record<string, string[]> = {
 };
 const FIRST = ['Bazza', 'Shazza', 'Davo', 'Robbo', 'Gazza', 'Kylie', 'Shane', 'Bruce', 'Sheila', 'Matilda', 'Banjo', 'Jarrah', 'Kirra', 'Bindi', 'Tahlia', 'Brodie', 'Jye', 'Lachlan', 'Lachie', 'Hamish', 'Angus', 'Mitch', 'Jono', 'Macca', 'Tazza', 'Jacinta', 'Kayla', 'Chloe', 'Jayden', 'Kane', 'Dazza', 'Tracey', 'Trent', 'Narelle', 'Darren', 'Craig', 'Bec', 'Steph', 'Mick', 'Wayne', 'Lorraine', 'Cheryl', 'Kev', 'Nathan', 'Ash', 'Jess', 'Mel', 'Brendan'];
 const LAST = 'ABCDEFGHJKLMNPRSTVW';
+const SURNAMES = ['Smith', 'Jones', 'Williams', 'Brown', 'Wilson', 'Taylor', 'Nguyen', 'Kelly', 'Murphy', 'Ryan', "O'Brien", 'Walsh', 'McDonald', 'Campbell', 'Kennedy', 'Paterson', 'Lawson', 'Mitchell', 'Clarke', 'Thompson', 'Russo', 'Papadopoulos', 'Chen', 'Singh', 'Doyle', 'Fitzgerald', 'McKenzie', 'Hughes'];
 
 function unused(pool: string[], taken: Set<string>, rng: Rng): string {
   const free = pool.filter((n) => !taken.has(n));
@@ -43,4 +44,14 @@ export function buildingName(type: string, taken: Set<string>, rng: Rng): string
 }
 export function guestName(rng: Rng): string {
   return `${rng.pick(FIRST)} ${LAST[Math.floor(rng.next() * LAST.length)]}.`;
+}
+/** A full name for a member of staff, avoiding any first name already on the books. */
+export function staffName(taken: Set<string>, rng: Rng): string {
+  const used = new Set([...taken].map((n) => n.split(' ')[0]));
+  const free = FIRST.filter((f) => !used.has(f));
+  for (let i = 0; i < 50; i++) {
+    const name = `${rng.pick(free.length ? free : FIRST)} ${rng.pick(SURNAMES)}`;
+    if (!taken.has(name)) return name;
+  }
+  return `${rng.pick(FIRST)} ${rng.pick(SURNAMES)} ${rng.int(2, 9)}`;
 }
