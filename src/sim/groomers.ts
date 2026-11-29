@@ -1,7 +1,7 @@
 import { VILLAGE, type Vec2 } from '../config';
 import type { Game } from './game';
 import type { GNode, ResortGraph } from './graph';
-import { newRunSample, type Run } from './runs';
+import { LANE_WIDTH, newRunSample, type Run } from './runs';
 
 /** Where the snowcats live: a shed on the east side of the village. */
 export const DEPOT: Vec2 = { x: VILLAGE.x + 92, z: VILLAGE.z + 86 };
@@ -162,6 +162,7 @@ export class Groomers {
       const tx = cat.up ? -tmp.tx : tmp.tx, tz = cat.up ? -tmp.tz : tmp.tz;
       this.steer(cat, tmp.x - tmp.tz * off, tmp.z + tmp.tx * off, Math.atan2(tx, tz), dt);
       run.groomProgress(cat.lane, cat.up, cat.s);
+      this.flattenCrossing(run, cat);
       if (done) {
         if (cat.lane + 1 >= lanes) {
           if (run.finishGrooming()) game.networkChanged();
@@ -172,6 +173,21 @@ export class Groomers {
           cat.up = !cat.up;
         }
       }
+    }
+  }
+
+  /**
+   * Where the run being groomed meets or crosses another, the tiller flattens that run's
+   * moguls too: the snow under the cat is groomed whichever run it belongs to.
+   */
+  private flattenCrossing(run: Run, cat: Cat) {
+    for (const other of this.game.runs) {
+      if (other === run || other.bumpiness <= 0) continue;
+      const near = other.nearest(cat.x, cat.z);
+      if (near.dist > other.width * 0.5 + LANE_WIDTH * 0.5) continue;
+      other.at(near.s, tmp);
+      const off = (cat.x - tmp.x) * -tmp.tz + (cat.z - tmp.z) * tmp.tx;
+      other.moguls.flattenNear(near.s, off, LANE_WIDTH * 0.5);
     }
   }
 

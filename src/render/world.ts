@@ -11,6 +11,7 @@ import { BUILDING_TYPES } from '../sim/buildings';
 import type { Game } from '../sim/game';
 import type { Lift, LiftPlan } from '../sim/lifts';
 import { MADE_SNOW_MAX, mogulSpots, newRunSample, type RunPlan } from '../sim/runs';
+import { MOGUL_MAX_H, mogulProfile } from '../sim/moguls';
 import { St } from '../sim/skiers';
 import type { Terrain } from '../world/terrain';
 import { GroundTexture } from './ground';
@@ -76,7 +77,7 @@ export class World {
   private hemi = new THREE.HemisphereLight(0xa6c6ff, 0xe6efff, 1.3);
   private skyCanvas = document.createElement('canvas');
   private skyTex: THREE.CanvasTexture;
-  private structMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
+  private structMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.FrontSide });
   private glowMat = new THREE.MeshBasicMaterial({ color: 0x33415a });
   private cars: THREE.InstancedMesh | null = null;
   private roadCars!: THREE.InstancedMesh;
@@ -94,6 +95,15 @@ export class World {
   /** Lower-body and gear variants: skis on, board on, skis carried, board carried. */
   private gearMeshes: THREE.InstancedMesh[] = [];
   private cats: THREE.Group[] = [];
+  /** Each snowcat's headlamps, the pool they throw on the snow, and the beam at night. */
+  private catLights: { lamps: THREE.Mesh; pool: THREE.Mesh; beam: THREE.Mesh }[] = [];
+  private lampOn = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  private lampOff = new THREE.MeshBasicMaterial({ color: 0x8d97a6 });
+  private poolMat = new THREE.MeshBasicMaterial({
+    map: headlightTexture(), color: 0xfff3d6, transparent: true, opacity: 0, depthWrite: false,
+    blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+  });
+  private beamMat = new THREE.MeshBasicMaterial({ color: 0xfff1cf, alphaMap: beamFade(), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
   private cables: THREE.Line[] = [];
   /** Things standing on the runs: park features, floodlights, snow guns, winch anchors. */
   private runProps = new THREE.Group();
@@ -109,6 +119,8 @@ export class World {
   private surfaceSeen = -1;
   private moguls: THREE.InstancedMesh | null = null;
   private mogulGeo = mogulGeometry();
+  /** Moguls carry their own colours: loose snow on the uphill face, scraped ice on the downhill one. */
+  private mogulMat = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, flatShading: true });
   private snowMat = new THREE.MeshLambertMaterial({ color: 0xf6f9ff, flatShading: true });
   private frame = 0;
   private shownColor = new Int32Array(MAX_GUESTS).fill(-1);
@@ -320,6 +332,23 @@ export class World {
     }
     f.dirty.length = 0;
     f.moved = false;
+  }
+
+  /** Two headlamps on the cab nose, a pool of light on the snow ahead and a faint beam. */
+  private addHeadlights(cat: THREE.Group) {
+    const lampGeo = new THREE.BufferGeometry();
+    const boxes = [-1.15, 1.15].map((x) => new THREE.BoxGeometry(0.7, 0.4, 0.15).translate(x, 2.25, 3.28));
+    lampGeo.copy(mergeBoxes(boxes));
+    const lamps = new THREE.Mesh(lampGeo, this.lampOff);
+    // The pool lies on the snow in front of the blade; the cat tilts with the slope, so it does too.
+    const pool = new THREE.Mesh(new THREE.PlaneGeometry(15, 24).rotateX(-Math.PI / 2).translate(0, 0.45, 17), this.poolMat);
+    pool.renderOrder = 2;
+    // An open cone from the lamps down to the pool, seen in the dark.
+    const beam = new THREE.Mesh(new THREE.ConeGeometry(6.5, 20, 12, 1, true).rotateX(-Math.PI / 2 + 0.12).translate(0, 1.4, 13), this.beamMat);
+    beam.renderOrder = 3;
+    pool.visible = beam.visible = false;
+    cat.add(lamps, pool, beam);
+    return { lamps, pool, beam };
   }
 
   private addModel(parent: THREE.Object3D, model: Model): THREE.Group {
@@ -610,16 +639,21 @@ export class World {
     }
     const spots = this.game.runs.flatMap((r) => mogulSpots(r));
     if (!spots.length) return;
-    const m = new THREE.InstancedMesh(this.mogulGeo, this.snowMat, spots.length);
+    const m = new THREE.InstancedMesh(this.mogulGeo, this.mogulMat, spots.length);
     m.receiveShadow = true;
+    m.castShadow = true;
     const d = this.dummy;
+    d.rotation.order = 'YXZ';
     spots.forEach((s, i) => {
-      d.position.set(s.x, this.terrain.heightAt(s.x, s.z) - 0.15, s.z);
-      d.rotation.set(0, s.angle, 0);
-      d.scale.set(2.5 * s.size, 1.25 * s.size, 2.0 * s.size);
+      // Tilted to lie on the slope (local +Z runs downhill), sunk a touch so the edges blend in.
+      d.position.set(s.x, this.terrain.heightAt(s.x, s.z) - 0.05, s.z);
+      d.rotation.set(s.pitch, s.angle, 0);
+      d.scale.set(s.halfW, s.h * MOGUL_MAX_H + 0.05, s.halfL);
       d.updateMatrix();
       m.setMatrixAt(i, d.matrix);
     });
+    d.rotation.order = 'XYZ';
+    d.rotation.set(0, 0, 0);
     m.computeBoundingSphere();
     this.moguls = m;
     this.scene.add(m);
@@ -738,6 +772,7 @@ export class World {
       if (cat && !this.cats[i]) {
         this.cats[i] = this.addModel(this.scene, snowcatModel());
         this.cats[i].scale.setScalar(1.1);
+        this.catLights[i] = this.addHeadlights(this.cats[i]);
       }
       const g = this.cats[i];
       if (!g) continue;
@@ -748,6 +783,11 @@ export class World {
       const fx = Math.sin(cat.heading), fz = Math.cos(cat.heading);
       const pitch = Math.atan2(this.terrain.heightAt(cat.x - fx * 4, cat.z - fz * 4) - this.terrain.heightAt(cat.x + fx * 4, cat.z + fz * 4), 8);
       g.rotation.set(pitch, cat.heading, 0, 'YXZ');
+      // Headlights on whenever the cat is out of the shed; the pool and beam show up as it gets dark.
+      const lights = this.catLights[i], out = cat.state !== 'parked';
+      lights.lamps.material = out ? this.lampOn : this.lampOff;
+      lights.pool.visible = out && this.glow > 0.02;
+      lights.beam.visible = out && this.glow > 0.3;
       const run = cat.winched ? game.runById(cat.runId) : undefined;
       if (run) {
         // Winch cable from the anchor at the top of the run down to the cat.
@@ -877,6 +917,8 @@ export class World {
     }
     this.terrainMat.emissiveIntensity = this.glow * 0.95;
     this.guestMat.emissiveIntensity = this.glow * 0.55;
+    this.poolMat.opacity = 0.2 + this.glow * 0.65;
+    this.beamMat.opacity = this.glow * 0.16;
 
     if (Math.abs(game.hour - this.lastHour) > 0.02) this.setDaylight(game.hour);
     // Haze starts behind whatever the camera is looking at, however far out it is zoomed.
@@ -1136,9 +1178,84 @@ export class World {
 
 /** A low, faceted dome: one mogul. Unit size, scaled per bump. */
 function mogulGeometry(): THREE.BufferGeometry {
-  const g = new THREE.SphereGeometry(1, 6, 2, 0, Math.PI * 2, 0, Math.PI / 2).toNonIndexed();
+  // A low-poly heightfield of the mogul profile over its unit footprint: +Z is downhill.
+  const NA = 12, NB = 8;
+  const pos: number[] = [], col: number[] = [];
+  const loose = new THREE.Color(0xf7faff), ice = new THREE.Color(0xc4d2e8), c = new THREE.Color();
+  const vert = (i: number, j: number) => {
+    const a = -1 + (2 * i) / NA, b = -1 + (2 * j) / NB;
+    return [b, mogulProfile(a, b), a] as const;
+  };
+  for (let i = 0; i < NA; i++) {
+    for (let j = 0; j < NB; j++) {
+      const p00 = vert(i, j), p10 = vert(i + 1, j), p01 = vert(i, j + 1), p11 = vert(i + 1, j + 1);
+      for (const tri of [[p00, p11, p01], [p00, p10, p11]]) {
+        // Past the crest the face drops away downhill: that is the scraped, icy side.
+        const a = (tri[0][2] + tri[1][2] + tri[2][2]) / 3, y = (tri[0][1] + tri[1][1] + tri[2][1]) / 3;
+        c.copy(loose).lerp(ice, a > 0.45 ? 0.8 : y < 0.12 ? 0.3 : 0);
+        for (const v of tri) {
+          pos.push(v[0], v[1], v[2]);
+          col.push(c.r, c.g, c.b);
+        }
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.computeVertexNormals();
   return g;
 }
 
 export const BUILDING_KEYS = Object.keys(BUILDING_TYPES);
+
+/** Two boxes as one geometry (non-indexed, so they can share a draw call). */
+function mergeBoxes(boxes: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const parts = boxes.map((b) => b.toNonIndexed());
+  const n = parts.reduce((sum, b) => sum + b.getAttribute('position').count, 0);
+  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3);
+  let o = 0;
+  for (const b of parts) {
+    pos.set(b.getAttribute('position').array as Float32Array, o);
+    nor.set(b.getAttribute('normal').array as Float32Array, o);
+    o += b.getAttribute('position').count * 3;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  return g;
+}
+
+/** A soft oval of light, brightest just ahead of the cat and fading out to nothing at every edge. */
+function headlightTexture(): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  // Drawn as a circle in a squashed frame so it fades to nothing at the sides and both ends.
+  // Canvas top is the end nearest the cat.
+  ctx.scale(1, 2);
+  const g = ctx.createRadialGradient(32, 22, 2, 32, 28, 30);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.5, 'rgba(255,255,255,0.5)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** Alpha along a light beam: strong at the lamp (the cone's apex), gone by the far end. */
+function beamFade(): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = 4;
+  c.height = 64;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createLinearGradient(0, 0, 0, 64);
+  g.addColorStop(0, '#fff');
+  g.addColorStop(1, '#000');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 4, 64);
+  return new THREE.CanvasTexture(c);
+}

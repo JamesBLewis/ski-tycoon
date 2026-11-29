@@ -21,6 +21,19 @@ export interface Thought {
 const BASE_SPEED = [8.5, 13, 18, 23];
 const WAVELENGTH = [34, 42, 52, 62];
 const AMPLITUDE = [0.78, 0.66, 0.55, 0.46];
+/**
+ * In a mogul field, by skill: how much it slows a guest, how often it throws them, and how fast
+ * it tires their legs. Beginners side-slip and traverse; intermediates check their speed on the
+ * tops of the bumps; good skiers take the zipper line down the troughs, absorbing every bump.
+ */
+const BUMP_SLOW = [0.5, 0.3, 0.12, 0.05];
+const BUMP_FALL = [0.03, 0.016, 0.006, 0.003];
+const BUMP_TIRE = [0.06, 0.045, 0.025, 0.015];
+/** How much a run's moguls take over how guests ski it: 0 on a smooth run, 1 in a full field. */
+export const bumpMode = (bumpiness: number) => {
+  const t = Math.min(1, Math.max(0, (bumpiness - 0.25) / 0.3));
+  return t * t * (3 - 2 * t);
+};
 const SKILL_MIX = [0.34, 0.36, 0.2, 0.1];
 const WALK_SPEED = 5.6;
 const GLIDE_SPEED = 7.5;
@@ -623,7 +636,8 @@ export class SkierSystem {
     let target = BASE_SPEED[sk.skill] * clamp(0.55 + tmpSample.slope / 24, 0.42, 1.5);
     if (over > 0) target *= 0.62;
     if (sk.boarder) target *= 0.94;
-    if (run.condition < 45) target *= 0.86; // moguls slow everyone down
+    const bumpy = bumpMode(run.bumpiness);
+    target *= 1 - bumpy * BUMP_SLOW[sk.skill]; // moguls slow everyone down, beginners most
 
     // Look ahead: steer around anyone close in front, and ease off rather than run into them.
     sk.bias += (sk.lane - sk.bias) * Math.min(1, dt * 0.2);
@@ -651,11 +665,14 @@ export class SkierSystem {
     sk.skiedOnRun += ds;
     sk.phase += (ds * TAU) / WAVELENGTH[sk.skill];
     if (over > 0) sk.energy = Math.max(0, sk.energy - dt * over * 0.3);
-    // Every turn scrapes a little snow off the run (faster where the cover is thin).
-    if (run.wear(ds, run.depth < THIN_COVER ? 1.6 : 1)) game.runWentRough(run);
+    if (bumpy > 0) sk.energy = Math.max(0, sk.energy - dt * bumpy * BUMP_TIRE[sk.skill]);
+    // Every turn scrapes a little snow off the run (faster where the cover is thin) and drops it
+    // on the bump below; fresh snow piles up quicker.
+    const soft = 1 + 0.5 * Math.min(1, game.weather.fresh / 10);
+    if (run.wear(ds, run.depth < THIN_COVER ? 1.6 : 1, sk.s, sk.off, soft)) game.runWentRough(run);
 
-    // Chopped-up snow catches out anyone skiing at the limit of their ability.
-    const choppy = run.condition < 40 && over >= 0 ? 0.012 : 0;
+    // Moguls catch out anyone skiing at the limit of their ability.
+    const choppy = bumpy * BUMP_FALL[sk.skill] * (over >= 0 ? 1 : 0.5);
     if (game.rng.next() < dt * (0.035 * Math.max(0, over) + choppy)) {
       this.fall(sk, run, 0.05 + 0.05 * Math.max(0, over) + (run.rough ? 0.04 : 0));
       if (sk.state === St.Fallen) this.think(sk, `I wiped out on ${run.name}`, -1);
@@ -761,7 +778,26 @@ export class SkierSystem {
   private place(sk: Skier, run: import('./runs').Run, dt: number) {
     run.at(Math.min(sk.s, run.length), tmpSample);
     const half = run.width * 0.5 - 2.2;
-    const off = clamp(sk.bias + AMPLITUDE[sk.skill] * Math.sin(sk.phase), -0.95, 0.95) * half;
+    let off = clamp(sk.bias + AMPLITUDE[sk.skill] * Math.sin(sk.phase), -0.95, 0.95) * half;
+    const bumpy = bumpMode(run.bumpiness);
+    let lean = Math.cos(sk.phase) * 0.38;
+    if (bumpy > 0) {
+      // In a mogul field the bumps choose the line.
+      let line: number;
+      if (sk.skill === 0) {
+        // Beginners: long, slow traverses across the field, side-slipping in between.
+        line = clamp(sk.bias + 0.85 * Math.sin(sk.phase * 0.45), -0.95, 0.95) * half;
+      } else {
+        // Intermediates turn on the tops to check their speed; good skiers zip down the troughs.
+        const tops = sk.skill === 1;
+        const f = run.moguls;
+        line = clamp(f.lineAt(sk.s, f.laneNear(sk.bias * half, tops), tops), -half, half);
+        lean = lean + (Math.sin(Math.PI * f.rowPhase(sk.s)) * 0.38 - lean) * bumpy;
+      }
+      off += (line - off) * bumpy;
+      // Ease across rather than jump when they pick a different line.
+      off = sk.off + (off - sk.off) * Math.min(1, dt * 6);
+    }
     const nx = -tmpSample.tz, nz = tmpSample.tx;
     const x = tmpSample.x + nx * off, z = tmpSample.z + nz * off;
     const dx = x - sk.x, dz = z - sk.z;
@@ -772,12 +808,12 @@ export class SkierSystem {
       while (dh < -Math.PI) dh += TAU;
       sk.heading += dh * Math.min(1, dt * 12);
     }
-    sk.lean = Math.cos(sk.phase) * 0.38;
+    sk.lean = lean;
     sk.off = off;
     sk.x = x;
     sk.z = z;
-    // On a bumped-up run guests bounce over the moguls.
-    const bumps = run.condition < 80 ? Math.max(0, Math.sin(sk.s * 1.12 + sk.id)) * 0.42 * (1 - run.condition / 80) : 0;
+    // Over the moguls: up the faces and down into the troughs, exactly where the bumps are.
+    const bumps = run.moguls.heightAt(Math.min(sk.s, run.length), off);
     // In a park: a parabola off a kicker, or a short hop onto a rail or box.
     const lift = sk.air < 0 ? 0 : sk.airKind === 'kicker' ? 4.6 * 4 * sk.air * (1 - sk.air) + 1.2 * (1 - sk.air) : 1.9;
     if (sk.air >= 0) sk.lean = 0;
@@ -935,12 +971,12 @@ export class SkierSystem {
         if (lift && lift.accepting && appeal && top && safe[top.id] < Infinity) w = (1.3 * appeal[sk.skill]) / (1 + (lift.estWait / 20) ** 2);
       } else if (safe[to.id] < Infinity && !e.dark) {
         if (e.kind === 'ski') {
-          w = PREF[sk.skill][e.diff] * (sk.runId === e.runId ? 4 : 1) * this.parkPull(sk, e.runId);
+          w = PREF[sk.skill][e.diff] * (sk.runId === e.runId ? 4 : 1) * this.parkPull(sk, e.runId) * this.bumpPull(sk, e.runId);
           if (!sk.runsSkied.has(e.runId)) w *= 1.5;
         } else if (to.kind === 'run') {
           const next = to.out.find((o) => o.kind === 'ski');
           if (next && !next.dark && safe[next.to] < Infinity) {
-            w = PREF[sk.skill][next.diff] * 0.85 * this.parkPull(sk, next.runId);
+            w = PREF[sk.skill][next.diff] * 0.85 * this.parkPull(sk, next.runId) * this.bumpPull(sk, next.runId);
             const times = sk.runsSkied.get(next.runId) ?? 0;
             w *= times === 0 ? 1.6 : Math.max(0.45, 1 - times * 0.12);
           }
@@ -981,6 +1017,13 @@ export class SkierSystem {
   }
 
   /** Park rats seek out terrain parks; everyone else would rather avoid them. */
+  /** Good skiers seek out a mogul field; everyone else would rather not. */
+  private bumpPull(sk: Skier, runId: number): number {
+    const run = this.game.runById(runId);
+    const m = run ? bumpMode(run.bumpiness) : 0;
+    return m ? 1 + m * [-0.7, -0.45, 0.3, 0.9][sk.skill] : 1;
+  }
+
   private parkPull(sk: Skier, runId: number): number {
     const run = this.game.runById(runId);
     if (!run || !run.park) return 1;
@@ -1099,13 +1142,17 @@ export class SkierSystem {
       // Only a run a snowcat has been over has corduroy; a new one is just smooth snow.
       const cord = run.groomed >= run.groomLanes * 0.5;
       if (game.rng.chance(0.12)) this.think(sk, cord ? `Fresh corduroy on ${run.name}!` : `Lovely smooth snow on ${run.name}`, 1);
-    } else if (run.condition < 45) {
-      const worn = 1 - run.condition / 45;
-      if (sk.skill >= 2 && run.difficulty >= 2) {
+    } else if (run.condition < 45 || bumpMode(run.bumpiness) > 0.5) {
+      const worn = Math.max(0, 1 - run.condition / 45);
+      if (sk.skill === 3 || (sk.skill === 2 && run.difficulty >= 2)) {
+        // Good skiers come looking for a mogul field.
+        if (sk.skill === 3) this.joy(sk, 1.5 * bumpMode(run.bumpiness));
         if (game.rng.chance(0.15)) this.think(sk, `Great bumps on ${run.name}`, 1);
       } else {
         this.joy(sk, -4.5 * worn);
-        if (worn > 0.3) this.think(sk, `${run.name} is chopped up and icy`, -1);
+        if (worn > 0.3 || game.rng.chance(0.3)) {
+          this.think(sk, sk.skill === 0 ? `${run.name} is all moguls: I side-slipped most of it` : `The moguls on ${run.name} are killing my legs`, -1);
+        }
       }
     }
     const density = (run.skiers / (run.length * run.width)) * 1000;

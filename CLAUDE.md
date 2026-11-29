@@ -87,6 +87,16 @@ go through `joy()` and are explained with `think()`, which feeds the Guests pane
 A guest's day: `Traffic` delivers them by bus or car, `spawn(lotId, delay)` creates them, they queue at a ticket desk
 (`Tickets`), then walk to their base node. Guests are not saved.
 
+### Snow: corduroy and moguls
+
+`Run.condition` (0..100) is the run's overall snow quality and drives balance. Two records sit beside it.
+`Run.groomed` counts the snowcat passes that carry corduroy, in the fixed order the cats drive (see `groomedSpan`).
+`Run.moguls` (`sim/moguls.ts`) is a checkerboard of bump sites, spaced by skier speed. Snow scraped in each skier's turn
+is deposited on the sites below it, so the field's mean height (`run.bumpiness`) tracks the condition while the bumps
+form where people ski. Snowcats flatten the sites they pass over, including on any run they cross. `mogulProfile` is
+the lopsided bump shape, shared by the mesh and by `heightAt`, which guests ride over. In a field, guests ski by skill
+(`bumpMode` in `sim/skiers.ts`): experts follow the troughs, intermediates turn on the tops, beginners traverse.
+
 ### Opening up each morning
 
 A lift is `accepting` only if it is switched on, inside its hours, not broken, not on wind hold, and staffed. Staffing
