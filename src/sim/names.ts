@@ -7,10 +7,11 @@ const RUN_NAMES: string[][] = [
   ['The Widow', 'Last Rites', 'Vertigo', 'Goat Only', 'Elevator Shaft', 'No Refunds', 'The Cheese Grater', 'Regret', 'Edge of Reason', 'Abyss', 'Point of No Return', 'Jawbreaker'],
 ];
 const LIFT_NAMES = ['Summit', 'Pinecrest', 'Larkspur', 'Eagle', 'Timberline', 'Sunrise', 'Marmot', 'Northstar', 'Bluebird', 'Foxglove', 'Cornice', 'Silver Fir', 'Alpenglow', 'Ptarmigan', 'Juniper', 'Ridgeline', 'Stargazer', 'Snowbowl'];
-const LIFT_SUFFIX: Record<string, string> = { tbar: 'T-Bar', double: 'Double', quad: 'Express', gondola: 'Gondola' };
+const LIFT_SUFFIX: Record<string, string> = { carpet: 'Carpet', rope: 'Rope Tow', tbar: 'T-Bar', double: 'Double', quad: 'Express', gondola: 'Gondola' };
 const BUILDING_NAMES: Record<string, string[]> = {
   lodge: ['The Hearth', 'Timber Lodge', 'Fireside Lodge', 'The Antler', 'Snowline Lodge', 'The Larder', 'Elk Horn Lodge'],
   hut: ['Cocoa Corner', 'The Warm Mitten', 'Marshmallow Hut', 'Sip & Ski', 'The Thermos', 'Mug Shot', 'Fondue Stop'],
+  cafe: ['The Top Shot', 'Cloud Café', 'Bean There', 'High Grounds', 'The Daily Grind', 'Latte Altitude', 'Peak Roast', 'Flat White Out'],
   lookout: ['Eagle Eye', 'Top of the World', 'Panorama Deck', 'Cloud Deck', 'The Perch', 'Vista Point'],
 };
 const FIRST = ['Mia', 'Leo', 'Ava', 'Noah', 'Zoe', 'Finn', 'Ivy', 'Kai', 'Ruby', 'Max', 'Nora', 'Eli', 'Lena', 'Hugo', 'Tess', 'Owen', 'Maya', 'Jack', 'Elsa', 'Sam', 'Aria', 'Theo', 'Cleo', 'Luca', 'Anya', 'Ben', 'Freya', 'Otto', 'Wren', 'Milo', 'Sana', 'Raj', 'Yuki', 'Omar', 'Lucia', 'Dev', 'Ines', 'Tomas', 'Priya', 'Jonas', 'Keiko', 'Mateo', 'Sofia', 'Arlo', 'Greta', 'Niko', 'Hana', 'Felix'];

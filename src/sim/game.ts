@@ -7,7 +7,7 @@ import { Terrain } from '../world/terrain';
 import { Building, BUILDING_TYPES, planBuilding, type BuildingData } from './buildings';
 import { DEPOT, Groomers } from './groomers';
 import { ResortGraph } from './graph';
-import { Lift, LIFT_CLOSE_RANGE, LIFT_COLORS, LIFT_OPEN_RANGE, LIFT_TYPES, planLift, type LiftData } from './lifts';
+import { Lift, LIFT_CLOSE_RANGE, LIFT_COLORS, LIFT_OPEN_RANGE, LIFT_TYPES, LIFT_UPGRADES, planLift, type LiftData, type LiftUpgrade } from './lifts';
 import { buildingName, liftName, runName } from './names';
 import { Patrol } from './patrol';
 import { MADE_SNOW_MAX, PARK_COST, Run, SNOWMAKING_RATE, WINCH_COST, planRun, runCost, type RunData, type RunUpgrade } from './runs';
@@ -72,7 +72,7 @@ const GROOMING_SPEEDUP = 3;
 export const DUSK = 18.4;
 export const DAWN = 7;
 /** Chance per running game hour that a lift breaks down, before mechanics. */
-const BREAKDOWN_RATE: Record<string, number> = { tbar: 0.012, double: 0.022, quad: 0.02, gondola: 0.026 };
+const BREAKDOWN_RATE: Record<string, number> = { carpet: 0.006, rope: 0.01, tbar: 0.012, double: 0.022, quad: 0.02, gondola: 0.026 };
 /** What an outside contractor charges when there are no mechanics on staff. */
 const CALLOUT_FEE = 1200;
 /** Guests stop relying on a lift this many hours before it shuts. */
@@ -278,7 +278,7 @@ export class Game {
     const storm = this.weather.storming(h);
     for (const l of this.lifts) {
       // A storm shuts chairs and gondolas whose top station is high and exposed.
-      const hold = storm && !l.type.surface && l.topAltitude > 0.5;
+      const hold = storm && l.topAltitude > l.windLimit;
       if (hold && !l.windHold && l.open) this.toast(`${l.name} is on wind hold until the storm eases`, 'bad');
       l.windHold = hold;
       const accepting = l.open && !l.broken && !hold && h >= l.openHour && h < l.closeHour;
@@ -652,7 +652,53 @@ export class Game {
     return { ok: true, reason: '', item: run };
   }
 
-  addBuilding(typeKey: string, x: number, z: number, rot: number, opts: { free?: boolean; data?: BuildingData } = {}): BuildResult<Building> {
+  /** How comfortable a ride on this lift is in the current weather, 0 to 100. */
+  liftComfort(lift: Lift): number {
+    const h = this.hour;
+    return lift.comfort(this.weather.tempAt(h), this.weather.rate(h) > 0, this.weather.storming(h));
+  }
+
+  /** Bolt an upgrade on to a lift. Upgrades are permanent. */
+  setLiftUpgrade(id: number, key: LiftUpgrade): BuildResult<Lift> {
+    const lift = this.liftById(id);
+    const def = LIFT_UPGRADES[key];
+    if (!lift || !def) return { ok: false, reason: 'No such lift' };
+    if (lift.has(key)) return { ok: false, reason: 'Already fitted' };
+    if (!def.fits(lift.type)) return { ok: false, reason: `Not available on a ${lift.type.name}` };
+    const cost = def.cost(lift);
+    if (cost > this.money) return this.refuse(`Not enough money ($${cost.toLocaleString()} needed)`);
+    if (key === 'cafe') {
+      // Find room beside the top station, clear of the unloading area and of any run.
+      let built = false;
+      const spots: number[][] = [];
+      for (const out of [17, 27, 38]) for (const along of [2, -10, 12, -24]) spots.push([out, along], [-out, along]);
+      for (const [out, along] of spots) {
+        const off = Math.sign(out) * (lift.gauge * 0.5 + Math.abs(out));
+        const x = lift.b.x - lift.dirZ * off + lift.dirX * along, z = lift.b.z + lift.dirX * off + lift.dirZ * along;
+        if (this.runs.some((r) => r.nearest(x, z).dist < r.width * 0.5 + 7)) continue;
+        const rot = Math.atan2(lift.b.x - x, lift.b.z - z);
+        const res = this.addBuilding('cafe', x, z, rot, { free: true, liftId: lift.id });
+        if (res.ok) {
+          built = true;
+          break;
+        }
+      }
+      if (!built) return this.refuse('There is no room for a café beside the top station');
+    }
+    this.spend(cost, 'construction');
+    lift.upgrades.add(key);
+    lift.version++;
+    this.toast(`${lift.name}: ${def.name(lift.type).toLowerCase()} fitted`, 'good');
+    this.changed();
+    return { ok: true, reason: '', item: lift };
+  }
+
+  private refuse<T>(reason: string): BuildResult<T> {
+    this.toast(reason, 'bad');
+    return { ok: false, reason };
+  }
+
+  addBuilding(typeKey: string, x: number, z: number, rot: number, opts: { free?: boolean; data?: BuildingData; liftId?: number } = {}): BuildResult<Building> {
     const type = BUILDING_TYPES[typeKey];
     const site = planBuilding(type, x, z, this.terrain);
     if (!site.valid) return { ok: false, reason: site.reason };
@@ -665,6 +711,7 @@ export class Game {
     if (!opts.free && type.cost > this.money) return { ok: false, reason: `Not enough money ($${type.cost.toLocaleString()} needed)` };
     const data: BuildingData = opts.data ?? {
       id: this.nextId++, type: typeKey, name: buildingName(typeKey, this.takenNames(), this.rng), x, z, rot, price: type.price, open: true,
+      liftId: opts.liftId,
     };
     const b = new Building(data, type, this.terrain);
     this.forest.clearCircle(x, z, type.radius + 5);
@@ -685,6 +732,7 @@ export class Game {
       }
     }
     this.lifts = this.lifts.filter((l) => l !== lift);
+    this.buildings = this.buildings.filter((b) => b.liftId !== id);
     this.earn(Math.round(lift.plan.cost * REFUND), 'construction');
     this.changed();
   }
@@ -701,6 +749,11 @@ export class Game {
     const b = this.buildingById(id);
     if (!b) return;
     this.buildings = this.buildings.filter((o) => o !== b);
+    const owner = this.liftById(b.liftId);
+    if (owner) {
+      owner.upgrades.delete('cafe');
+      owner.version++;
+    }
     this.earn(Math.round(b.type.cost * REFUND), 'construction');
     this.changed();
   }

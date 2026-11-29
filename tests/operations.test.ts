@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildDemo, DEMO_SEED } from '../src/sim/demo';
 import { Game } from '../src/sim/game';
+import { LIFT_TYPES, LIFT_UPGRADES } from '../src/sim/lifts';
 import { St } from '../src/sim/skiers';
 
 const until = (game: Game, hour: number, day = game.day) => {
@@ -115,5 +116,72 @@ describe('snow and grooming', () => {
     expect(green.condition).toBeGreaterThan(95);
     expect(green.rating).toBe(0);
     expect(game.issues.some((i) => i.id === green.id)).toBe(false);
+  });
+});
+
+describe('lift upgrades', () => {
+  it('makes a chair carry more, run faster, ride storms out and feel better', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    game.money = 1e6;
+    const quad = game.lifts.filter((l) => l.type.key === 'quad').sort((a, b) => b.topAltitude - a.topAltitude)[0];
+    const before = { cap: quad.capacityPerHour, ride: quad.rideTime, cost: quad.runCost, fine: quad.comfort(-2), storm: quad.comfort(-12, true, true) };
+    expect(before.storm).toBeLessThan(before.fine - 20);
+    expect(quad.topAltitude).toBeGreaterThan(quad.windLimit);
+
+    const cash = game.money;
+    expect(game.setLiftUpgrade(quad.id, 'seats').ok).toBe(true);
+    expect(game.money).toBe(cash - LIFT_UPGRADES.seats.cost(quad));
+    expect(quad.seats).toBe(6);
+    expect(game.setLiftUpgrade(quad.id, 'seats').ok).toBe(false);
+    expect(game.setLiftUpgrade(quad.id, 'tunnel').ok).toBe(false);
+    for (const u of ['detachable', 'bubble', 'footrests', 'loader'] as const) expect(game.setLiftUpgrade(quad.id, u).ok).toBe(true);
+    expect(quad.capacityPerHour).toBeGreaterThan(before.cap * 2);
+    expect(quad.rideTime).toBeLessThan(before.ride * 0.6);
+    expect(quad.runCost).toBeGreaterThan(before.cost);
+    expect(quad.comfort(-2)).toBeGreaterThan(before.fine + 25);
+    // Under a bubble, the weather barely registers.
+    expect(quad.comfort(-2) - quad.comfort(-12, true, true)).toBeLessThan(8);
+    expect(quad.windLimit).toBeGreaterThan(0.8);
+
+    // Upgrades survive a save.
+    const again = Game.fromSave(JSON.parse(JSON.stringify(game.toSave())));
+    const same = again.liftById(quad.id)!;
+    expect([...same.upgrades].sort()).toEqual([...quad.upgrades].sort());
+    expect(same.seats).toBe(6);
+  });
+
+  it('builds a summit cafe that belongs to its lift', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    game.money = 1e6;
+    const lift = game.lifts.find((l) => l.type.key === 'quad')!;
+    const count = game.buildings.length;
+    expect(game.setLiftUpgrade(lift.id, 'cafe').ok).toBe(true);
+    const cafe = game.buildings.find((b) => b.liftId === lift.id)!;
+    expect(cafe.type.key).toBe('cafe');
+    expect(Math.hypot(cafe.x - lift.b.x, cafe.z - lift.b.z)).toBeLessThan(50);
+    game.removeBuilding(cafe.id);
+    expect(lift.has('cafe')).toBe(false);
+    expect(game.setLiftUpgrade(lift.id, 'cafe').ok).toBe(true);
+    game.removeLift(lift.id);
+    expect(game.buildings.length).toBe(count);
+  });
+
+  it('gives beginners a magic carpet and a nursery slope', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    const carpet = game.lifts.find((l) => l.type.key === 'carpet')!;
+    expect(carpet).toBeTruthy();
+    expect(carpet.plan.grade).toBeLessThan(LIFT_TYPES.carpet.maxSlope);
+    // The belt hugs the snow rather than hanging from towers.
+    for (const s of carpet.plan.supports) expect(s.top - s.ground).toBeLessThan(0.5);
+    expect(game.setLiftUpgrade(carpet.id, 'bubble').ok).toBe(false);
+    game.money = 1e6;
+    expect(game.setLiftUpgrade(carpet.id, 'tunnel').ok).toBe(true);
+    expect(carpet.shelter).toBe(1);
+    until(game, 13);
+    expect(carpet.ridersToday).toBeGreaterThan(10);
+    expect(game.issues.filter((i) => i.kind === 'lift' && i.id === carpet.id)).toEqual([]);
   });
 });

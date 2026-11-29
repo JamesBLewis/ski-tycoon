@@ -964,7 +964,7 @@ export class SkierSystem {
       }
       lift.running = hasRiders || (lift.open && !lift.windHold && (lift.accepting || lift.queue.length > 0));
       if (!lift.running) continue;
-      const du = type.speed * dt;
+      const du = lift.speed * dt;
       const sideX = -lift.dirZ, sideZ = lift.dirX;
       for (let ci = 0; ci < lift.carriers.length; ci++) {
         const c = lift.carriers[ci];
@@ -973,8 +973,14 @@ export class SkierSystem {
         if (prev < L && c.u >= L && c.riders.length) {
           // Top station: everybody off.
           const top = game.graph.topOf(lift.id);
+          const comfort = game.liftComfort(lift);
           for (const id of c.riders) {
             const sk = this.pool[id];
+            // The ride itself is part of the day: a warm bubble lifts the mood, a frozen T-bar does not.
+            this.joy(sk, (comfort - 50) / 20);
+            if (type.key === 'rope') sk.energy = Math.max(0, sk.energy - 3);
+            if (comfort < 28 && game.rng.next() < 0.3) this.think(sk, lift.shelter < 0.5 && game.weather.tempAt(game.hour) < -6 ? `I froze on ${lift.name}` : `${lift.name} is hard work`, -1);
+            else if (comfort > 80 && game.rng.next() < 0.12) this.think(sk, `${lift.name} is such a comfy ride`, 1);
             lift.exitPoint(tmpV);
             sk.x = tmpV.x + game.rng.range(-2.5, 2.5);
             sk.z = tmpV.z + game.rng.range(-2.5, 2.5);
@@ -992,7 +998,7 @@ export class SkierSystem {
         if (c.u >= 2 * L) {
           c.u -= 2 * L;
           if (lift.open) {
-            const n = Math.min(type.seats, lift.queue.length);
+            const n = Math.min(lift.seats, lift.queue.length);
             for (let k = 0; k < n; k++) {
               const sk = this.pool[lift.queue.shift()!];
               sk.state = St.Ride;
@@ -1014,7 +1020,7 @@ export class SkierSystem {
             const off = (k - (n - 1) / 2) * (type.surface ? 1.5 : 1.15);
             sk.x = tmpP.x + sideX * off;
             sk.z = tmpP.z + sideZ * off;
-            sk.y = type.surface ? game.terrain.heightAt(sk.x, sk.z) : tmpP.y - type.hang - 0.8;
+            sk.y = type.surface ? game.terrain.heightAt(sk.x, sk.z) + (type.key === 'carpet' ? 0.3 : 0) : tmpP.y - type.hang - 0.8;
             sk.heading = Math.atan2(lift.dirX, lift.dirZ);
             sk.lean = 0;
           }

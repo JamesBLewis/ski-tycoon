@@ -76,7 +76,7 @@ export class World {
   private skyTex: THREE.CanvasTexture;
   private structMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
   private glowMat = new THREE.MeshBasicMaterial({ color: 0x33415a });
-  private liftViews = new Map<number, { lift: Lift; group: THREE.Group; carriers: THREE.InstancedMesh }>();
+  private liftViews = new Map<number, { lift: Lift; group: THREE.Group; carriers: THREE.InstancedMesh; version: number }>();
   private structures = new THREE.Group();
   private treeMeshes: THREE.InstancedMesh[] = [];
   private treeSlot!: Int32Array;
@@ -384,7 +384,7 @@ export class World {
     const game = this.game;
     // Lifts: only rebuild the ones that are new or gone.
     for (const [id, view] of this.liftViews) {
-      if (!game.lifts.includes(view.lift)) {
+      if (!game.lifts.includes(view.lift) || view.version !== view.lift.version) {
         this.disposeGroup(view.group);
         this.liftViews.delete(id);
       }
@@ -396,7 +396,7 @@ export class World {
       carriers.frustumCulled = false;
       carriers.castShadow = true;
       group.add(carriers);
-      this.liftViews.set(lift.id, { lift, group, carriers });
+      this.liftViews.set(lift.id, { lift, group, carriers, version: lift.version });
     }
 
     // Buildings are few and cheap: rebuild them all.
@@ -565,7 +565,8 @@ export class World {
         lift.cablePoint(u, p);
         d.position.set(p.x, p.y, p.z);
         d.rotation.set(0, u <= lift.L ? yaw : yaw + Math.PI, 0);
-        d.scale.set(1, 1, 1);
+        // A magic carpet's belt returns underneath, out of sight.
+        d.scale.setScalar(lift.type.key === 'carpet' && u > lift.L ? 0 : 1);
         d.updateMatrix();
         carriers.setMatrixAt(i, d.matrix);
       }

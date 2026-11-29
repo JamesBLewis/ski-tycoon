@@ -2,7 +2,7 @@ import { DIFF_NAMES, M_PER_UNIT, SKILL_NAMES } from '../config';
 import { BUILDING_ORDER, BUILDING_TYPES } from '../sim/buildings';
 import type { Game } from '../sim/game';
 import { GOALS } from '../sim/game';
-import { LIFT_ORDER, LIFT_TYPES } from '../sim/lifts';
+import { LIFT_ORDER, LIFT_TYPES, LIFT_UPGRADE_ORDER, LIFT_UPGRADES } from '../sim/lifts';
 import { runCost } from '../sim/runs';
 import { St, type Skier } from '../sim/skiers';
 import { STAFF_MAX, WAGES, type StaffRole } from '../sim/game';
@@ -349,8 +349,34 @@ export class UI {
             h('button', { title: 'Earlier', onclick: () => set(get() - 1) }, '−'), val,
             h('button', { title: 'Later', onclick: () => set(get() + 1) }, '+'));
         };
+        const comfortBar = h('i'), comfortVal = h('span.num'), comfortText = h('div.hint');
+        this.panelLive.push(() => {
+          const c = g.liftComfort(l);
+          comfortBar.style.width = `${c}%`;
+          comfortBar.className = c > 60 ? '' : c > 35 ? 'mid' : 'low';
+          comfortVal.textContent = String(c);
+          const exposed = l.shelter < 0.5 && c < l.comfort() - 6;
+          comfortText.textContent = exposed ? 'Riders are out in the cold. Bubbles would shelter them.'
+            : c > 75 ? 'A ride guests look forward to.'
+              : c > 45 ? 'A decent ride up.'
+                : l.type.family === 'surface' ? 'Hard work: guests put up with it for a short hop.' : 'A long, bare ride. Upgrades would help.';
+        });
+        const upgrades = LIFT_UPGRADE_ORDER.filter((k) => LIFT_UPGRADES[k].fits(l.type)).map((k) => {
+          const def = LIFT_UPGRADES[k];
+          const btn = h('button.upgrade', { onclick: () => g.setLiftUpgrade(l.id, k) }) as HTMLButtonElement;
+          const tag = h('em');
+          btn.append(h('b', def.name(l.type)), tag, h('span', def.blurb));
+          this.panelLive.push(() => {
+            btn.classList.toggle('on', l.has(k));
+            tag.textContent = l.has(k) ? 'Fitted' : $(def.cost(l));
+          });
+          return btn;
+        });
         body.append(head(nameInput(l.name, (v) => (l.name = v)), status),
           ...issues('lift', l.id),
+          h('div.gauge', h('span', 'Comfort'), h('div.bar', comfortBar), comfortVal),
+          comfortText,
+          ...(upgrades.length ? [h('h3', 'Upgrades'), ...upgrades] : []),
           h('h3', 'Operating hours'),
           stepper('Opens', () => l.openHour, (v) => g.setLiftHours(l.id, v, l.closeHour)),
           stepper('Closes', () => l.closeHour, (v) => g.setLiftHours(l.id, l.openHour, v)),
@@ -368,7 +394,9 @@ export class UI {
             ['Length', () => metres(l.L)],
             ['Vertical rise', () => metres(l.plan.rise)],
             ['Ride time', () => `${Math.round(l.rideTime)} s`],
+            ['Seats per carrier', () => `${l.seats}`],
             ['Capacity', () => `${l.capacityPerHour} guests/hr`],
+            ['Stops for wind', () => (l.type.surface ? 'Never' : l.topAltitude > l.windLimit ? 'In any storm' : 'Rides storms out')],
           ]),
           h('div.rowbtns', toggle,
             h('button.btn.light.small', { onclick: () => this.rig.focusOn((l.a.x + l.b.x) / 2, (l.a.z + l.b.z) / 2, Math.max(260, l.L * 1.5)) }, 'Show'),

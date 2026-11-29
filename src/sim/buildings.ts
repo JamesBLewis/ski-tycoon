@@ -34,12 +34,16 @@ export const BUILDING_TYPES: Record<string, BuildingType> = {
     key: 'hut', name: 'Cocoa Hut', blurb: 'A small snack stop. Put one up the mountain.',
     cost: 4500, upkeep: 10, capacity: 7, stay: 4.5, price: 7, food: true, relief: 0.65, energy: 8, joy: 4, radius: 8, visit: true,
   },
+  cafe: {
+    key: 'cafe', name: 'Café', blurb: 'Coffee and cake. Quick, popular, and happiest next to a lift.',
+    cost: 7000, upkeep: 12, capacity: 10, stay: 4, price: 9, food: true, relief: 0.7, energy: 12, joy: 5, radius: 8, visit: true,
+  },
   lookout: {
     key: 'lookout', name: 'Lookout', blurb: 'A viewing deck. The higher it sits, the happier it makes guests.',
     cost: 3000, upkeep: 4, capacity: 10, stay: 3.5, price: 0, food: false, relief: 0, energy: 0, joy: 5, radius: 8, visit: true,
   },
 };
-export const BUILDING_ORDER = ['lodge', 'hut', 'lookout'];
+export const BUILDING_ORDER = ['lodge', 'cafe', 'hut', 'lookout'];
 
 export interface BuildingData {
   id: number;
@@ -50,6 +54,8 @@ export interface BuildingData {
   rot: number;
   price: number;
   open: boolean;
+  /** Set for a summit café that belongs to a lift. */
+  liftId?: number;
 }
 
 export class Building {
@@ -62,6 +68,7 @@ export class Building {
   rot: number;
   price: number;
   open: boolean;
+  liftId: number;
   occupants = 0;
   visitsToday = 0;
   visitsTotal = 0;
@@ -76,6 +83,7 @@ export class Building {
     this.rot = data.rot;
     this.price = data.price;
     this.open = data.open;
+    this.liftId = data.liftId ?? -1;
     this.y = siteHeight(terrain, this.x, this.z, type.radius);
   }
 
@@ -89,7 +97,7 @@ export class Building {
 
   toData(): BuildingData {
     const r = (v: number) => Math.round(v * 10) / 10;
-    return { id: this.id, type: this.type.key, name: this.name, x: r(this.x), z: r(this.z), rot: this.rot, price: this.price, open: this.open };
+    return { id: this.id, type: this.type.key, name: this.name, x: r(this.x), z: r(this.z), rot: this.rot, price: this.price, open: this.open, ...(this.liftId >= 0 ? { liftId: this.liftId } : {}) };
   }
 }
 

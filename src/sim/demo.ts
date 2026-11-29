@@ -38,6 +38,42 @@ function findBeginnerLift(game: Game): { a: Vec2; b: Vec2 } | null {
   return best;
 }
 
+/** A magic carpet and a nursery slope on the village apron, wherever there is a gentle, empty patch. */
+export function addNursery(game: Game): boolean {
+  const type = LIFT_TYPES.carpet;
+  let best: { a: Vec2; b: Vec2; rise: number } | null = null;
+  for (let ang = 0; ang < Math.PI * 2; ang += 0.2) {
+    for (const r of [96, 112, 128]) {
+      const a = { x: VILLAGE.x + Math.cos(ang) * r, z: VILLAGE.z + Math.sin(ang) * r };
+      for (let dir = 0; dir < Math.PI * 2; dir += 0.35) {
+        for (const len of [60, 80, 100]) {
+          const b = { x: a.x + Math.cos(dir) * len, z: a.z + Math.sin(dir) * len };
+          const mid = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+          const plan = planLift(type, a, b, game.terrain);
+          if (!plan.valid || (best && plan.rise <= best.rise)) continue;
+          if (game.lifts.some((l) => Math.hypot(l.a.x - mid.x, l.a.z - mid.z) < 70)) continue;
+          if (game.runs.some((run) => [a, b, mid].some((p) => run.nearest(p.x, p.z).dist < run.width * 0.5 + 34))) continue;
+          if (game.buildings.some((o) => Math.hypot(o.x - mid.x, o.z - mid.z) < 60)) continue;
+          best = { a, b, rise: plan.rise };
+        }
+      }
+    }
+  }
+  if (!best) return false;
+  const res = game.addLift('carpet', best.a, best.b, { free: true });
+  if (!res.ok || !res.item) return false;
+  const l = res.item;
+  const top = { x: l.b.x + l.dirX * 8, z: l.b.z + l.dirZ * 8 };
+  const foot = { x: l.a.x - l.dirX * 12, z: l.a.z - l.dirZ * 12 };
+  for (const side of [16, -16, 24, -24]) {
+    const off = (p: Vec2): Vec2 => ({ x: p.x - l.dirZ * side, z: p.z + l.dirX * side });
+    const pts = [top, off(top), off({ x: (l.a.x + l.b.x) / 2, z: (l.a.z + l.b.z) / 2 }), off(foot), foot];
+    if (planRun(pts, 20, game.terrain).valid && game.addRun(pts, 20, { free: true }).ok) return true;
+  }
+  game.removeLift(l.id);
+  return false;
+}
+
 /** Control points for a run that sweeps through `stops` in gentle S-turns. */
 export function sweep(stops: Vec2[], amp: number, waves: number): Vec2[] {
   const base = sampleSpline(stops, 62);
@@ -112,6 +148,7 @@ export function buildDemo(game: Game) {
     }
   }
   game.addBuilding('lodge', -34, 398, 0.5, { free: true });
+  addNursery(game);
   // A working crew: two snowcats, a mechanic and a patroller. The first steep run gets a winch
   // anchor so the cats can groom it; any other stays a bumps run.
   game.staff = { groomers: 2, mechanics: 1, patrol: 1 };
