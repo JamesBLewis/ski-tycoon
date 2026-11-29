@@ -254,9 +254,9 @@ export class Lift {
 
   /** Where the i-th person in the queue stands. */
   queueSlot(i: number, out: Vec2): Vec2 {
-    const w = Math.max(2, this.type.seats > 4 ? 4 : this.type.seats);
+    const w = 4;
     const row = Math.floor(i / w), col = i % w;
-    const back = 8 + row * 2.5;
+    const back = 8 + row * 2.6;
     const side = (col - (w - 1) / 2) * 2.1 + this.gauge * 0.5;
     out.x = this.a.x - this.dirX * back - this.dirZ * side;
     out.z = this.a.z - this.dirZ * back + this.dirX * side;

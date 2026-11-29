@@ -40,15 +40,13 @@ let session: Session | null = null;
 
 type StartKind = 'demo' | 'empty' | 'random' | 'continue';
 
-function makeGame(kind: StartKind): Game {
-  if (kind === 'continue') {
-    const save = readSave();
-    if (save) {
-      try {
-        return Game.fromSave(save);
-      } catch (err) {
-        console.warn('Could not load the saved resort', err);
-      }
+function makeGame(kind: StartKind, resume?: SaveData): Game {
+  const save = resume ?? (kind === 'continue' ? readSave() : null);
+  if (save) {
+    try {
+      return Game.fromSave(save);
+    } catch (err) {
+      console.warn('Could not load the saved resort', err);
     }
   }
   if (kind === 'random') return new Game(1 + Math.floor(Math.random() * 99999));
@@ -57,7 +55,10 @@ function makeGame(kind: StartKind): Game {
   return game;
 }
 
-function start(kind: StartKind) {
+/** True once the player has picked a resort (the mountain behind the title card doesn't count). */
+let playing = false;
+
+function start(kind: StartKind, resume?: SaveData) {
   if (session) {
     session.rig.dispose();
     session.world.renderer.dispose();
@@ -65,16 +66,20 @@ function start(kind: StartKind) {
   }
   const canvas = document.createElement('canvas');
   stage.appendChild(canvas);
-  const game = makeGame(kind);
+  const game = makeGame(kind, resume);
   const world = new World(canvas, game);
   const rig = new CameraRig(world.camera, canvas, game.terrain);
   const tools = new Tools(game, world, rig, canvas);
   const ui = new UI(uiRoot, game, world, rig, tools, {
     save: () => writeSave(game),
-    newGame: (k) => start(k),
+    newGame: (k) => {
+      playing = true;
+      start(k);
+    },
   });
   game.on('structures', () => world.syncStructures());
   game.on('dayEnd', () => writeSave(game));
+  game.on('structures', () => writeSave(game));
   session = { game, world, rig, tools, ui, canvas };
   (window as any).app = session;
   resize();
@@ -107,22 +112,55 @@ function frame(now: number) {
   last = now;
   if (session) {
     const { game, world, rig, ui } = session;
-    game.tick(dt);
-    rig.update(dt);
-    world.focus.copy(rig.target);
-    world.focusDist = rig.dist;
-    world.update();
-    ui.update(dt);
-    world.render();
+    try {
+      game.tick(dt);
+      rig.update(dt);
+      world.focus.copy(rig.target);
+      world.focusDist = rig.dist;
+      world.update();
+      ui.update(dt);
+      world.render();
+    } catch (err) {
+      // One bad frame should not freeze the whole game.
+      console.error(err);
+    }
   }
   requestAnimationFrame(frame);
 }
 
-// Show the mountain behind the title card straight away.
-start('empty');
-session!.game.speed = 0;
-const params = new URLSearchParams(location.search);
-const auto = params.get('start') as StartKind | null;
-if (auto) start(auto);
-else UI.start(uiRoot, !!readSave(), (kind) => start(kind));
-requestAnimationFrame(frame);
+// Some hosts can hot-swap a newer build of the page under the player. If this one does, hand it
+// the resort so the swap doesn't throw their work away. Entirely optional: absent elsewhere.
+const hot = (window as any).claude?.hot;
+try {
+  hot?.snapshot?.(() => (session && playing ? { save: session.game.toSave() } : {}));
+} catch {
+  /* no host hook */
+}
+
+let booted = false;
+function boot(data: { save?: SaveData } = {}) {
+  if (booted) return;
+  booted = true;
+  const choose = (kind: StartKind, resume?: SaveData) => {
+    playing = true;
+    start(kind, resume);
+  };
+  const auto = new URLSearchParams(location.search).get('start') as StartKind | null;
+  if (data?.save?.v === 1) choose('continue', data.save);
+  else if (auto) choose(auto);
+  else {
+    // Show the mountain behind the title card straight away.
+    start('empty');
+    session!.game.speed = 0;
+    session!.game.time = 10.5 * 60;
+    UI.start(uiRoot, !!readSave(), (kind) => choose(kind));
+  }
+  requestAnimationFrame(frame);
+}
+try {
+  if (hot?.ready) hot.ready(boot);
+  else boot(hot?.data ?? {});
+} catch {
+  boot();
+}
+setTimeout(() => boot(), 1500);

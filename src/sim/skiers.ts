@@ -583,7 +583,7 @@ export class SkierSystem {
         } else if (to.kind === 'liftBase') {
           const lift = game.liftById(to.liftId);
           const appeal = g.liftAppeal.get(to.liftId);
-          if (lift && lift.open && appeal) w = (1.3 * appeal[sk.skill]) / (1 + lift.estWait / 22);
+          if (lift && lift.open && appeal) w = (1.3 * appeal[sk.skill]) / (1 + (lift.estWait / 20) ** 2);
         } else if (to.kind === 'village') {
           w = 0.015;
         }

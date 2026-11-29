@@ -14,7 +14,11 @@
   --black: #1c2230;
   --shadow: 0 6px 22px rgba(20, 35, 70, 0.22), 0 1px 3px rgba(20, 35, 70, 0.18);
   --r: 14px;
-  font-family: ui-rounded, 'SF Pro Rounded', 'Nunito', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  font-family: 'Nunito', ui-rounded, 'SF Pro Rounded', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  font-weight: 600;
+  /* Side inset for HUD elements: clears a system bar at the edge of a phone. */
+  --edge-l: max(10px, env(safe-area-inset-left, 0px));
+  --edge-r: max(10px, env(safe-area-inset-right, 0px));
   font-size: 14px;
   color: var(--ink);
 }
@@ -39,7 +43,7 @@ input { font: inherit; color: inherit; }
 
 /* ---------- top bar ---------- */
 .topbar {
-  position: absolute; top: max(10px, env(safe-area-inset-top)); left: 10px; right: 10px;
+  position: absolute; top: max(10px, env(safe-area-inset-top)); left: var(--edge-l); right: var(--edge-r);
   display: flex; gap: 8px; align-items: stretch; pointer-events: none !important;
 }
 .topbar > * { pointer-events: auto; }
@@ -66,7 +70,7 @@ input { font: inherit; color: inherit; }
 
 /* ---------- goal + alerts ---------- */
 .leftcol {
-  position: absolute; top: calc(max(10px, env(safe-area-inset-top)) + 54px); left: 10px; width: 280px;
+  position: absolute; top: calc(max(10px, env(safe-area-inset-top)) + 54px); left: var(--edge-l); width: 280px;
   display: flex; flex-direction: column; gap: 8px; pointer-events: none !important;
 }
 .leftcol > * { pointer-events: auto; }
@@ -132,7 +136,7 @@ input { font: inherit; color: inherit; }
 
 /* ---------- side panel ---------- */
 .panel {
-  position: absolute; right: 10px; top: calc(max(10px, env(safe-area-inset-top)) + 54px); width: 300px;
+  position: absolute; right: var(--edge-r); top: calc(max(10px, env(safe-area-inset-top)) + 54px); width: 300px;
   /* Slightly see-through on purpose: an opaque scrolling layer over the WebGL canvas can make
      the browser cull part of the canvas behind it. */
   max-height: calc(100% - 190px); overflow-y: auto; background: rgba(251, 250, 245, 0.96); border-radius: var(--r);
@@ -210,7 +214,7 @@ table.days th:first-child, table.days td:first-child { text-align: left; }
 .toast.bad { background: var(--bad); }
 .toast.out { opacity: 0; transform: translateY(-8px); transition: all 0.35s; }
 @keyframes pop { from { opacity: 0; transform: translateY(8px) scale(0.96); } }
-.slopekey { position: absolute; left: 10px; bottom: 96px; font-size: 12px; font-weight: 700; display: flex; flex-direction: column; gap: 3px; }
+.slopekey { position: absolute; left: var(--edge-l); bottom: 96px; font-size: 12px; font-weight: 700; display: flex; flex-direction: column; gap: 3px; }
 .slopekey i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -2px; }
 
 /* ---------- start screen ---------- */
@@ -235,8 +239,8 @@ table.days th:first-child, table.days td:first-child { text-align: left; }
 
 /* ---------- phones ---------- */
 @media (max-width: 760px) {
-  :root { font-size: 13px; }
-  .topbar { gap: 4px; left: 6px; right: 6px; }
+  :root { font-size: 13px; --edge-l: max(6px, env(safe-area-inset-left, 0px)); --edge-r: max(6px, env(safe-area-inset-right, 0px)); }
+  .topbar { gap: 4px; }
   .pill { padding: 5px 7px; gap: 6px; min-height: 40px; }
   .stat b { font-size: 13.5px; }
   .stat small { font-size: 9px; letter-spacing: 0.04em; }
@@ -244,15 +248,16 @@ table.days th:first-child, table.days td:first-child { text-align: left; }
   .iconbtn { width: 38px; }
   .hide-s { display: none !important; }
   .speed button { width: 27px; height: 32px; font-size: 10px; }
-  .leftcol { width: min(240px, 62vw); left: 6px; top: calc(max(10px, env(safe-area-inset-top)) + 48px); }
+  .leftcol { width: min(240px, 62vw); top: calc(max(10px, env(safe-area-inset-top)) + 48px); }
   .goal p { font-size: 12.5px; }
   .tool { min-width: 54px; height: 52px; font-size: 10.5px; padding: 3px 5px; flex: 1 1 auto; }
   .dock { padding: 0 6px; }
   .toolbar { width: 100%; }
   .panel {
-    left: 6px; right: 6px; width: auto; top: auto; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 72px); max-height: 44vh;
+    left: var(--edge-l); right: var(--edge-r); width: auto; top: auto; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 72px); max-height: 44vh;
   }
   .toolbar { max-width: 100%; }
-  .slopekey { bottom: 84px; left: 6px; padding: 7px 9px; }
+  .slopekey { bottom: 84px; padding: 7px 9px; }
+  .toasts { top: calc(max(10px, env(safe-area-inset-top)) + 160px); }
   .start h1 { font-size: 28px; }
 }
