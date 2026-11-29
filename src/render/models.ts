@@ -501,6 +501,15 @@ function station(m: Model, lift: Lift, top: boolean) {
   w.box(hx - up * 1.85, 2, -1.5, 0.14, 1.2, 2.2, 0xffffff);
   w.box(hx, 2, -3.35, 1.8, 1.2, 0.14, 0xffffff);
 
+  if (!top && lift.has('bubble')) {
+    // Chair barn: a siding off the terminal where the bubble chairs spend the night.
+    const bx = -up * (leg + 7.5);
+    b.box(bx, 0.4, -7, 9, 5.6, 18, 0xcfd6e0, PAL.snow);
+    b.gable(bx, 6, -7, 9.6, 2, 18.6, lift.color, 0xcfd6e0);
+    b.box(bx + up * 4.56, 0.4, -7, 0.12, 4.2, 6, 0x8a93a0);
+    for (let k = 0; k < 5; k++) b.box(bx + up * 4.64, 0.9 + k * 0.8, -7, 0.06, 0.08, 6, 0x59616e);
+    b.beam([bx + up * 4.5, h + 0.4, -7], [(-up * g) / 2, h + 0.4, -7], 0.22, PAL.steelDark);
+  }
   if (top) unloadArea(m, lift, leg);
   else loadArea(m, lift);
 }
@@ -576,12 +585,16 @@ function unloadArea(m: Model, lift: Lift, leg: number) {
   const width = Math.max(3.4, lift.seats * 1.15 + 0.8);
   b.box(x, 0.42, -UNLOAD_AT, width + 0.4, 0.06, 0.45, 0xd94a3d);
   b.box(x, 0.4, -UNLOAD_AT + 1.6, width + 0.4, 0.08, 2.8, 0x39414f);
-  // Packed-snow ramp: level under the wheel, then falling away.
-  const z0 = g / 2 + 2, z1 = z0 + 11, half = leg + 0.6, drop = 2.2;
-  b.quad([-half, 0.4, z0], [half, 0.4, z0], [half + 2, 0.4 - drop, z1], [-half - 2, 0.4 - drop, z1], PAL.snow);
-  b.quad([-half, 0.4, z0], [-half - 2, 0.4 - drop, z1], [-half - 2, -9, z1], [-half, -9, z0], 0xdfe6f0);
-  b.quad([half + 2, 0.4 - drop, z1], [half, 0.4, z0], [half, -9, z0], [half + 2, -9, z1], 0xdfe6f0);
-  b.quad([-half - 2, 0.4 - drop, z1], [half + 2, 0.4 - drop, z1], [half + 2, -9, z1], [-half - 2, -9, z1], 0xdfe6f0);
+  // The ramp begins at the unload line, where the rope breaks over: riders stand and it falls away under them.
+  const z0 = -UNLOAD_AT + 1.2, z1 = g / 2 + 13, half = leg + 0.6, drop = 2.4;
+  b.quad([-half, 0.42, z0], [half, 0.42, z0], [half + 2, 0.42 - drop, z1], [-half - 2, 0.42 - drop, z1], PAL.snow);
+  b.quad([-half, 0.42, z0], [-half - 2, 0.42 - drop, z1], [-half - 2, -9, z1], [-half, -9, z0], 0xdfe6f0);
+  b.quad([half + 2, 0.42 - drop, z1], [half, 0.42, z0], [half, -9, z0], [half + 2, -9, z1], 0xdfe6f0);
+  b.quad([-half - 2, 0.42 - drop, z1], [half + 2, 0.42 - drop, z1], [half + 2, -9, z1], [-half - 2, -9, z1], 0xdfe6f0);
+  // Stop gate: a wand hanging just past the unload line that halts the lift if anyone rides on into it.
+  b.cyl(x - width / 2 - 0.5, 0.4, -UNLOAD_AT + 2.6, 0.1, 2.6, 5, PAL.steelDark);
+  b.box(x, 2.85, -UNLOAD_AT + 2.6, width + 1, 0.1, 0.1, PAL.steelDark);
+  for (let k = 0; k < 3; k++) b.box(x - width / 3 + (k * width) / 3, 1.9, -UNLOAD_AT + 2.6, 0.08, 0.95, 0.08, 0xd94a3d);
   // Catch net beyond the unload line on the side the empty chairs swing away to.
   for (const fz of [-4, 0, 4]) b.box(half, 0.4, fz, 0.18, 1.8, 0.18, 0xf2a03d);
   for (const y of [1.3, 2]) b.beam([half, y, -4], [half, y, 4], 0.1, 0xf2a03d);
@@ -743,6 +756,7 @@ export function carrierGeometry(lift: Lift): THREE.BufferGeometry {
     b.box(0, -hang + 0.3, 0, width, 0.22, 1.2, lift.color);
     b.box(0, -hang + 0.5, -0.6, width, 1.35, 0.2, lift.color);
     for (let k = 1; k < lift.seats; k++) b.box(-width / 2 + (k * width) / lift.seats, -hang + 0.56, -0.47, 0.06, 1.2, 0.06, PAL.steelDark);
+    if (lift.has('heated')) b.box(0, -hang + 0.52, 0.02, width - 0.3, 0.06, 0.9, 0x3a2f2b);
     for (const sx of [-1, 1]) b.box((sx * width) / 2, -hang + 0.5, 0, 0.12, 0.5, 1.1, PAL.steelDark);
     // Restraint bar, drawn down across the riders' laps, with footrests hanging from it if fitted.
     b.box(0, -hang + 1.3, 0.72, width, 0.12, 0.12, PAL.steelDark);

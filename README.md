@@ -71,10 +71,10 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
   swing round a bullwheel at each end. Guests scan in at the mouth of a switchback maze, wait at timing gates behind
   the wheel, slide forward to the load board and sit as the next chair comes round. At the top they stand up short
   of the wheel and slide off down a ramp.
-- **Lift upgrades**: triple or six-seat chairs, detachable grips, weather bubbles, footrests, a loading carpet, a
+- **Lift upgrades**: triple or six-seat chairs, detachable grips, weather bubbles, heated seats, footrests, a loading carpet, a
   tunnel over a magic carpet, a summit café. Detachable chairs let go of the rope in a long terminal, crawl through
-  it nose to tail and are flung back up to line speed; six-seaters and bubbles need them, and bubbles open in the
-  station and close on the line. Each lift has a comfort score that drops in cold, snow and storms unless riders are sheltered.
+  it nose to tail and are flung back up to nearly twice the speed; six-seaters, bubbles and heated seats need them.
+  Bubbles open in the station, close on the line, and the chairs are run into a barn overnight. Each lift has a comfort score that drops in cold, snow and storms unless riders are sheltered.
 - **Runs**: free-form splines with adjustable width, draped on the terrain, with tree clearing and automatic difficulty
   rating. Runs that meet or cross merge into one piste. Upgrades: snowmaking, floodlights for night skiing, a winch
   anchor so snowcats can groom steep pitches, and a terrain park with kickers, rails and boxes.

@@ -676,6 +676,9 @@ export class World {
           hoods.setMatrixAt(i, d.matrix);
         }
       }
+      // With the lift stopped, bubble chairs are in the barn rather than out on the rope.
+      carriers.count = lift.garaged ? 0 : lift.carriers.length;
+      if (hoods) hoods.count = carriers.count;
       carriers.instanceMatrix.needsUpdate = true;
       if (hoods) hoods.instanceMatrix.needsUpdate = true;
     }

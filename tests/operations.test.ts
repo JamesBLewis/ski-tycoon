@@ -141,7 +141,7 @@ describe('lift upgrades', () => {
     expect(quad.seats).toBe(6);
     expect(game.setLiftUpgrade(quad.id, 'seats').ok).toBe(false);
     expect(game.setLiftUpgrade(quad.id, 'tunnel').ok).toBe(false);
-    for (const u of ['bubble', 'footrests'] as const) expect(game.setLiftUpgrade(quad.id, u).ok).toBe(true);
+    for (const u of ['bubble', 'heated', 'footrests'] as const) expect(game.setLiftUpgrade(quad.id, u).ok).toBe(true);
     expect(quad.capacityPerHour).toBeGreaterThan(before.cap * 2);
     expect(quad.rideTime).toBeLessThan(before.ride * 0.8);
     expect(quad.runCost).toBeGreaterThan(before.cost);
@@ -149,6 +149,14 @@ describe('lift upgrades', () => {
     // Under a bubble, the weather barely registers.
     expect(quad.comfort(-2) - quad.comfort(-12, true, true)).toBeLessThan(8);
     expect(quad.windLimit).toBeGreaterThan(0.8);
+    // A loading carpet does nothing for a lift that already crawls past the load board.
+    const speed = quad.speed;
+    expect(game.setLiftUpgrade(quad.id, 'loader').ok).toBe(true);
+    expect(quad.speed).toBe(speed);
+    // Stopped for the night, bubble chairs are in the barn.
+    until(game, 22);
+    expect(quad.running).toBe(false);
+    expect(quad.garaged).toBe(true);
 
     // Upgrades survive a save.
     const again = Game.fromSave(JSON.parse(JSON.stringify(game.toSave())));

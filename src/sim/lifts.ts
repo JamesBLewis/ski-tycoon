@@ -37,7 +37,7 @@ export interface LiftType {
 export const LIFT_TYPES: Record<string, LiftType> = {
   carpet: {
     key: 'carpet', name: 'Magic Carpet', blurb: 'A conveyor belt for first-timers. Short and very gentle.',
-    seats: 1, speed: 3.4, spacing: 5, cableH: 0.3, minClear: -99, maxSpan: 7, minLen: 18, maxLen: 110, maxSlope: 12,
+    seats: 1, speed: 2.8, spacing: 5, cableH: 0.3, minClear: -99, maxSpan: 7, minLen: 18, maxLen: 110, maxSlope: 12,
     baseCost: 2200, costPerUnit: 16, upkeep: 8, upkeepPerUnit: 0.08, surface: true, hang: 0, family: 'surface', comfort: 58, minRise: 3,
   },
   rope: {
@@ -47,7 +47,7 @@ export const LIFT_TYPES: Record<string, LiftType> = {
   },
   tbar: {
     key: 'tbar', name: 'T-Bar', blurb: 'Cheap and short. Great for a beginner area.',
-    seats: 2, speed: 6.5, spacing: 15, cableH: 5, minClear: 3.2, maxSpan: 45, minLen: 40, maxLen: 260, maxSlope: 20,
+    seats: 2, speed: 8, spacing: 15, cableH: 5, minClear: 3.2, maxSpan: 45, minLen: 40, maxLen: 260, maxSlope: 20,
     baseCost: 3500, costPerUnit: 14, upkeep: 18, upkeepPerUnit: 0.1, surface: true, hang: 3.6, family: 'surface', comfort: 36, minRise: 8,
   },
   double: {
@@ -56,8 +56,8 @@ export const LIFT_TYPES: Record<string, LiftType> = {
     baseCost: 9000, costPerUnit: 26, upkeep: 45, upkeepPerUnit: 0.16, surface: false, hang: 4.2, family: 'chair', comfort: 50, minRise: 8,
   },
   quad: {
-    key: 'quad', name: 'Quad Chair', blurb: 'Fast, with double the seats. Clears big queues.',
-    seats: 4, speed: 11.5, spacing: 20, cableH: 12, minClear: 6.5, maxSpan: 85, minLen: 80, maxLen: 700, maxSlope: 40,
+    key: 'quad', name: 'Quad Chair', blurb: 'Twice the seats on a heavier rope. No faster than a double until it is made detachable.',
+    seats: 4, speed: 8, spacing: 15, cableH: 12, minClear: 6.5, maxSpan: 85, minLen: 80, maxLen: 700, maxSlope: 40,
     baseCost: 22000, costPerUnit: 48, upkeep: 95, upkeepPerUnit: 0.24, surface: false, hang: 4.4, family: 'chair', comfort: 55, minRise: 8,
   },
   gondola: {
@@ -69,7 +69,7 @@ export const LIFT_TYPES: Record<string, LiftType> = {
 export const LIFT_ORDER = ['carpet', 'rope', 'tbar', 'double', 'quad', 'gondola'];
 
 /** Things that can be bolted on to a lift after it is built. */
-export type LiftUpgrade = 'seats' | 'detachable' | 'bubble' | 'footrests' | 'loader' | 'tunnel' | 'cafe';
+export type LiftUpgrade = 'seats' | 'detachable' | 'bubble' | 'heated' | 'footrests' | 'loader' | 'tunnel' | 'cafe';
 
 export interface LiftUpgradeDef {
   key: LiftUpgrade;
@@ -91,13 +91,19 @@ export const LIFT_UPGRADES: Record<LiftUpgrade, LiftUpgradeDef> = {
   },
   detachable: {
     key: 'detachable', name: () => 'Detachable grips',
-    blurb: 'Chairs let go of the rope in the stations and crawl round for easy loading, then fly up the line 55% faster.',
+    blurb: 'Chairs let go of the rope in a long terminal and crawl round for easy loading, then fly up the line at nearly twice the speed.',
     fits: (t) => t.family === 'chair', cost: (l) => hundreds(l.plan.cost * 0.6),
   },
   bubble: {
     key: 'bubble', name: () => 'Weather bubbles',
     blurb: 'Hoods that open in the station and close on the line keep out the cold and snow, and the lift rides out all but the highest storms. Needs detachable grips.',
     fits: (t) => t.family === 'chair', cost: (l) => hundreds(l.plan.cost * 0.3),
+    needs: (l) => (l.has('detachable') ? null : 'detachable'),
+  },
+  heated: {
+    key: 'heated', name: () => 'Heated seats',
+    blurb: 'Power rails in the bottom terminal warm each seat as it passes. Takes the edge off a cold day. Needs detachable grips.',
+    fits: (t) => t.family === 'chair', cost: (l) => hundreds(l.plan.cost * 0.12),
     needs: (l) => (l.has('detachable') ? null : 'detachable'),
   },
   footrests: {
@@ -121,7 +127,7 @@ export const LIFT_UPGRADES: Record<LiftUpgrade, LiftUpgradeDef> = {
     fits: (t) => t.key !== 'carpet' && t.key !== 'rope', cost: () => 7000,
   },
 };
-export const LIFT_UPGRADE_ORDER: LiftUpgrade[] = ['seats', 'detachable', 'bubble', 'footrests', 'loader', 'tunnel', 'cafe'];
+export const LIFT_UPGRADE_ORDER: LiftUpgrade[] = ['seats', 'detachable', 'bubble', 'heated', 'footrests', 'loader', 'tunnel', 'cafe'];
 
 export const LIFT_COLORS = [0xd94a3d, 0xf2a03d, 0x2f9c95, 0x7a5cc9, 0xe06c9f, 0x3d7dd9, 0x6aa84f, 0xf2c94c];
 
@@ -382,6 +388,11 @@ export class Lift {
     this.respace();
   }
 
+  /** Bubble chairs are run into a barn when the lift is not turning, out of the weather. */
+  get garaged(): boolean {
+    return this.has('bubble') && !this.running && !this.carriers.some((c) => c.riders.length);
+  }
+
   /** Grips let go of the rope in the stations, so carriers crawl through them (gondolas, and chairs once upgraded). */
   get detaches(): boolean {
     return this.type.family === 'cabin' || this.has('detachable');
@@ -403,7 +414,9 @@ export class Lift {
   speedAt(u: number): number {
     if (!this.detaches) return this.speed;
     const near = this.inStation(u);
-    return this.speed * (1 - (1 - STATION_CRAWL) * near * near);
+    // Gondola cabins creep past a level platform, slower still than a chair.
+    const crawl = this.type.family === 'cabin' ? STATION_CRAWL * 0.5 : STATION_CRAWL;
+    return this.speed * (1 - (1 - crawl) * near * near);
   }
 
   /** Rebuild the table of time against distance around the loop. */
@@ -476,7 +489,7 @@ export class Lift {
   /** Line speed in units per second. */
   get speed(): number {
     // A loading carpet only helps a fixed-grip chair: a detachable one is already crawling at the load board.
-    return this.type.speed * (this.has('detachable') ? 1.55 : this.has('loader') ? 1.15 : 1);
+    return this.type.speed * (this.has('detachable') ? 1.9 : this.has('loader') ? 1.15 : 1);
   }
 
   /** A storm stops the lift if its top station sits higher than this fraction of the mountain. */
@@ -498,10 +511,11 @@ export class Lift {
     if (this.has('detachable')) c += 8;
     if (this.has('loader')) c += 5;
     if (this.has('tunnel')) c += 24;
+    if (this.has('heated')) c += 6;
     // A long, slow haul on an open chair wears thin.
     if (this.type.family === 'chair') c -= Math.min(12, Math.max(0, this.rideTime - 38) / 3.5);
     const cold = Math.min(1, Math.max(0, (-4 - temp) / 9)) * 16 + (snowing ? 8 : 0) + (storm ? 14 : 0);
-    c -= cold * (1 - this.shelter);
+    c -= cold * (1 - this.shelter) * (this.has('heated') ? 0.6 : 1);
     return Math.max(0, Math.min(100, Math.round(c)));
   }
 
@@ -517,7 +531,7 @@ export class Lift {
 
   /** What it costs to keep this lift turning for one game hour. */
   get runCost(): number {
-    const extra = (this.has('detachable') ? 0.3 : 0) + (this.has('seats') ? 0.1 : 0) + (this.has('bubble') ? 0.08 : 0) + (this.has('loader') ? 0.05 : 0) + (this.has('tunnel') ? 0.15 : 0);
+    const extra = (this.has('detachable') ? 0.3 : 0) + (this.has('seats') ? 0.1 : 0) + (this.has('bubble') ? 0.08 : 0) + (this.has('heated') ? 0.06 : 0) + (this.has('loader') ? 0.05 : 0) + (this.has('tunnel') ? 0.15 : 0);
     return Math.round((this.type.upkeep + this.type.upkeepPerUnit * this.L) * (1 + extra));
   }
 
