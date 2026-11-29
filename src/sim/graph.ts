@@ -16,6 +16,8 @@ export interface GEdge {
   cost: number;
   /** Run difficulty for ski edges, -1 otherwise. */
   diff: number;
+  /** An unlit run after dark: fine for getting home, not for another lap. */
+  dark: boolean;
 }
 
 export interface GNode {
@@ -54,7 +56,10 @@ export class ResortGraph {
   /** Per lift and skill: how much the terrain reachable from the top suits that skill (0..1). */
   liftAppeal = new Map<number, number[]>();
 
-  build(lifts: Lift[], runs: Run[], buildings: Building[]) {
+  build(lifts: Lift[], allRuns: Run[], buildings: Building[]) {
+    // Runs shut for lack of snow are simply not part of the network. Unlit runs after dark stay
+    // in it, flagged, so that guests can still ski home down them.
+    const runs = allRuns.filter((r) => r.closed !== 'snow');
     this.nodes = [];
     this.liftBase.clear();
     this.liftTop.clear();
@@ -67,7 +72,7 @@ export class ResortGraph {
     const link = (a: GNode, b: GNode, kind: EdgeKind, cost: number, liftId = -1, runId = -1, diff = -1) => {
       if (a === b) return;
       for (const e of a.out) if (e.to === b.id && e.kind === kind) return;
-      a.out.push({ from: a.id, to: b.id, kind, liftId, runId, cost, diff });
+      a.out.push({ from: a.id, to: b.id, kind, liftId, runId, cost, diff, dark: false });
     };
     const dist = (ax: number, az: number, bx: number, bz: number) => Math.hypot(ax - bx, az - bz);
     const walkCost = (a: GNode, b: GNode) => dist(a.x, a.z, b.x, b.z) / 5 + 2;
@@ -132,6 +137,7 @@ export class ResortGraph {
       }
       for (let i = 0; i < list.length - 1; i++) {
         link(list[i], list[i + 1], 'ski', (list[i + 1].s - list[i].s) / 14 + 1, -1, r.id, r.rating);
+        if (r.closed === 'dark') list[i].out[list[i].out.length - 1].dark = true;
       }
       this.runNodes.set(r.id, list);
     }
@@ -201,15 +207,15 @@ export class ResortGraph {
 
     for (const n of this.nodes) {
       for (const b of buildings) {
-        if (b.open && dist(n.x, n.z, b.x, b.z) < AMENITY_RADIUS) n.amenities.push(b.id);
+        if (b.open && b.type.visit && dist(n.x, n.z, b.x, b.z) < AMENITY_RADIUS) n.amenities.push(b.id);
       }
     }
 
-    this.computeFields(buildings, new Set(lifts.filter((l) => l.closingSoon).map((l) => l.id)));
+    this.computeFields(buildings, new Set(lifts.filter((l) => l.closingSoon).map((l) => l.id)), new Set(runs.filter((r) => r.closingSoon || r.closed === 'dark').map((r) => r.id)));
     this.computeAppeal(lifts);
   }
 
-  private computeFields(buildings: Building[], closingSoon: Set<number>) {
+  private computeFields(buildings: Building[], closingSoon: Set<number>, closingRuns: Set<number>) {
     const N = this.nodes.length;
     const rev: GEdge[][] = Array.from({ length: N }, () => []);
     for (const n of this.nodes) for (const e of n.out) rev[e.to].push(e);
@@ -219,14 +225,14 @@ export class ResortGraph {
     this.homeSafe = [];
     this.food = [];
     for (let tol = 0; tol < TOLS; tol++) {
-      this.home.push(this.dijkstra(rev, [this.village.id], tol, none));
-      this.homeSafe.push(closingSoon.size ? this.dijkstra(rev, [this.village.id], tol, closingSoon) : this.home[tol]);
+      this.home.push(this.dijkstra(rev, [this.village.id], tol, none, none));
+      this.homeSafe.push(closingSoon.size || closingRuns.size ? this.dijkstra(rev, [this.village.id], tol, closingSoon, closingRuns) : this.home[tol]);
       const sources = this.nodes.filter((n) => n.amenities.some((id) => foodIds.has(id))).map((n) => n.id);
-      this.food.push(this.dijkstra(rev, sources, tol, none));
+      this.food.push(this.dijkstra(rev, sources, tol, none, none));
     }
   }
 
-  private dijkstra(rev: GEdge[][], sources: number[], tol: number, skipLifts: Set<number>): Float32Array {
+  private dijkstra(rev: GEdge[][], sources: number[], tol: number, skipLifts: Set<number>, skipRuns: Set<number>): Float32Array {
     const N = this.nodes.length;
     const d = new Float32Array(N).fill(Infinity);
     const done = new Uint8Array(N);
@@ -242,7 +248,7 @@ export class ResortGraph {
       if (u < 0) break;
       done[u] = 1;
       for (const e of rev[u]) {
-        if (e.diff > tol || (e.kind === 'lift' && skipLifts.has(e.liftId))) continue;
+        if (e.diff > tol || (e.kind === 'lift' && skipLifts.has(e.liftId)) || (e.kind === 'ski' && skipRuns.has(e.runId))) continue;
         const nd = d[u] + e.cost;
         if (nd < d[e.from]) d[e.from] = nd;
       }

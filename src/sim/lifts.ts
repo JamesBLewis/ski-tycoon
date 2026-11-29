@@ -77,7 +77,7 @@ export const QUEUE_LANE_GAP = 3.6;
 export const QUEUE_FENCED_LANES = 3;
 
 export const LIFT_OPEN_RANGE = [6, 11] as const;
-export const LIFT_CLOSE_RANGE = [13, 20] as const;
+export const LIFT_CLOSE_RANGE = [13, 22] as const;
 
 export interface Support {
   /** Horizontal distance from the base station. */
@@ -197,6 +197,15 @@ export class Lift {
   closingSoon = false;
   /** Carriers are moving (accepting, or still clearing the last riders after closing). */
   running = false;
+  /** Broken down and waiting for the mechanics. */
+  broken = false;
+  /** Game hours of repair work still to do. */
+  repairLeft = 0;
+  breakdowns = 0;
+  /** Stopped because a storm is blowing across its top station. */
+  windHold = false;
+  /** Height of the top station as a fraction of the mountain. */
+  topAltitude = 0.5;
   costToday = 0;
   color: number;
   plan!: LiftPlan;
@@ -234,9 +243,15 @@ export class Lift {
     for (let i = 0; i < s.length - 1; i++) {
       this.cum.push(this.cum[i] + Math.hypot(s[i + 1].d - s[i].d, s[i + 1].top - s[i].top));
     }
+    const oldL = this.L;
     this.L = this.cum[this.cum.length - 1];
+    this.topAltitude = s[s.length - 1].ground / terrain.maxHeight;
+    if (this.carriers.length) {
+      // The ground under the line changed: keep the carriers (and their riders), just rescale.
+      for (const c of this.carriers) c.u = (c.u / (2 * oldL)) * 2 * this.L;
+      return;
+    }
     const count = Math.max(2, Math.floor((2 * this.L) / this.type.spacing));
-    this.carriers = [];
     for (let i = 0; i < count; i++) this.carriers.push({ u: (i / count) * 2 * this.L, riders: [] });
   }
 

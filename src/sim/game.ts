@@ -5,13 +5,16 @@ import {
 import { Forest } from '../world/forest';
 import { Terrain } from '../world/terrain';
 import { Building, BUILDING_TYPES, planBuilding, type BuildingData } from './buildings';
+import { DEPOT, Groomers } from './groomers';
 import { ResortGraph } from './graph';
 import { Lift, LIFT_CLOSE_RANGE, LIFT_COLORS, LIFT_OPEN_RANGE, LIFT_TYPES, planLift, type LiftData } from './lifts';
 import { buildingName, liftName, runName } from './names';
-import { GROOM_SPEED, Run, planRun, runCost, type RunData } from './runs';
+import { Patrol } from './patrol';
+import { MADE_SNOW_MAX, PARK_COST, Run, SNOWMAKING_RATE, WINCH_COST, planRun, runCost, type RunData, type RunUpgrade } from './runs';
+import { CLOSED_COVER, SKY_NAMES, Weather, type WeatherData } from './weather';
 import { SkierSystem, St, type Skier } from './skiers';
 
-export type LedgerKey = 'tickets' | 'food' | 'rewards' | 'lifts' | 'upkeep' | 'grooming' | 'construction';
+export type LedgerKey = 'tickets' | 'food' | 'rewards' | 'lifts' | 'wages' | 'energy' | 'upkeep' | 'grooming' | 'construction';
 export type Ledger = Record<LedgerKey, number>;
 export interface DaySummary {
   day: number;
@@ -50,11 +53,28 @@ export interface SaveData {
   lifts: LiftData[];
   runs: RunData[];
   buildings: BuildingData[];
+  staff?: Staff;
+  weather?: WeatherData;
 }
 
 const TREE_COST = 12;
 const REFUND = 0.3;
-const emptyLedger = (): Ledger => ({ tickets: 0, food: 0, rewards: 0, lifts: 0, upkeep: 0, grooming: 0, construction: 0 });
+const emptyLedger = (): Ledger => ({ tickets: 0, food: 0, rewards: 0, lifts: 0, wages: 0, energy: 0, upkeep: 0, grooming: 0, construction: 0 });
+
+export type StaffRole = 'groomers' | 'mechanics' | 'patrol';
+export type Staff = Record<StaffRole, number>;
+/** Daily wage per member of staff. */
+export const WAGES: Staff = { groomers: 240, mechanics: 320, patrol: 260 };
+export const STAFF_MAX = 8;
+/** While the snowcats work, the empty night passes this much faster (slow enough to watch). */
+const GROOMING_SPEEDUP = 3;
+/** Unlit runs close at dusk and reopen at dawn. */
+export const DUSK = 18.4;
+export const DAWN = 7;
+/** Chance per running game hour that a lift breaks down, before mechanics. */
+const BREAKDOWN_RATE: Record<string, number> = { tbar: 0.012, double: 0.022, quad: 0.02, gondola: 0.026 };
+/** What an outside contractor charges when there are no mechanics on staff. */
+const CALLOUT_FEE = 1200;
 /** Guests stop relying on a lift this many hours before it shuts. */
 const LAST_CHAIR_WARNING = 0.75;
 type Listener = (...args: any[]) => void;
@@ -78,6 +98,14 @@ export class Game {
   readonly forest: Forest;
   readonly graph = new ResortGraph();
   readonly skiers: SkierSystem;
+  readonly weather: Weather;
+  readonly patrol: Patrol;
+  staff: Staff = { groomers: 1, mechanics: 0, patrol: 0 };
+  readonly groomers: Groomers;
+  /** The network with everything open, used for warnings and for routing the snowcats. */
+  dayGraph = new ResortGraph();
+  /** Bumped whenever the snow surface changes in a way the view should repaint. */
+  surfaceVersion = 0;
   rng: Rng;
   lifts: Lift[] = [];
   runs: Run[] = [];
@@ -112,7 +140,12 @@ export class Game {
     this.forest = new Forest(this.terrain, seed);
     this.rng = new Rng(seed * 101 + 7);
     this.skiers = new SkierSystem(this);
+    this.weather = new Weather(seed);
+    this.patrol = new Patrol(this);
+    this.groomers = new Groomers(this);
+    this.forest.clearCircle(DEPOT.x, DEPOT.z - 4, 30);
     this.rebuildGraph();
+    this.groomers.syncFleet(this.staff.groomers);
   }
 
   // ---------------------------------------------------------------- events
@@ -147,13 +180,15 @@ export class Game {
   get isOpen(): boolean { return this.hour >= this.openHour && this.hour < this.closeHour; }
   /** The last lift has stopped loading: everyone heads home. */
   get closing(): boolean { return !this.isOpen; }
+  /** After dusk only floodlit runs can be skied. */
+  get dark(): boolean { return this.hour >= DUSK || this.hour < DAWN; }
   /** Nothing to watch: the mountain is shut and empty, so the clock can race to morning. */
   get idle(): boolean { return this.skiers.count === 0 && (this.hour >= this.closeHour + 0.25 || this.hour < this.openHour - 0.5); }
 
   tick(realDt: number) {
     if (this.speed === 0) return;
     let dt = Math.min(realDt, 0.25) * this.speed;
-    if (this.idle) dt *= NIGHT_SPEEDUP;
+    if (this.idle) dt *= this.groomers.active ? GROOMING_SPEEDUP : NIGHT_SPEEDUP;
     while (dt > 1e-6) {
       const h = Math.min(dt, 0.1);
       this.step(h);
@@ -170,8 +205,21 @@ export class Game {
     this.sweepNow = crossed(Math.min(23.4, close + 2.5));
     const hours = (dt * GAME_MIN_PER_SEC) / 60;
 
-    // Lifts open and close on their own timetables.
-    if (this.refreshLiftStates()) this.rebuildGraph();
+    // A new day's weather arrives before dawn.
+    if (crossed(5)) this.newWeatherDay();
+    this.weather.update(hours, after);
+    const fall = this.weather.rate(after) * hours;
+    const melt = this.weather.tempAt(after) > 0 ? this.weather.meltRate(after) * hours : 0;
+    let resurfaced = false;
+    for (const r of this.runs) {
+      // Falling snow fills in the bumps; a thaw eats machine-made snow too.
+      if (fall > 0 && r.restore(r.condition + fall * 1.2)) resurfaced = true;
+      if (melt > 0 && r.madeSnow > 0) r.madeSnow = Math.max(0, r.madeSnow - melt);
+    }
+    this.runSnowmaking(hours);
+
+    // Lifts and runs open and close with the clock, the weather and the snow.
+    if (this.refreshStates() || resurfaced) this.rebuildGraph();
     for (const l of this.lifts) {
       if (crossed(l.closeHour) && l.open && l.closeHour < close) this.toast(`${l.name} has closed for the day`, 'info');
     }
@@ -183,7 +231,13 @@ export class Game {
       for (const b of this.buildings) if (b.open) upkeep += b.type.upkeep;
       if (upkeep) this.spend(upkeep * hours, 'upkeep');
       this.spawnGuests(dt);
+      // Floodlights burn power while guests are out after dark.
+      if (this.dark) for (const r of this.runs) if (r.lit) this.spend(r.lightRunCost * hours, 'energy');
     }
+    // Staff are on the payroll around the clock.
+    const wages = (this.staff.groomers * WAGES.groomers + this.staff.mechanics * WAGES.mechanics + this.staff.patrol * WAGES.patrol) / 24;
+    if (wages) this.spend(wages * hours, 'wages');
+    this.updateBreakdowns(hours);
 
     this.skiers.updateLifts(dt);
     // A lift costs money for every hour it turns, including while it clears the last riders.
@@ -194,11 +248,16 @@ export class Game {
       this.spend(cost, 'lifts');
     }
     this.skiers.update(dt);
+    this.patrol.update(dt);
     if (this.skiers.count > this.peakGuests) this.peakGuests = this.skiers.count;
 
-    // The cats go out once most guests are off the hill.
+    // The cats go out once most guests are off the hill, and are back in the shed before opening.
     if (crossed(Math.min(23.2, close + 1.5))) this.startNightGrooming();
-    this.updateGrooming(dt);
+    if (crossed(open - 0.4)) {
+      const missed = this.groomers.endNight();
+      if (missed.length) this.toast(`The groomers ran out of night: ${missed.map((r) => r.name).join(', ')} ${missed.length > 1 ? 'were' : 'was'} not finished. Hire another groomer.`, 'bad');
+    }
+    this.groomers.update(dt);
 
     this.slowTimer += dt;
     if (this.slowTimer > 0.5) {
@@ -209,18 +268,100 @@ export class Game {
     if (crossed(Math.min(23.6, close + 3))) this.closeDay();
   }
 
-  /** Work out which lifts are taking riders right now. Returns true if anything changed. */
-  private refreshLiftStates(): boolean {
+  /**
+   * Work out which lifts are taking riders and which runs can be skied right now, from the clock,
+   * breakdowns, the weather and the snow cover. Returns true if anything changed.
+   */
+  private refreshStates(): boolean {
     const h = this.hour;
     let changed = false;
+    const storm = this.weather.storming(h);
     for (const l of this.lifts) {
-      const accepting = l.open && h >= l.openHour && h < l.closeHour;
+      // A storm shuts chairs and gondolas whose top station is high and exposed.
+      const hold = storm && !l.type.surface && l.topAltitude > 0.5;
+      if (hold && !l.windHold && l.open) this.toast(`${l.name} is on wind hold until the storm eases`, 'bad');
+      l.windHold = hold;
+      const accepting = l.open && !l.broken && !hold && h >= l.openHour && h < l.closeHour;
       const soon = accepting && h >= l.closeHour - LAST_CHAIR_WARNING;
       if (accepting !== l.accepting || soon !== l.closingSoon) changed = true;
       l.accepting = accepting;
       l.closingSoon = soon;
     }
+    const dark = this.dark;
+    for (const r of this.runs) {
+      r.depth = this.weather.base * (0.72 + 0.56 * r.altitude) + r.madeSnow;
+      // A little hysteresis so a run on the edge does not flicker open and shut.
+      const noSnow = r.closed === 'snow' ? r.depth < CLOSED_COVER + 3 : r.depth < CLOSED_COVER;
+      const closed = noSnow ? 'snow' : dark && !r.lit ? 'dark' : '';
+      const soon = !r.lit && !dark && h >= DUSK - 0.75;
+      if (closed !== r.closed) {
+        if (closed === 'snow') this.toast(`${r.name} has closed: only ${Math.round(r.depth)} cm of snow left`, 'bad');
+        else if (r.closed === 'snow') this.toast(`${r.name} has enough snow to reopen`, 'good');
+        changed = true;
+      }
+      if (soon !== r.closingSoon) changed = true;
+      r.closed = closed;
+      r.closingSoon = soon;
+    }
     return changed;
+  }
+
+  // ---------------------------------------------------------------- weather, snowmaking, breakdowns
+
+  private newWeatherDay() {
+    const w = this.weather.nextDay();
+    if (w.overnight > 0) for (const r of this.runs) r.restore(r.condition + w.overnight * 1.2);
+    const temp = `${w.temp > 0 ? '+' : ''}${w.temp}°C`;
+    if (w.sky === 'storm') this.toast(`Storm today (${temp}). High lifts may go on wind hold.`, 'bad');
+    else if (w.overnight >= 8) this.toast(`${w.overnight} cm of fresh snow overnight. Powder day!`, 'good');
+    else if (w.temp > 2) this.toast(`A thaw today (${temp}): the snow is melting.`, 'info');
+    else this.toast(`${SKY_NAMES[w.sky]} today, ${temp}.`, 'info');
+    this.rebuildGraph();
+  }
+
+  /** Snow guns run on cold nights and build up cover on the runs that have them. */
+  private runSnowmaking(hours: number) {
+    const h = this.hour;
+    this.snowmakingOn = (h >= 20 || h < 6.5) && this.weather.tempAt(h) <= -1;
+    if (!this.snowmakingOn) return;
+    for (const r of this.runs) {
+      if (!r.snowmaking || r.madeSnow >= MADE_SNOW_MAX) continue;
+      r.madeSnow = Math.min(MADE_SNOW_MAX, r.madeSnow + SNOWMAKING_RATE * hours);
+      this.spend(r.snowmakingRunCost * hours, 'energy');
+    }
+  }
+  /** Cold enough, and late enough, for the snow guns to be blowing. */
+  snowmakingOn = false;
+
+  /** Lifts break down now and then. Mechanics make it rarer and get them turning again sooner. */
+  private updateBreakdowns(hours: number) {
+    let changed = false;
+    for (const l of this.lifts) {
+      if (l.broken) {
+        l.repairLeft -= hours * (0.45 + this.staff.mechanics);
+        if (l.repairLeft <= 0) {
+          l.broken = false;
+          changed = true;
+          this.toast(`${l.name} is repaired and turning again`, 'good');
+        }
+      } else if (l.accepting && this.day > 1 && this.rng.next() < ((BREAKDOWN_RATE[l.type.key] ?? 0.02) * hours) / (1 + 0.9 * this.staff.mechanics)) {
+        l.broken = true;
+        l.breakdowns++;
+        l.repairLeft = this.rng.range(1, 1.8);
+        changed = true;
+        if (this.staff.mechanics === 0) {
+          this.spend(CALLOUT_FEE, 'wages');
+          this.toast(`${l.name} has broken down. With no mechanics on staff, a contractor is on the way ($${CALLOUT_FEE.toLocaleString()}).`, 'bad');
+        } else this.toast(`${l.name} has broken down. Your mechanics are on it.`, 'bad');
+      }
+    }
+    if (changed) this.rebuildGraph();
+  }
+
+  setStaff(role: StaffRole, count: number) {
+    this.staff[role] = clamp(Math.round(count), 0, STAFF_MAX);
+    this.groomers.syncFleet(this.staff.groomers);
+    this.emit('saveable');
   }
 
   setLiftHours(id: number, openHour: number, closeHour: number) {
@@ -230,6 +371,60 @@ export class Game {
     lift.closeHour = clamp(Math.round(closeHour), LIFT_CLOSE_RANGE[0], LIFT_CLOSE_RANGE[1]);
     this.rebuildGraph();
     this.emit('saveable');
+  }
+
+  /** Runs booked for grooming that need it, worst snow first. */
+  groomList(): Run[] {
+    return this.runs.filter((r) => r.groom && r.condition <= 97 && r.closed !== 'snow' && !r.grooming).sort((a, b) => a.condition - b.condition);
+  }
+
+  /** Will the fleet get through tonight's list? Seconds of work needed against seconds available. */
+  groomingLoad(): { needed: number; available: number; tooSteep: number } {
+    const list = this.groomList();
+    const doable = list.filter((r) => !r.needsWinch || r.winch);
+    const needed = doable.reduce((sum, r) => sum + r.groomSeconds + 45, 0);
+    const nightHours = 24 - (this.closeHour + 1.5) + (this.openHour - 0.4);
+    return { needed, available: (this.staff.groomers * nightHours * 60) / GAME_MIN_PER_SEC, tooSteep: list.length - doable.length };
+  }
+
+  /** The snow has changed in a way the view needs to repaint (a cat finished, a run was upgraded). */
+  surfaceChanged() {
+    this.surfaceVersion++;
+  }
+
+  /** Something changed which runs or lifts are usable: rebuild the navigation graph. */
+  networkChanged() {
+    this.rebuildGraph();
+  }
+
+  /** Buy (or remove) an upgrade for a run. */
+  setRunUpgrade(id: number, upgrade: RunUpgrade, on: boolean): boolean {
+    const run = this.runById(id);
+    if (!run || run[upgrade] === on) return false;
+    if (on) {
+      if (upgrade === 'park' && !run.parkable) return false;
+      const cost = this.runUpgradeCost(run, upgrade);
+      if (cost > this.money) {
+        this.toast(`Not enough money ($${cost.toLocaleString()} needed)`, 'bad');
+        return false;
+      }
+      this.spend(cost, 'construction');
+      this.toast({
+        park: `${run.name} is now a terrain park`,
+        lit: `${run.name} is floodlit: keep a lift open late for night skiing`,
+        snowmaking: `${run.name} has snow guns: they run on cold nights`,
+        winch: `${run.name} has a winch anchor: the snowcats can groom it now`,
+      }[upgrade], 'good');
+    }
+    run[upgrade] = on;
+    if (upgrade === 'park') run.layOutPark();
+    if (upgrade === 'winch' && on) run.groom = true;
+    this.changed();
+    return true;
+  }
+
+  runUpgradeCost(run: Run, upgrade: RunUpgrade): number {
+    return upgrade === 'park' ? PARK_COST : upgrade === 'lit' ? run.lightCost : upgrade === 'snowmaking' ? run.snowmakingCost : WINCH_COST;
   }
 
   // ---------------------------------------------------------------- snow and grooming
@@ -242,50 +437,35 @@ export class Game {
 
   /** After the lifts close, a snowcat sets off up every run that is booked for grooming. */
   private startNightGrooming() {
-    let sent = 0, cost = 0;
-    for (const r of this.runs) {
-      if (!r.groom || r.condition > 97 || r.catAt >= 0) continue;
-      r.catAt = r.length;
-      cost += r.groomCost;
-      sent++;
-    }
-    if (!sent) return;
-    this.spend(cost, 'grooming');
-    this.toast(`${sent} snowcat${sent > 1 ? 's are' : ' is'} out grooming ($${cost.toLocaleString()})`, 'info');
+    const { queued, tooSteep } = this.groomers.startNight();
+    if (queued && this.staff.groomers) this.toast(`The snowcats are heading out: ${queued} run${queued > 1 ? 's' : ''} to groom tonight`, 'info');
+    else if (queued) this.toast('No groomers on staff: nothing will be groomed tonight.', 'bad');
+    if (tooSteep.length) this.toast(`${tooSteep.map((r) => r.name).join(', ')} ${tooSteep.length > 1 ? 'are' : 'is'} too steep to groom without a winch anchor`, 'info');
   }
 
-  private updateGrooming(dt: number) {
-    let smoothed = false;
-    for (const r of this.runs) {
-      if (r.catAt < 0) continue;
-      const ds = Math.min(r.catAt, GROOM_SPEED * dt);
-      // Condition climbs as the cat works its way up, reaching 100 at the top.
-      if (r.restore(r.condition + ((100 - r.condition) * ds) / Math.max(r.catAt, 1e-3))) smoothed = true;
-      r.catAt -= ds;
-      if (r.catAt <= 0.01) {
-        r.catAt = -1;
-        if (r.restore(100)) smoothed = true;
-      }
-    }
-    if (smoothed) this.rebuildGraph();
-  }
+  /** Calling a cat out in the daytime costs overtime. */
+  groomNowCost(run: Run): number { return run.groomCost; }
 
-  /** Daytime grooming costs double: the cat has to work around the skiers. */
-  groomNowCost(run: Run): number { return run.groomCost * 2; }
-
+  /** Send a snowcat to groom one run straight away. */
   groomNow(id: number): boolean {
     const run = this.runById(id);
-    if (!run) return false;
+    if (!run || run.grooming) return false;
+    if (!this.staff.groomers) {
+      this.toast('There are no groomers on staff to send', 'bad');
+      return false;
+    }
+    if (run.needsWinch && !run.winch) {
+      this.toast(`${run.name} is too steep to groom without a winch anchor`, 'bad');
+      return false;
+    }
     const cost = this.groomNowCost(run);
     if (cost > this.money) {
-      this.toast(`Not enough money to groom ${run.name}`, 'bad');
+      this.toast(`Not enough money to call out a snowcat for ${run.name}`, 'bad');
       return false;
     }
     this.spend(cost, 'grooming');
-    run.catAt = -1;
-    if (run.restore(100)) this.rebuildGraph();
-    this.toast(`${run.name} has been groomed`, 'good');
-    this.emit('saveable');
+    this.groomers.callOut(run);
+    this.toast(`A snowcat is on its way to ${run.name}`, 'good');
     return true;
   }
 
@@ -300,11 +480,14 @@ export class Game {
   get targetGuests(): number {
     const openLifts = this.lifts.filter((l) => l.open).length;
     if (!openLifts) return 0;
-    const size = 22 + 17 * this.runs.length + 15 * openLifts + 6 * this.buildings.length;
+    const open = this.runs.filter((r) => r.closed !== 'snow');
+    const size = 22 + 17 * open.length + 10 * open.filter((r) => r.park).length + 15 * openLifts + 6 * this.buildings.filter((b) => b.type.visit).length;
     const popularity = 0.35 + this.rating / 100;
     const ratio = this.ticketPrice / this.fairPrice;
     const price = clamp(1.5 - 0.6 * ratio, 0.1, 1.25);
-    return Math.min(MAX_GUESTS, Math.round(size * popularity * price));
+    // After dark only the floodlit part of the mountain counts.
+    const night = this.dark ? open.filter((r) => r.lit).length / Math.max(1, open.length) : 1;
+    return Math.min(MAX_GUESTS, Math.round(size * popularity * price * this.weather.demand * night));
   }
 
   private spawnGuests(dt: number) {
@@ -354,7 +537,7 @@ export class Game {
     const l = this.ledger;
     // Demolition refunds can leave construction net positive for the day: count that as income.
     const income = l.tickets + l.food + l.rewards + Math.max(0, l.construction);
-    const running = l.lifts + l.upkeep + l.grooming;
+    const running = l.lifts + l.wages + l.energy + l.upkeep + l.grooming;
     const expenses = -(running + Math.min(0, l.construction));
     this.history.push({ day: this.day, guests: this.guestsToday, income, expenses, rating: Math.round(this.rating) });
     if (this.history.length > 14) this.history.shift();
@@ -369,6 +552,8 @@ export class Game {
       lift.costToday = 0;
     }
     for (const r of this.runs) r.visitsToday = 0;
+    this.patrol.rescuedToday = 0;
+    this.patrol.abandonedToday = 0;
     for (const b of this.buildings) {
       b.visitsToday = 0;
       b.incomeToday = 0;
@@ -390,8 +575,8 @@ export class Game {
   private updateFairPrice() {
     const grades = new Set(this.runs.map((r) => r.difficulty)).size;
     const food = this.buildings.filter((b) => b.type.food).length;
-    const fun = this.buildings.length - food;
-    this.fairPrice = Math.min(150, 22 + 6 * this.lifts.length + 2.2 * this.runs.length + 3 * Math.min(4, food) + 2 * Math.min(4, fun) + 4 * grades);
+    const fun = this.buildings.filter((b) => b.type.visit).length - food;
+    this.fairPrice = Math.min(150, 22 + 6 * this.lifts.length + 2.2 * this.runs.length + 3 * Math.min(4, food) + 2 * Math.min(4, fun) + 4 * grades + 3 * this.runs.filter((r) => r.park).length + 2 * this.runs.filter((r) => r.lit).length);
   }
 
   // ---------------------------------------------------------------- goals
@@ -458,6 +643,8 @@ export class Game {
     if (!opts.free && cost > this.money) return { ok: false, reason: `Not enough money ($${cost.toLocaleString()} needed)` };
     const data: RunData = opts.data ?? { id: this.nextId++, name: runName(plan.difficulty, this.takenNames(), this.rng), pts, width };
     const run = new Run(data, this.terrain);
+    // Too steep for a snowcat: it starts out as an ungroomed bumps run until it gets a winch anchor.
+    if (!opts.data && run.needsWinch) run.groom = false;
     this.forest.clearAlong(planPoints(run.plan), width * 0.5 + 3);
     if (!opts.free) this.spend(cost, 'construction');
     this.runs.push(run);
@@ -540,7 +727,7 @@ export class Game {
   }
 
   private rebuildGraph() {
-    this.refreshLiftStates();
+    this.refreshStates();
     this.graph.build(this.lifts, this.runs, this.buildings);
     this.updateFairPrice();
     this.findIssues();
@@ -551,15 +738,25 @@ export class Game {
     // Judge the network as it is with every switched-on lift running, so a resort does not
     // light up with warnings each night just because the lifts have stopped.
     const states = this.lifts.map((l) => [l.accepting, l.closingSoon] as const);
+    const runStates = this.runs.map((r) => [r.closed, r.closingSoon] as const);
     for (const l of this.lifts) {
       l.accepting = l.open;
       l.closingSoon = false;
     }
+    for (const r of this.runs) {
+      r.closed = '';
+      r.closingSoon = false;
+    }
     const g = new ResortGraph();
     g.build(this.lifts, this.runs, this.buildings);
+    this.dayGraph = g;
     this.lifts.forEach((l, i) => {
       l.accepting = states[i][0];
       l.closingSoon = states[i][1];
+    });
+    this.runs.forEach((r, i) => {
+      r.closed = runStates[i][0];
+      r.closingSoon = runStates[i][1];
     });
     const issues: Issue[] = [];
     // What can be reached from the village at all?
@@ -586,6 +783,12 @@ export class Game {
       if (g.home[3][end.id] === Infinity) issues.push({ kind: 'run', id: r.id, text: `${r.name}: a dead end. Finish it at a lift, another run or the village` });
       else if (!nodes.some((n) => reach.has(n.id)) || !reach.has(start.id) && !nodes.some((n) => n !== end && reach.has(n.id))) issues.push({ kind: 'run', id: r.id, text: `${r.name}: nothing leads to the top of this run` });
     }
+    for (const l of this.lifts) {
+      if (l.broken) issues.push({ kind: 'lift', id: l.id, text: `${l.name}: broken down. ${this.staff.mechanics ? 'Mechanics are working on it' : 'Hire mechanics to fix lifts faster'}` });
+    }
+    for (const r of this.runs) {
+      if (r.closed === 'snow') issues.push({ kind: 'run', id: r.id, text: `${r.name}: closed, not enough snow. ${r.snowmaking ? 'Its snow guns need a cold night' : 'Snowmaking would rebuild the cover'}` });
+    }
     for (const r of this.runs) {
       if (r.rough) issues.push({ kind: 'run', id: r.id, text: `${r.name}: chopped up and skiing like a ${DIFF_NAMES[r.rating]}. It needs grooming` });
     }
@@ -601,6 +804,7 @@ export class Game {
       ratingEma: Math.round(this.ratingEma), guestsTotal: this.guestsTotal, peakGuests: this.peakGuests, goalIndex: this.goalIndex,
       nextId: this.nextId, history: this.history,
       lifts: this.lifts.map((l) => l.toData()), runs: this.runs.map((r) => r.toData()), buildings: this.buildings.map((b) => b.toData()),
+      staff: { ...this.staff }, weather: this.weather.toData(),
     };
   }
 
@@ -618,6 +822,10 @@ export class Game {
     g.goalIndex = data.goalIndex;
     g.nextId = data.nextId;
     g.history = data.history ?? [];
+    if (data.staff) g.staff = { ...g.staff, ...data.staff };
+    g.groomers.syncFleet(g.staff.groomers);
+    if (data.weather) g.weather.load(data.weather);
+    g.rebuildGraph();
     return g;
   }
 }

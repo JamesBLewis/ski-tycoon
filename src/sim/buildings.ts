@@ -20,20 +20,23 @@ export interface BuildingType {
   joy: number;
   /** Footprint radius, for placement and tree clearing. */
   radius: number;
+  /** Guests go inside (lodges, huts, lookouts). */
+  visit: boolean;
 }
+
 
 export const BUILDING_TYPES: Record<string, BuildingType> = {
   lodge: {
     key: 'lodge', name: 'Lodge', blurb: 'A big restaurant. Hungry guests eat, rest and warm up.',
-    cost: 16000, upkeep: 38, capacity: 26, stay: 9, price: 16, food: true, relief: 1, energy: 22, joy: 6, radius: 17,
+    cost: 16000, upkeep: 38, capacity: 26, stay: 9, price: 16, food: true, relief: 1, energy: 22, joy: 6, radius: 17, visit: true,
   },
   hut: {
     key: 'hut', name: 'Cocoa Hut', blurb: 'A small snack stop. Put one up the mountain.',
-    cost: 4500, upkeep: 10, capacity: 7, stay: 4.5, price: 7, food: true, relief: 0.65, energy: 8, joy: 4, radius: 8,
+    cost: 4500, upkeep: 10, capacity: 7, stay: 4.5, price: 7, food: true, relief: 0.65, energy: 8, joy: 4, radius: 8, visit: true,
   },
   lookout: {
     key: 'lookout', name: 'Lookout', blurb: 'A viewing deck. The higher it sits, the happier it makes guests.',
-    cost: 3000, upkeep: 4, capacity: 10, stay: 3.5, price: 0, food: false, relief: 0, energy: 0, joy: 5, radius: 8,
+    cost: 3000, upkeep: 4, capacity: 10, stay: 3.5, price: 0, food: false, relief: 0, energy: 0, joy: 5, radius: 8, visit: true,
   },
 };
 export const BUILDING_ORDER = ['lodge', 'hut', 'lookout'];

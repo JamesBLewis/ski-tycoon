@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { DEG } from '../core/rng';
 import { LINK_RADIUS, slopeClass, VILLAGE, VILLAGE_RADIUS, WORLD_SIZE } from '../config';
 import type { Game } from '../sim/game';
-import { mogulSpots, type Run } from '../sim/runs';
+import { LANE_WIDTH, mogulSpots, type Run } from '../sim/runs';
+import { THIN_COVER } from '../sim/weather';
 import { BUS_STOP } from '../sim/skiers';
 
 export const SLOPE_OVERLAY = ['#58c878', '#5aa4ec', '#4a5263', '#c2475a'];
@@ -10,7 +11,9 @@ const EDGE = ['#2fa84f', '#2d7dd2', '#1f2633', '#1f2633'];
 
 /** Snow wear is drawn in a few steps so the texture is only repainted when a run visibly changes. */
 export const WEAR_LEVELS = 12;
-export const wearLevel = (run: Run) => Math.round((run.condition / 100) * WEAR_LEVELS);
+export const wearLevel = (run: Run) => Math.round((run.surface / 100) * WEAR_LEVELS);
+/** Everything about a run that changes how its snow is painted. */
+const surfaceKey = (run: Run) => `${wearLevel(run)}|${run.depth < THIN_COVER ? 1 : 0}|${run.closed === 'snow' ? 1 : 0}|${run.lit ? 1 : 0}|${run.grooming ? 1 : 0}`;
 
 export interface ZoneRing {
   x: number;
@@ -30,8 +33,12 @@ export class GroundTexture {
   private slopeCanvas: HTMLCanvasElement | null = null;
   private k: number;
   showSlope = false;
-  /** Wear level each run was last painted at. */
-  private drawnWear = new Map<number, number>();
+  /** Surface state each run was last painted in. */
+  private drawnWear = new Map<number, string>();
+  /** Where the floodlights and village lamps fall: used as the terrain's glow map at night. */
+  readonly lightCanvas: HTMLCanvasElement;
+  readonly lightTexture: THREE.CanvasTexture;
+  private lightCtx: CanvasRenderingContext2D;
   selectedRun = -1;
   zones: ZoneRing[] = [];
 
@@ -44,6 +51,12 @@ export class GroundTexture {
     this.texture.flipY = false;
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.texture.anisotropy = 8;
+    this.lightCanvas = document.createElement('canvas');
+    this.lightCanvas.width = this.lightCanvas.height = 1024;
+    this.lightCtx = this.lightCanvas.getContext('2d')!;
+    this.lightTexture = new THREE.CanvasTexture(this.lightCanvas);
+    this.lightTexture.flipY = false;
+    this.lightTexture.colorSpace = THREE.SRGBColorSpace;
     this.redraw();
   }
 
@@ -170,7 +183,7 @@ export class GroundTexture {
     for (const run of runs) {
       const p = run.plan;
       const wear = 1 - wearLevel(run) / WEAR_LEVELS; // 0 = fresh corduroy, 1 = skied out
-      this.drawnWear.set(run.id, wearLevel(run));
+      this.drawnWear.set(run.id, surfaceKey(run));
       // Fresh snow is bright; skied-off snow goes grey-blue and icy.
       const tone = (fresh: number, worn: number) => Math.round(fresh + (worn - fresh) * wear);
       ctx.strokeStyle = this.showSlope ? 'rgba(240,245,252,0.85)' : `rgb(${tone(243, 208)},${tone(247, 219)},${tone(253, 234)})`;
@@ -205,6 +218,60 @@ export class GroundTexture {
         ctx.ellipse(this.px(m.x + Math.sin(m.angle) * down), this.px(m.z + Math.cos(m.angle) * down), 2.3 * m.size * k, 1.3 * m.size * k, -m.angle, 0, Math.PI * 2);
         ctx.fill();
       }
+
+      // Fresh corduroy wherever a working snowcat has already been: whole lanes, then its current pass.
+      if (run.grooming) {
+        const lanes = run.groomLanes;
+        const laneW = Math.min(LANE_WIDTH, run.width / lanes) ;
+        const strip = (lane: number, s0: number, s1: number) => {
+          const off = Math.min(run.width * 0.5 - laneW * 0.5, Math.max(-run.width * 0.5 + laneW * 0.5, -lanes * LANE_WIDTH * 0.5 + (lane + 0.5) * LANE_WIDTH));
+          const i0 = Math.max(0, Math.floor((s0 / run.length) * (p.n - 1))), i1 = Math.min(p.n - 1, Math.ceil((s1 / run.length) * (p.n - 1)));
+          if (i1 <= i0) return;
+          const line = (shift: number) => {
+            ctx.beginPath();
+            for (let i = i0; i <= i1; i++) {
+              const x = this.px(p.x[i] - p.tz[i] * (off + shift)), z = this.px(p.z[i] + p.tx[i] * (off + shift));
+              if (i === i0) ctx.moveTo(x, z);
+              else ctx.lineTo(x, z);
+            }
+            ctx.stroke();
+          };
+          ctx.lineCap = 'butt';
+          ctx.strokeStyle = 'rgb(244,248,253)';
+          ctx.lineWidth = (laneW + 0.6) * k;
+          line(0);
+          ctx.strokeStyle = 'rgba(140,165,204,0.42)';
+          ctx.lineWidth = Math.max(1, 0.55 * k);
+          for (let c = -1; c <= 1; c++) line(c * 2.6);
+          ctx.lineCap = 'round';
+        };
+        for (let lane = 0; lane < run.groomLane; lane++) strip(lane, 0, run.length);
+        if (run.groomUp) strip(run.groomLane, run.groomS, run.length);
+        else strip(run.groomLane, 0, run.groomS);
+      }
+
+      // Thin cover: earth and rock starting to show through.
+      if (run.depth < THIN_COVER) {
+        const bare = Math.min(1, (THIN_COVER - run.depth) / (THIN_COVER - 6));
+        let seed = (run.id * 2654435761) >>> 0;
+        const next = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+        const patches = Math.floor((run.length * run.width * bare) / 55);
+        for (let n = 0; n < patches; n++) {
+          const i = Math.floor(next() * (p.n - 1));
+          const off = (next() - 0.5) * (run.width - 4);
+          ctx.fillStyle = next() < 0.5 ? 'rgba(104,88,72,0.75)' : 'rgba(128,132,128,0.7)';
+          ctx.beginPath();
+          ctx.ellipse(this.px(p.x[i] - p.tz[i] * off), this.px(p.z[i] + p.tx[i] * off), (0.8 + next() * 1.4) * k, (0.5 + next() * 0.8) * k, next() * 3.1, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      // Closed for lack of snow: a red wash so it reads as shut.
+      if (run.closed === 'snow') {
+        ctx.strokeStyle = 'rgba(214,64,79,0.22)';
+        ctx.lineWidth = run.width * k;
+        trace(run);
+        ctx.stroke();
+      }
     }
 
     // Build-zone rings (shown while a build tool is active).
@@ -222,11 +289,54 @@ export class GroundTexture {
     }
     ctx.setLineDash([]);
     this.texture.needsUpdate = true;
+    this.paintLights();
+  }
+
+  /** Pools of light on the snow: floodlit runs, the village plaza, buildings and lift stations. */
+  private paintLights() {
+    const ctx = this.lightCtx, S = this.lightCanvas.width, k = S / WORLD_SIZE;
+    const px = (v: number) => (v + WORLD_SIZE / 2) * k;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, S, S);
+    ctx.globalCompositeOperation = 'lighter';
+    const pool = (x: number, z: number, r: number, strength: number) => {
+      const g = ctx.createRadialGradient(px(x), px(z), 0, px(x), px(z), r * k);
+      g.addColorStop(0, `rgba(255,214,150,${strength})`);
+      g.addColorStop(1, 'rgba(255,214,150,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(px(x), px(z), r * k, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    pool(VILLAGE.x, VILLAGE.z + 34, 78, 0.5);
+    pool(VILLAGE.x + 34, VILLAGE.z + 52, 34, 0.45);
+    for (const b of this.game.buildings) pool(b.x, b.z, b.type.radius + 20, 0.55);
+    for (const l of this.game.lifts) {
+      pool(l.a.x, l.a.z, 22, 0.4);
+      pool(l.b.x, l.b.z, 18, 0.3);
+    }
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const run of this.game.runs) {
+      if (!run.lit) continue;
+      const p = run.plan;
+      for (const [extra, alpha] of [[14, 0.2], [4, 0.45], [-4, 0.5]] as const) {
+        ctx.strokeStyle = `rgba(255,236,196,${alpha})`;
+        ctx.lineWidth = (run.width + extra) * k;
+        ctx.beginPath();
+        ctx.moveTo(px(p.x[0]), px(p.z[0]));
+        for (let i = 1; i < p.n; i++) ctx.lineTo(px(p.x[i]), px(p.z[i]));
+        ctx.stroke();
+      }
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    this.lightTexture.needsUpdate = true;
   }
 
   /** True if any run's snow has visibly changed since the last repaint. */
   get wearChanged(): boolean {
-    for (const run of this.game.runs) if (this.drawnWear.get(run.id) !== wearLevel(run)) return true;
+    for (const run of this.game.runs) if (run.grooming || this.drawnWear.get(run.id) !== surfaceKey(run)) return true;
     return false;
   }
 

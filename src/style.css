@@ -163,6 +163,28 @@ input { font: inherit; color: inherit; }
 .stepper button { height: 30px; border-radius: 9px; background: var(--paper-2); font-weight: 900; font-size: 16px; }
 .btn.light.active { background: #dff3e6; color: var(--good); }
 .btn.light:disabled { opacity: 0.45; cursor: default; }
+.upgrade {
+  display: grid; grid-template-columns: 1fr auto; gap: 1px 8px; width: 100%; text-align: left; padding: 8px 10px; margin-top: 6px;
+  border-radius: 11px; background: var(--paper-2); border: 2px solid transparent;
+}
+.upgrade b { font-size: 13px; }
+.upgrade em { font-style: normal; font-weight: 800; font-size: 12.5px; color: var(--good); }
+.upgrade span { grid-column: 1 / -1; font-size: 11.5px; color: var(--ink-2); line-height: 1.3; }
+.upgrade.on { background: #dff3e6; border-color: #9fd9b5; }
+.upgrade.on em { color: var(--ink-2); }
+.upgrade:disabled { opacity: 0.5; cursor: default; }
+.upgrade:disabled em { color: var(--ink-2); }
+.forecast { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.forecast > div { background: var(--paper-2); border-radius: 10px; padding: 7px 4px; text-align: center; display: flex; flex-direction: column; gap: 1px; }
+.forecast small { font-size: 9.5px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-2); font-weight: 800; }
+.forecast b { font-size: 19px; line-height: 1.1; }
+.forecast span { font-weight: 800; font-size: 13px; }
+.forecast em { font-style: normal; font-size: 10.5px; color: var(--ink-2); font-weight: 700; }
+.staff { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.staff > div:first-child { flex: 1; min-width: 0; }
+.staff b { display: block; font-size: 13.5px; }
+.staff span { font-size: 11.5px; color: var(--ink-2); line-height: 1.3; }
+.stepper.tight { grid-template-columns: 30px 26px 30px; margin: 0; flex: 0 0 auto; }
 .note { margin-top: 8px; padding: 7px 9px; border-radius: 9px; background: #fff3dc; color: #8a5a06; font-size: 12.5px; font-weight: 700; line-height: 1.3; }
 .gauge { display: grid; grid-template-columns: 62px 1fr 30px; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 700; margin: 5px 0; }
 .gauge .bar i { background: var(--good); }

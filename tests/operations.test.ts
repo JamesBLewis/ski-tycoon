@@ -76,15 +76,19 @@ describe('snow and grooming', () => {
     for (const r of busy) expect(r.condition).toBeLessThan(90);
     const worn = skipped.condition;
     const cashBefore = game.ledger.grooming;
-    until(game, 7, 2);
+    until(game, 7.8, 2); // the cats knock off just before the lifts open
     console.log('next morning:', game.runs.map((r) => `${r.name} ${Math.round(r.condition)}%`).join(', '), 'day 1:', JSON.stringify(game.history[0]));
     for (const r of game.runs) {
       // The last guests home may leave a few tracks behind the snowcat.
-      if (r === skipped) expect(r.condition).toBeLessThanOrEqual(worn);
-      else expect(r.condition).toBeGreaterThan(96);
-      expect(r.catAt).toBe(-1);
+      // An ungroomed run stays bumped up (a little fresh snow overnight only softens it).
+      if (r === skipped) expect(r.condition).toBeLessThan(worn + 20);
+      else if (r.groom) expect(r.condition).toBeGreaterThan(93);
+      expect(r.grooming).toBe(false);
     }
     expect(game.history[0].expenses).toBeGreaterThan(-cashBefore);
+    // Every cat has stopped work and is in, or heading back to, the shed.
+    expect(game.groomers.cats.length).toBe(2);
+    expect(game.groomers.cats.every((c) => c.state !== 'groom')).toBe(true);
   });
 
   it('makes a skied-out run ski a grade harder until it is groomed', () => {
@@ -99,9 +103,17 @@ describe('snow and grooming', () => {
     expect(game.issues.some((i) => i.id === green.id)).toBe(true);
     const before = game.money;
     expect(game.groomNow(green.id)).toBe(true);
-    expect(green.condition).toBe(100);
-    expect(green.rating).toBe(0);
     expect(game.money).toBe(before - game.groomNowCost(green));
+    // A snowcat has to drive out from the shed and work the run pass by pass.
+    expect(green.condition).toBeLessThan(30);
+    let sawCat = false;
+    for (let i = 0; i < 6000 && (green.grooming || green.condition < 99); i++) {
+      game.tick(0.1);
+      sawCat ||= green.grooming;
+    }
+    expect(sawCat).toBe(true);
+    expect(green.condition).toBeGreaterThan(95);
+    expect(green.rating).toBe(0);
     expect(game.issues.some((i) => i.id === green.id)).toBe(false);
   });
 });

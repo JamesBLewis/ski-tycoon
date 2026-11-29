@@ -27,7 +27,11 @@ export interface Model {
   body: MeshBuilder;
   /** Windows, lamps and fires: drawn with a material that glows at night. */
   glow: MeshBuilder;
+  /** A second model to add alongside (built with its own placement). */
+  extra?: Model;
 }
+/** Where the snowcat shed stands, relative to the village centre. */
+export const DEPOT_OFFSET = { x: 92, z: 86 };
 export const newModel = (): Model => ({ body: new MeshBuilder(), glow: new MeshBuilder() });
 
 interface ChaletOpts {
@@ -181,6 +185,12 @@ export function villageModel(place: (x: number, z: number) => number, cx: number
     b.box(0, 0.5, 0, 3, 1.5, 6, col);
     b.box(0, 2, -0.3, 2.7, 1.2, 3.2, PAL.glassDark, PAL.snow);
   }
+  // Snowcat shed, doors facing the slopes.
+  const shed = shedModel();
+  const sy = place(cx + DEPOT_OFFSET.x, cz + DEPOT_OFFSET.z + 4);
+  shed.body.at(cx + DEPOT_OFFSET.x, sy, cz + DEPOT_OFFSET.z + 4, Math.PI);
+  shed.glow.at(cx + DEPOT_OFFSET.x, sy, cz + DEPOT_OFFSET.z + 4, Math.PI);
+  m.extra = shed;
   put(0, 0, 0);
   return m;
 }
@@ -359,29 +369,151 @@ export function skierParts(): Record<'jacket' | 'hat' | 'skis' | 'board' | 'skis
   return { jacket: jacket.build(), hat: hat.build(), skis: skis.build(), board: board.build(), skisCarried: skisCarried.build(), boardCarried: boardCarried.build() };
 }
 
-/** A snowcat (piste groomer). Origin on the snow under its centre; +Z is forwards. */
+/**
+ * A snowcat (piste groomer). Origin on the snow under its centre; +Z is forwards.
+ * Tracks with grousers, a cab with a light bar and beacon, a wide front blade on push arms
+ * and a tiller with a finishing flap at the back that lays the corduroy.
+ */
 export function snowcatModel(): Model {
   const m = newModel();
   const { body: b, glow: w } = m;
-  const red = 0xd94a3d;
+  const red = 0xd3382f, dark = PAL.steelDark, yellow = 0xf2c94c;
+  // Tracks: rubber belt, drive wheels showing through, steel grousers across the top.
   for (const sx of [-1, 1]) {
-    b.box(sx * 2.1, 0, 0, 1.3, 1.5, 8.4, PAL.steelDark);
-    b.box(sx * 2.1, 1.5, 0, 1.5, 0.25, 8.0, PAL.snow);
+    const x = sx * 2.35;
+    b.box(x, 0, 0, 1.7, 1.35, 8.2, 0x2a2f3a);
+    b.box(x, 0.35, 4.3, 1.7, 1.0, 0.7, 0x2a2f3a);
+    b.box(x, 0.35, -4.3, 1.7, 1.0, 0.7, 0x2a2f3a);
+    for (let i = 0; i < 5; i++) b.box(x + sx * 0.72, 0.25, -3.2 + i * 1.6, 0.3, 0.9, 0.9, PAL.steel);
+    for (let i = 0; i < 12; i++) b.box(x, 1.35, -4.1 + i * 0.75, 1.9, 0.14, 0.22, 0xaab4c2);
+    // Track guard with a dusting of snow.
+    b.box(x, 1.55, -0.3, 1.9, 0.18, 6.2, red, PAL.snow);
   }
-  b.box(0, 0.9, 0.2, 3.4, 1.5, 7.2, red);
-  b.box(0, 2.4, 1.1, 3.2, 2.1, 3.2, red, PAL.snow);
-  b.box(0, 2.9, 1.2, 3.3, 1.2, 3.3, PAL.glassDark);
-  b.box(0, 4.5, 1.1, 3.4, 0.2, 3.4, PAL.snow);
-  // Front blade and rear tiller.
-  b.box(0, 0.1, 5.2, 6.4, 1.7, 0.5, 0xf2c94c);
-  b.beam([-1.2, 1.2, 4.2], [-1.2, 0.9, 5.1], 0.3, PAL.steelDark);
-  b.beam([1.2, 1.2, 4.2], [1.2, 0.9, 5.1], 0.3, PAL.steelDark);
-  b.box(0, 0.1, -5.3, 6.2, 0.7, 1.5, PAL.steel);
-  b.box(0, 0.05, -6.4, 6.4, 0.25, 1.2, 0xf2c94c);
-  // Work lights.
-  for (const sx of [-1, 1]) w.box(sx * 1.1, 4.7, 2.5, 0.6, 0.45, 0.4, 0xffffff);
-  w.box(0, 4.75, 0.2, 0.5, 0.5, 0.5, 0xffffff);
+  // Chassis, engine deck and exhaust.
+  b.box(0, 0.75, -0.2, 3.1, 1.2, 7.4, dark);
+  b.box(0, 1.9, -2.2, 3.5, 1.3, 3.6, red, PAL.snow);
+  b.box(0, 3.2, -2.9, 2.6, 0.5, 1.8, dark);
+  b.cyl(1.3, 3.2, -1.2, 0.2, 1.7, 5, dark);
+  // Cab: glass all round, white roof, light bar and beacon.
+  b.box(0, 1.9, 1.5, 3.4, 0.9, 3.4, red);
+  b.box(0, 2.8, 1.5, 3.5, 1.6, 3.5, PAL.glassDark);
+  for (const [cx, cz] of [[-1.7, -0.2], [1.7, -0.2], [-1.7, 3.2], [1.7, 3.2]]) b.box(cx, 2.8, cz, 0.3, 1.6, 0.3, red);
+  b.box(0, 4.4, 1.5, 3.8, 0.3, 3.9, 0xe9edf2, PAL.snow);
+  b.box(0, 4.7, 3.1, 3.2, 0.3, 0.3, dark);
+  for (const lx of [-1.3, -0.45, 0.45, 1.3]) w.box(lx, 4.62, 3.32, 0.5, 0.42, 0.2, 0xffffff);
+  for (const lx of [-1.2, 1.2]) w.box(lx, 4.6, -0.42, 0.45, 0.4, 0.2, 0xffffff);
+  w.cyl(0, 4.7, 1.3, 0.3, 0.55, 6, 0xffffff);
+  for (const sx of [-1, 1]) b.box(sx * 2.05, 3.3, 3.1, 0.5, 0.7, 0.12, dark); // mirrors
+  // Front blade on push arms, with side wings.
+  for (const sx of [-1, 1]) b.beam([sx * 1.3, 1.1, 3.4], [sx * 1.6, 0.9, 5.6], 0.34, dark);
+  b.box(0, 0.05, 5.9, 7.6, 1.9, 0.45, yellow);
+  b.box(0, 1.95, 5.9, 7.6, 0.16, 0.6, dark);
+  for (const sx of [-1, 1]) b.box(sx * 3.95, 0.05, 5.3, 0.3, 1.7, 1.5, yellow);
+  // Rear tiller: cutting drum under a hood, then the comb that leaves the corduroy.
+  for (const sx of [-1, 1]) b.beam([sx * 1.2, 1.2, -3.9], [sx * 1.6, 0.9, -5.4], 0.3, dark);
+  b.box(0, 0.15, -5.9, 7.2, 1.0, 1.5, 0xc8ced8, red);
+  b.box(0, 0.02, -7.2, 7.4, 0.16, 1.5, yellow);
+  for (let i = 0; i < 9; i++) b.box(-3.2 + i * 0.8, 0.18, -7.2, 0.12, 0.05, 1.5, 0xb8891f);
   return m;
+}
+
+/** The snowcat shed in the village: wide doors, a fuel tank and a workshop light. */
+export function shedModel(): Model {
+  const m = newModel();
+  const { body: b, glow: w } = m;
+  b.box(0, -9, 0, 27, 9.9, 15, PAL.stone);
+  b.box(0, 0.9, 0, 26, 8, 14, 0x74808f);
+  b.gable(0, 8.8, 0, 28.6, 4.6, 16.2, PAL.snow, 0x5d6878);
+  b.box(0, 8.45, 0, 28.2, 0.4, 15.8, PAL.steelDark);
+  // Two roller doors on the front (+Z) and a strip light above them.
+  for (const dx of [-6.4, 6.4]) {
+    b.box(dx, 0.9, 7.06, 9.6, 6.2, 0.22, 0x3b4452);
+    for (let i = 1; i < 6; i++) b.box(dx, 0.9 + i, 7.2, 9.6, 0.08, 0.06, 0x596273);
+  }
+  w.box(0, 7.6, 7.12, 20, 0.5, 0.2, 0xffffff);
+  b.box(0, 7.45, 7.3, 6, 0.9, 0.2, 0xd3382f);
+  // Fuel tank on a cradle.
+  b.box(15.5, 0, -2, 3.4, 1.2, 6.4, PAL.steelDark);
+  b.box(15.5, 1.2, -2, 3, 2.6, 6, 0xe9edf2, PAL.snow);
+  return m;
+}
+
+/** Terrain-park features. Origin on the snow; +Z is the direction of travel. */
+export function kickerGeometry(): THREE.BufferGeometry {
+  const b = new MeshBuilder();
+  const w = 3.6, back = -6, lip = 3.2, h = 3.4, snow = PAL.snow, side = 0xcbdcf2;
+  b.quad([-w, 0, back], [w, 0, back], [w, h, lip], [-w, h, lip], snow); // the ramp
+  b.quad([w, 0, lip], [-w, 0, lip], [-w, h, lip], [w, h, lip], side); // the lip face
+  b.tri([-w, 0, back], [-w, h, lip], [-w, 0, lip], side);
+  b.tri([w, 0, back], [w, 0, lip], [w, h, lip], side);
+  b.box(0, h - 0.02, lip - 0.5, w * 2, 0.06, 0.5, 0x2d7dd2); // dye line on the take-off
+  return b.build();
+}
+export function railGeometry(): THREE.BufferGeometry {
+  const b = new MeshBuilder();
+  for (const z of [-3.2, 3.2]) b.box(0, -1, z, 0.3, 2.7, 0.3, PAL.steelDark);
+  b.box(0, 1.7, 0, 0.36, 0.3, 8.6, 0xf2a03d);
+  return b.build();
+}
+export function boxGeometry(): THREE.BufferGeometry {
+  const b = new MeshBuilder();
+  b.box(0, -1, 0, 1.7, 2.5, 8.4, 0x3a3f8f, 0x30c5c0);
+  return b.build();
+}
+
+/** A floodlight mast: the pole, and separately its lamp so the lamp can glow. */
+export function floodlightGeometry(): { pole: THREE.BufferGeometry; lamp: THREE.BufferGeometry } {
+  const pole = new MeshBuilder(), lamp = new MeshBuilder();
+  pole.cyl(0, -2, 0, 0.3, 13, 5, PAL.steel, 0.2);
+  pole.box(0, 10.8, 0.8, 0.3, 0.3, 2.2, PAL.steel);
+  pole.box(0, 10.9, 1.9, 2.4, 0.5, 1.3, PAL.steelDark, PAL.snow);
+  lamp.box(0, 10.72, 1.9, 2.1, 0.2, 1.0, 0xffffff);
+  return { pole: pole.build(), lamp: lamp.build() };
+}
+
+/** A snow gun on a lance, and the plume it throws when running. +Z points across the run. */
+export function snowGunGeometry(): { gun: THREE.BufferGeometry; plume: THREE.BufferGeometry } {
+  const gun = new MeshBuilder(), plume = new MeshBuilder();
+  gun.cyl(0, -2, 0, 0.5, 2.8, 5, 0x2d7dd2);
+  gun.beam([0, 0.6, 0], [0, 6.4, 2.2], 0.3, PAL.steel);
+  gun.box(0, 6.1, 2.4, 0.9, 0.9, 1.3, 0xf2c94c);
+  // The plume: a wide, shallow cone of spray drifting down across the piste.
+  for (let i = 0; i < 6; i++) {
+    const a0 = (i / 6) * Math.PI * 2, a1 = ((i + 1) / 6) * Math.PI * 2;
+    plume.tri([0, 6.6, 3], [Math.cos(a0) * 5, 1 + Math.sin(a0) * 2.2, 15], [Math.cos(a1) * 5, 1 + Math.sin(a1) * 2.2, 15], 0xffffff);
+  }
+  return { gun: gun.build(), plume: plume.build() };
+}
+
+/** Winch anchor at the top of a steep run: a stout post with a cable eye. */
+export function anchorGeometry(): THREE.BufferGeometry {
+  const b = new MeshBuilder();
+  b.cyl(0, -2, 0, 0.75, 5.2, 6, 0xd3382f, 0.6);
+  b.box(0, 3.2, 0, 1.9, 0.5, 1.9, PAL.steelDark, PAL.snow);
+  b.cyl(0, 3.7, 0, 0.3, 0.7, 5, PAL.steel);
+  return b.build();
+}
+
+/** A ski patroller (red jacket, white cross), and the rescue sled they tow. */
+export function patrolGeometry(): { patroller: THREE.BufferGeometry; sled: THREE.BufferGeometry } {
+  const p = new MeshBuilder(), sled = new MeshBuilder();
+  const red = 0xd3382f;
+  p.box(-0.3, 0.12, 0, 0.45, 1.2, 0.55, 0x20242e);
+  p.box(0.3, 0.12, 0, 0.45, 1.2, 0.55, 0x20242e);
+  p.box(0, 1.3, 0, 1.25, 1.5, 0.85, red);
+  p.box(-0.82, 1.5, 0.12, 0.38, 1.15, 0.45, red);
+  p.box(0.82, 1.5, 0.12, 0.38, 1.15, 0.45, red);
+  p.box(0, 1.75, -0.45, 0.24, 0.8, 0.06, 0xffffff);
+  p.box(0, 2.03, -0.45, 0.8, 0.24, 0.06, 0xffffff);
+  p.box(0, 2.8, 0, 0.72, 0.5, 0.7, PAL.skin);
+  p.box(0, 3.25, 0, 0.82, 0.42, 0.82, 0x20242e);
+  p.box(-0.32, 0, 0.25, 0.26, 0.1, 3.5, 0x39414f);
+  p.box(0.32, 0, 0.25, 0.26, 0.1, 3.5, 0x39414f);
+  // The sled rides behind on two rigid handles.
+  for (const sx of [-1, 1]) sled.beam([sx * 0.5, 1.3, -0.6], [sx * 0.6, 0.6, -2.4], 0.1, PAL.steel);
+  sled.box(0, 0.05, -4.3, 1.5, 0.5, 4.2, 0xf2a03d);
+  sled.box(0, 0.55, -4.3, 1.2, 0.5, 3.6, 0xf7d046);
+  return { patroller: p.build(), sled: sled.build() };
 }
 
 export function markerGeometry(): THREE.BufferGeometry {

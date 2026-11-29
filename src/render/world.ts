@@ -8,12 +8,16 @@ import { DIFF_HEX, MAX_GUESTS, VILLAGE, WORLD_SIZE, type Vec2 } from '../config'
 import { BUILDING_TYPES } from '../sim/buildings';
 import type { Game } from '../sim/game';
 import type { Lift, LiftPlan } from '../sim/lifts';
-import { mogulSpots, newRunSample, type RunPlan } from '../sim/runs';
+import { MADE_SNOW_MAX, mogulSpots, newRunSample, type RunPlan } from '../sim/runs';
 import { St } from '../sim/skiers';
 import type { Terrain } from '../world/terrain';
 import { GroundTexture } from './ground';
 import { MeshBuilder } from './meshkit';
-import { buildingModel, carrierGeometry, liftStructure, markerGeometry, PAL, skierParts, snowcatModel, treeGeometry, villageModel, type Model } from './models';
+import {
+  anchorGeometry, boxGeometry, buildingModel, carrierGeometry, floodlightGeometry, kickerGeometry, liftStructure, markerGeometry, PAL,
+  patrolGeometry, railGeometry, skierParts, snowcatModel, snowGunGeometry, treeGeometry, villageModel, type Model,
+} from './models';
+import type { PatrolSprite } from '../sim/patrol';
 
 interface LightKey {
   h: number;
@@ -82,6 +86,19 @@ export class World {
   /** Lower-body and gear variants: skis on, board on, skis carried, board carried. */
   private gearMeshes: THREE.InstancedMesh[] = [];
   private cats: THREE.Group[] = [];
+  private cables: THREE.Line[] = [];
+  /** Things standing on the runs: park features, floodlights, snow guns, winch anchors. */
+  private runProps = new THREE.Group();
+  private plumes: THREE.InstancedMesh | null = null;
+  private plumeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide });
+  private patrolMesh!: THREE.InstancedMesh;
+  private sledMesh!: THREE.InstancedMesh;
+  private patrolSprites: PatrolSprite[] = [];
+  private terrainMat!: THREE.MeshLambertMaterial;
+  private guestMat!: THREE.MeshLambertMaterial;
+  private snowfall!: THREE.Points;
+  private snowUniforms = { uTime: { value: 0 }, uCenter: { value: new THREE.Vector3() }, uSize: { value: 2 }, uOpacity: { value: 0 } };
+  private surfaceSeen = -1;
   private moguls: THREE.InstancedMesh | null = null;
   private mogulGeo = mogulGeometry();
   private snowMat = new THREE.MeshLambertMaterial({ color: 0xf6f9ff, flatShading: true });
@@ -141,6 +158,8 @@ export class World {
     this.buildForest();
     this.buildVillage();
     this.buildSkiers();
+    this.buildSnowfall();
+    this.scene.add(this.runProps);
     this.scene.add(this.structures);
 
     this.previewMesh = new THREE.Mesh(new THREE.BufferGeometry(), this.previewMat);
@@ -213,7 +232,11 @@ export class World {
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.computeVertexNormals();
-    const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, map: this.ground.texture }));
+    this.terrainMat = new THREE.MeshLambertMaterial({
+      vertexColors: true, flatShading: true, map: this.ground.texture,
+      emissive: 0xffffff, emissiveMap: this.ground.lightTexture, emissiveIntensity: 0,
+    });
+    const mesh = new THREE.Mesh(geo, this.terrainMat);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     this.scene.add(mesh);
@@ -276,6 +299,7 @@ export class World {
     body.receiveShadow = true;
     group.add(body);
     if (!model.glow.empty) group.add(new THREE.Mesh(model.glow.build(), this.glowMat));
+    if (model.extra) this.addModel(group, model.extra);
     parent.add(group);
     return group;
   }
@@ -286,7 +310,7 @@ export class World {
 
   private buildSkiers() {
     const parts = skierParts();
-    const tint = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+    const tint = (this.guestMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, emissive: 0x6d7fa8, emissiveIntensity: 0 }));
     const mk = (geo: THREE.BufferGeometry) => {
       const m = new THREE.InstancedMesh(geo, tint, MAX_GUESTS);
       m.frustumCulled = false;
@@ -301,6 +325,56 @@ export class World {
     this.jacketMesh = mk(parts.jacket);
     this.hatMesh = mk(parts.hat);
     this.gearMeshes = [mk(parts.skis), mk(parts.board), mk(parts.skisCarried), mk(parts.boardCarried)];
+    const pg = patrolGeometry();
+    const mkPatrol = (geo: THREE.BufferGeometry) => {
+      const m = new THREE.InstancedMesh(geo, this.structMat, 12);
+      m.frustumCulled = false;
+      m.castShadow = true;
+      m.count = 0;
+      this.scene.add(m);
+      return m;
+    };
+    this.patrolMesh = mkPatrol(pg.patroller);
+    this.sledMesh = mkPatrol(pg.sled);
+  }
+
+  /** Falling snow: a box of flakes that follows the camera and wraps around, driven in the shader. */
+  private buildSnowfall() {
+    const count = this.mobile ? 2200 : 4500;
+    const seeds = new Float32Array(count * 3);
+    for (let i = 0; i < seeds.length; i++) seeds[i] = Math.random();
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(seeds, 3));
+    const mat = new THREE.ShaderMaterial({
+      uniforms: this.snowUniforms,
+      transparent: true,
+      depthWrite: false,
+      vertexShader: `
+        uniform float uTime; uniform vec3 uCenter; uniform float uSize;
+        void main() {
+          vec3 box = vec3(760.0, 420.0, 760.0);
+          vec3 p = position * box;
+          p.y = mod(p.y - uTime * (24.0 + position.x * 16.0), box.y);
+          p.x = mod(p.x + uTime * 11.0 + sin(uTime * 0.6 + position.z * 6.28) * 7.0, box.x);
+          p += uCenter - box * 0.5;
+          p.y += box.y * 0.3;
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
+          gl_Position = projectionMatrix * mv;
+          gl_PointSize = uSize * (0.6 + position.y * 0.8) * (420.0 / -mv.z);
+        }`,
+      fragmentShader: `
+        uniform float uOpacity;
+        void main() {
+          float d = length(gl_PointCoord - 0.5);
+          if (d > 0.5) discard;
+          gl_FragColor = vec4(1.0, 1.0, 1.0, uOpacity * smoothstep(0.5, 0.15, d));
+        }`,
+    });
+    this.snowfall = new THREE.Points(geo, mat);
+    this.snowfall.frustumCulled = false;
+    this.snowfall.renderOrder = 3;
+    this.snowfall.visible = false;
+    this.scene.add(this.snowfall);
   }
 
   // ---------------------------------------------------------------- structures
@@ -368,8 +442,73 @@ export class World {
       this.markers = m;
       this.scene.add(m);
     }
+    this.syncRunProps();
     this.ground.redraw();
     this.syncMoguls();
+  }
+
+  /** Park features, floodlights, snow guns and winch anchors along the runs. */
+  private syncRunProps() {
+    for (const child of [...this.runProps.children]) {
+      this.runProps.remove(child);
+      (child as THREE.InstancedMesh).dispose?.();
+    }
+    this.plumes = null;
+    type Spot = { x: number; z: number; rot: number };
+    const kickers: Spot[] = [], rails: Spot[] = [], boxes: Spot[] = [], lights: Spot[] = [], guns: Spot[] = [], anchors: Spot[] = [];
+    const smp = newRunSample();
+    for (const run of this.game.runs) {
+      for (const f of run.features) {
+        run.at(f.s, smp);
+        const spot = { x: smp.x - smp.tz * f.off, z: smp.z + smp.tx * f.off, rot: Math.atan2(smp.tx, smp.tz) };
+        (f.kind === 'kicker' ? kickers : f.kind === 'rail' ? rails : boxes).push(spot);
+      }
+      const edge = run.width * 0.5 + 2.5;
+      if (run.lit) {
+        for (let d = 14, n = 0; d < run.length - 6; d += 44, n++) {
+          run.at(d, smp);
+          const side = n % 2 ? 1 : -1;
+          // Lamp arm points back across the piste.
+          lights.push({ x: smp.x - smp.tz * edge * side, z: smp.z + smp.tx * edge * side, rot: Math.atan2(smp.tz * side, -smp.tx * side) });
+        }
+      }
+      if (run.snowmaking) {
+        for (let d = 30; d < run.length - 10; d += 68) {
+          run.at(d, smp);
+          guns.push({ x: smp.x + smp.tz * edge, z: smp.z - smp.tx * edge, rot: Math.atan2(-smp.tz, smp.tx) });
+        }
+      }
+      if (run.winch) {
+        run.at(0, smp);
+        anchors.push({ x: smp.x - smp.tx * 5, z: smp.z - smp.tz * 5, rot: 0 });
+      }
+    }
+    const place = (geo: THREE.BufferGeometry, spots: Spot[], mat: THREE.Material = this.structMat, shadow = true) => {
+      if (!spots.length) return null;
+      const m = new THREE.InstancedMesh(geo, mat, spots.length);
+      m.castShadow = shadow;
+      m.receiveShadow = shadow;
+      spots.forEach((sp, i) => {
+        this.dummy.position.set(sp.x, this.terrain.heightAt(sp.x, sp.z), sp.z);
+        this.dummy.rotation.set(0, sp.rot, 0);
+        this.dummy.scale.set(1, 1, 1);
+        this.dummy.updateMatrix();
+        m.setMatrixAt(i, this.dummy.matrix);
+      });
+      m.computeBoundingSphere();
+      this.runProps.add(m);
+      return m;
+    };
+    place(kickerGeometry(), kickers);
+    place(railGeometry(), rails);
+    place(boxGeometry(), boxes);
+    place(anchorGeometry(), anchors);
+    const fl = floodlightGeometry();
+    place(fl.pole, lights);
+    place(fl.lamp, lights, this.glowMat, false);
+    const sg = snowGunGeometry();
+    place(sg.gun, guns);
+    this.plumes = place(sg.plume, guns, this.plumeMat, false);
   }
 
   /** Rebuild the 3D mogul bumps to match how worn each run is. */
@@ -454,7 +593,7 @@ export class World {
         this.hatMesh.setColorAt(i, this.tmpC.setHex(sk.hat));
         colorDirty = true;
       }
-      const fallen = sk.state === St.Fallen;
+      const fallen = sk.state === St.Fallen || sk.state === St.Hurt;
       // On foot guests carry their gear and bob along; otherwise they are on their skis or board.
       const walking = sk.state === St.Walk && sk.onFoot;
       const step = walking ? sk.stride * 1.45 : 0;
@@ -462,6 +601,11 @@ export class World {
       if (walking) d.rotation.set(0, sk.heading, Math.sin(step) * 0.07, 'YXZ');
       else if (sk.boarder) d.rotation.set(sk.state === St.Ski ? sk.lean : 0, sk.heading - Math.PI / 2 + (sk.state === St.Ski ? 0 : Math.PI / 2), fallen ? 1.35 : 0, 'YXZ');
       else d.rotation.set(fallen ? -1.35 : 0, sk.heading, sk.lean, 'YXZ');
+      if (sk.air >= 0 && sk.state === St.Ski && sk.airKind === 'kicker') {
+        // Airborne off a kicker: boarders spin a 360, skiers tuck back into a grab.
+        if (sk.boarder) d.rotation.y += sk.air * Math.PI * 2;
+        else d.rotation.x = -0.55 * Math.sin(sk.air * Math.PI);
+      }
       d.scale.setScalar(1.22);
       d.updateMatrix();
       this.jacketMesh.setMatrixAt(i, d.matrix);
@@ -475,29 +619,87 @@ export class World {
       this.hatMesh.instanceColor!.needsUpdate = true;
     }
 
-    // Snowcats working their way up the runs.
-    let cat = 0;
-    for (const run of game.runs) {
-      if (run.catAt < 0) continue;
-      if (!this.cats[cat]) this.cats[cat] = this.addModel(this.scene, snowcatModel());
-      const g = this.cats[cat++];
-      run.at(run.catAt, this.catSample);
-      g.visible = true;
-      g.position.set(this.catSample.x, this.terrain.heightAt(this.catSample.x, this.catSample.z), this.catSample.z);
-      g.rotation.y = Math.atan2(-this.catSample.tx, -this.catSample.tz);
+    // The snowcat fleet: parked at the shed, driving to a run, or grooming it.
+    const fleet = game.groomers.cats;
+    let cable = 0;
+    for (let i = 0; i < Math.max(fleet.length, this.cats.length); i++) {
+      const cat = fleet[i];
+      if (cat && !this.cats[i]) {
+        this.cats[i] = this.addModel(this.scene, snowcatModel());
+        this.cats[i].scale.setScalar(1.1);
+      }
+      const g = this.cats[i];
+      if (!g) continue;
+      g.visible = !!cat;
+      if (!cat) continue;
+      g.position.set(cat.x, cat.y, cat.z);
+      // Tilt with the slope so it sits on the snow rather than floating level.
+      const fx = Math.sin(cat.heading), fz = Math.cos(cat.heading);
+      const pitch = Math.atan2(this.terrain.heightAt(cat.x - fx * 4, cat.z - fz * 4) - this.terrain.heightAt(cat.x + fx * 4, cat.z + fz * 4), 8);
+      g.rotation.set(pitch, cat.heading, 0, 'YXZ');
+      const run = cat.winched ? game.runById(cat.runId) : undefined;
+      if (run) {
+        // Winch cable from the anchor at the top of the run down to the cat.
+        if (!this.cables[cable]) {
+          const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+          this.cables[cable] = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0x1c2230 }));
+          this.cables[cable].frustumCulled = false;
+          this.scene.add(this.cables[cable]);
+        }
+        const line = this.cables[cable++];
+        const pos = line.geometry.getAttribute('position') as THREE.BufferAttribute;
+        const p = run.plan;
+        const ax = p.x[0] - p.tx[0] * 5, az = p.z[0] - p.tz[0] * 5;
+        pos.setXYZ(0, ax, this.terrain.heightAt(ax, az) + 4.2, az);
+        pos.setXYZ(1, cat.x, cat.y + 3.4, cat.z);
+        pos.needsUpdate = true;
+        line.visible = true;
+      }
     }
-    for (let i = cat; i < this.cats.length; i++) this.cats[i].visible = false;
+    for (let i = cable; i < this.cables.length; i++) this.cables[i].visible = false;
 
-    // Repaint the snow when a run has visibly worn or been groomed (checked a couple of times a second).
-    if (++this.frame % 30 === 0 && this.ground.wearChanged) {
+    // Ski patrol at work.
+    const sprites = game.patrol.sprites(this.patrolSprites);
+    let sleds = 0;
+    sprites.slice(0, 12).forEach((sp, i) => {
+      d.position.set(sp.x, sp.y, sp.z);
+      d.rotation.set(0, sp.heading, 0);
+      d.scale.setScalar(1.22);
+      d.updateMatrix();
+      this.patrolMesh.setMatrixAt(i, d.matrix);
+      if (sp.towing) this.sledMesh.setMatrixAt(sleds++, d.matrix);
+    });
+    this.patrolMesh.count = Math.min(12, sprites.length);
+    this.sledMesh.count = sleds;
+    this.patrolMesh.instanceMatrix.needsUpdate = true;
+    this.sledMesh.instanceMatrix.needsUpdate = true;
+
+    // Snow guns throw a plume while they are making snow.
+    if (this.plumes) this.plumes.visible = game.snowmakingOn && game.runs.some((r) => r.snowmaking && r.madeSnow < MADE_SNOW_MAX);
+
+    // Repaint the snow when a run has visibly worn, been groomed, or a cat is working on it.
+    if (++this.frame % 30 === 0 && (this.ground.wearChanged || game.surfaceVersion !== this.surfaceSeen)) {
+      this.surfaceSeen = game.surfaceVersion;
       this.ground.redraw();
       this.syncMoguls();
     }
 
+    // Weather: falling snow around the camera, and lit pistes and guests glowing after dark.
+    const fallRate = game.weather.rate(game.hour);
+    this.snowfall.visible = fallRate > 0;
+    if (fallRate > 0) {
+      this.snowUniforms.uTime.value = performance.now() / 1000;
+      this.snowUniforms.uCenter.value.copy(this.focus);
+      this.snowUniforms.uSize.value = this.renderer.getPixelRatio() * (fallRate > 1.5 ? 2.6 : 2.0);
+      this.snowUniforms.uOpacity.value = fallRate > 1.5 ? 0.95 : 0.75;
+    }
+    this.terrainMat.emissiveIntensity = this.glow * 0.95;
+    this.guestMat.emissiveIntensity = this.glow * 0.55;
+
     if (Math.abs(game.hour - this.lastHour) > 0.02) this.setDaylight(game.hour);
     // Haze starts behind whatever the camera is looking at, however far out it is zoomed.
     const fog = this.scene.fog as THREE.Fog;
-    fog.near = this.focusDist * 1.15 + 500;
+    fog.near = (this.focusDist * 1.15 + 500) * (1 - 0.45 * game.weather.cloud(game.hour));
     fog.far = this.focusDist * 3 + 3200;
     this.fitShadows();
   }
@@ -563,8 +765,13 @@ export class World {
     this.hemi.intensity = a.hemiI + (b.hemiI - a.hemiI) * t;
     this.glow = a.glow + (b.glow - a.glow) * t;
 
-    const top = mix(a.top, b.top).getStyle();
-    const botC = mix(a.bot, b.bot).clone();
+    // Cloud cover greys the sky, dims the sun and flattens the light.
+    const cloud = this.game.weather.cloud(hour);
+    this.sun.intensity *= 1 - 0.62 * cloud;
+    this.hemi.intensity *= 1 + 0.14 * cloud;
+    const grey = new THREE.Color(0xaab4c2).multiplyScalar(0.35 + 0.65 * (1 - this.glow));
+    const top = mix(a.top, b.top).clone().lerp(grey, cloud * 0.85).getStyle();
+    const botC = mix(a.bot, b.bot).clone().lerp(grey.clone().multiplyScalar(1.18), cloud * 0.8);
     const ctx = this.skyCanvas.getContext('2d')!;
     const g = ctx.createLinearGradient(0, 0, 0, 256);
     g.addColorStop(0, top);

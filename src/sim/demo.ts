@@ -112,5 +112,15 @@ export function buildDemo(game: Game) {
     }
   }
   game.addBuilding('lodge', -34, 398, 0.5, { free: true });
+  // A working crew: two snowcats, a mechanic and a patroller. The first steep run gets a winch
+  // anchor so the cats can groom it; any other stays a bumps run.
+  game.staff = { groomers: 2, mechanics: 1, patrol: 1 };
+  game.groomers.syncFleet(2);
+  const steep = game.runs.find((r) => r.needsWinch);
+  if (steep) {
+    steep.winch = true;
+    steep.groom = true;
+  }
+  game.changed();
   game.money = 60000;
 }
