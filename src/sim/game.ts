@@ -263,6 +263,7 @@ export class Game {
     let resurfaced = false;
     for (const r of this.runs) {
       // Falling snow fills in the bumps; a thaw eats machine-made snow too.
+      if (fall > 0) r.snowOn(fall);
       if (fall > 0 && r.restore(r.condition + fall * 1.2)) resurfaced = true;
       if (melt > 0 && r.madeSnow > 0) r.madeSnow = Math.max(0, r.madeSnow - melt);
     }

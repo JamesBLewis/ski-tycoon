@@ -151,6 +151,27 @@ export class Sound {
     osc.stop(at + len + 0.02);
   }
 
+  private lastGate = 0;
+
+  /**
+   * A gate at a lift: the bright blip of a ticket reader accepting a pass, or the soft clunk of the
+   * timing gates dropping open. `near` is 0 to 1 for how close the camera is.
+   */
+  gate(kind: 'scan' | 'time', near: number) {
+    const ctx = this.ctx;
+    if (!ctx || !this.enabled || ctx.state !== 'running' || near <= 0) return;
+    const t = ctx.currentTime;
+    // A busy maze reads a pass several times a second: let them overlap a little, not pile up.
+    if (t - this.lastGate < 0.07) return;
+    this.lastGate = t;
+    if (kind === 'scan') {
+      this.tone(2093, t, 0.07, 0.035 * near, 'square');
+      this.tone(2637, t + 0.06, 0.09, 0.03 * near, 'square');
+    } else {
+      this.tone(196, t, 0.09, 0.07 * near, 'triangle', 0.6);
+    }
+  }
+
   /** A short interface sound. */
   play(cue: Cue) {
     const ctx = this.ctx;

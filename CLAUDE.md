@@ -127,7 +127,9 @@ the plan depends on that upgrade and `rebuild` is called when any upgrade is fit
 (`lift.deckAt`, `game.surfaceAt`) and a ramp leads up to it under the queue. A carrier's position `u` runs once round the loop:
 up the line, half a turn round the top bullwheel (`arc`), down, and round the bottom one; `cablePoint(u)` gives position
 and heading. Riders board at `LOAD_AT` and get off at `L - UNLOAD_AT`, so nobody rides round a wheel. Guests go
-queue (`St.Queue`, front row is the wait line) to load board (`St.Load`, `lift.loading`) to carrier (`St.Ride`).
+queue (`St.Queue`, front row is the wait line) to load board (`St.Load`, `lift.loading`) to carrier (`St.Ride`). The queue
+is a path: `sk.qT` is the distance still to shuffle (`slotT`, `mazePoint`), entered at `mazeEntry` through the turnstiles,
+and only guests who have reached the wait line are let on to the board.
 `speedAt(u)` is constant for fixed grips; detachable lifts and gondolas crawl inside `TERMINAL`, and carriers are kept an
 equal time apart (`respace`), which is what makes them bunch in stations. Upgrades can declare a prerequisite (`needs`).
 >>>>>>> origin/main

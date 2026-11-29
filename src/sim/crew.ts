@@ -1,3 +1,5 @@
+import { LOAD_AT } from './lifts';
+import { VILLAGE_DESK } from './tickets';
 import { VILLAGE, type Vec2 } from '../config';
 import type { Game } from './game';
 import { DEPOT } from './groomers';
@@ -24,6 +26,20 @@ export interface Sled {
   state: 'home' | 'out' | 'post' | 'back';
   post: Post | null;
   path: Vec2[];
+  /**
+   * What the operator is doing: indoors at base, riding the snowmobile, walking from it to the job,
+   * at work, or walking back to it at the end of the day. The snowmobile waits wherever it was parked.
+   */
+  duty: 'off' | 'riding' | 'toWork' | 'working' | 'toSled';
+  /** Where the operator is when on foot, and which way they face. */
+  ox: number;
+  oz: number;
+  oHeading: number;
+  /** Where they work, and whether that is indoors (a shop or ticket office) and so out of sight. */
+  wx: number;
+  wz: number;
+  wFace: number;
+  inside: boolean;
 }
 
 /** Operators the village yard can house before a staff base is needed. */
@@ -32,6 +48,7 @@ export const BASE_BEDS = 8;
 /** Game hours before first chair that the crew sets off. */
 export const CREW_LEAD = 1.2;
 const SLED_SPEED = 26;
+const WALK_SPEED = 4.6;
 const key = (kind: string, id: number) => `${kind}:${id}`;
 
 /**
@@ -101,7 +118,7 @@ export class Crew {
     const want = Math.min(game.staff.operators, this.beds);
     while (this.sleds.length > want) this.sleds.pop();
     while (this.sleds.length < want) {
-      this.sleds.push({ id: this.nextId++, baseId: -1, x: 0, y: 0, z: 0, heading: Math.PI, state: 'home', post: null, path: [] });
+      this.sleds.push({ id: this.nextId++, baseId: -1, x: 0, y: 0, z: 0, heading: Math.PI, state: 'home', post: null, path: [], duty: 'off', ox: 0, oz: 0, oHeading: 0, wx: 0, wz: 0, wFace: 0, inside: false });
     }
     // Fill the village yard first, then each staff base in turn.
     const bases = this.bases();
@@ -126,6 +143,9 @@ export class Crew {
     sled.state = 'home';
     sled.post = null;
     sled.path = [];
+    sled.duty = 'off';
+    sled.ox = p.x;
+    sled.oz = p.z;
   }
 
   private refresh() {
@@ -137,7 +157,8 @@ export class Crew {
         if (s.state !== 'home') this.sendHome(s);
         continue;
       }
-      if (s.state === 'post' && s.post) this.staffedKeys.add(key(s.post.kind, s.post.id));
+      // A post is staffed once its operator has walked over from the snowmobile and started work.
+      if (s.state === 'post' && s.duty === 'working' && s.post) this.staffedKeys.add(key(s.post.kind, s.post.id));
     }
     for (const b of this.game.buildings) b.staffed = !b.type.staffed || this.isStaffed(b.type.tickets ? 'desk' : 'building', b.id);
   }
@@ -159,6 +180,7 @@ export class Crew {
       if (!best) break;
       best.post = post;
       best.state = 'out';
+      best.duty = 'riding';
       best.path = this.routeTo(best, post);
     }
   }
@@ -179,6 +201,35 @@ export class Crew {
     sled.path = direct < 140 ? [slot] : this.game.groomers.route(sled, g.nearestUsable(slot.x, slot.z), slot);
     sled.state = 'back';
     sled.post = null;
+    // Anyone who had got off walks back to where they left the snowmobile before it goes anywhere.
+    if (sled.duty === 'working' || sled.duty === 'toWork') {
+      if (sled.duty === 'working') {
+        sled.ox = sled.wx;
+        sled.oz = sled.wz;
+      }
+      sled.duty = 'toSled';
+      sled.inside = false;
+    }
+  }
+
+  /** Where the operator of a post stands to do the job. */
+  private workSpot(post: Post): { x: number; z: number; face: number; inside: boolean } {
+    const game = this.game;
+    if (post.kind === 'lift') {
+      const l = game.liftById(post.id);
+      if (l) {
+        // Beside the load board, on the uphill-rope side, facing the riders as they sit down.
+        const side = l.gauge * 0.5 + (l.type.surface ? 2.6 : Math.max(3.4, l.seats * 1.15 + 0.8) / 2 + 1.5);
+        const along = LOAD_AT - 0.3;
+        return { x: l.a.x + l.dirX * along - l.dirZ * side, z: l.a.z + l.dirZ * along + l.dirX * side, face: Math.atan2(l.dirZ, -l.dirX), inside: false };
+      }
+    }
+    const b = post.id >= 0 ? game.buildingById(post.id) : undefined;
+    if (b) {
+      const door = b.door({ x: 0, z: 0 });
+      return { x: door.x, z: door.z, face: b.rot + Math.PI, inside: true };
+    }
+    return { x: VILLAGE_DESK.x, z: VILLAGE_DESK.z - 1.5, face: 0, inside: true };
   }
 
   /** Morning: everyone to their posts. */
@@ -210,6 +261,8 @@ export class Crew {
         s.y = this.game.terrain.heightAt(s.x, s.z);
         s.state = 'post';
         s.path = [];
+        const w = this.workSpot(s.post);
+        Object.assign(s, { duty: 'working', wx: w.x, wz: w.z, wFace: w.face, inside: w.inside, ox: w.x, oz: w.z, oHeading: w.face });
       }
     }
     this.refresh();
@@ -218,7 +271,28 @@ export class Crew {
   update(dt: number) {
     let arrived = false;
     for (const s of this.sleds) {
-      if (s.state !== 'out' && s.state !== 'back') continue;
+      if (s.duty === 'toWork' || s.duty === 'toSled') {
+        // On foot between the snowmobile and the job.
+        const tx = s.duty === 'toWork' ? s.wx : s.x, tz = s.duty === 'toWork' ? s.wz : s.z;
+        const dx = tx - s.ox, dz = tz - s.oz;
+        const d = Math.hypot(dx, dz);
+        const step = WALK_SPEED * dt;
+        if (d <= step) {
+          s.ox = tx;
+          s.oz = tz;
+          if (s.duty === 'toWork') {
+            s.duty = 'working';
+            s.oHeading = s.wFace;
+            arrived = true;
+          } else s.duty = 'riding';
+        } else {
+          s.ox += (dx / d) * step;
+          s.oz += (dz / d) * step;
+          s.oHeading = Math.atan2(dx, dz);
+        }
+        continue;
+      }
+      if ((s.state !== 'out' && s.state !== 'back') || s.duty !== 'riding') continue;
       let budget = SLED_SPEED * dt;
       while (s.path.length && budget > 0) {
         const wp = s.path[0];
@@ -242,9 +316,11 @@ export class Crew {
       }
       s.y = this.game.terrain.heightAt(s.x, s.z);
       if (!s.path.length) {
-        if (s.state === 'out') {
+        if (s.state === 'out' && s.post) {
+          // Parked. Off the snowmobile and over to the job on foot.
           s.state = 'post';
-          arrived = true;
+          const w = this.workSpot(s.post);
+          Object.assign(s, { duty: 'toWork', wx: w.x, wz: w.z, wFace: w.face, inside: w.inside, ox: s.x, oz: s.z });
         } else this.park(s);
       }
     }

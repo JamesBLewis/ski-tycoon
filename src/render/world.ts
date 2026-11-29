@@ -1,6 +1,7 @@
 import { Lot, type LotSpec } from '../sim/lots';
 import { disposeLotMesh, lotMesh } from './lots';
-import type { BirdKind, Species } from '../sim/wildlife';
+import { TRACK_CAP, type BirdKind, type Species } from '../sim/wildlife';
+import { GATE_OPEN, SCAN_OPEN } from '../sim/lifts';
 import { ROAD_WIDTH, type RoadPlan } from '../sim/roads';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -19,7 +20,7 @@ import type { Terrain } from '../world/terrain';
 import { GroundTexture } from './ground';
 import { MeshBuilder } from './meshkit';
 import {
-  anchorGeometry, birdGeometry, HOOD_HINGE, hoodGeometry, lotProps, boxGeometry, buildingModel, busGeometry, emuGeometry, kangarooGeometry, wombatGeometry, carGeometry, carrierGeometry, snowmobileGeometry, floodlightGeometry, kickerGeometry, liftStructure, markerGeometry, PAL,
+  anchorGeometry, birdGeometry, operatorGeometry, riderGeometry, gatePaddles, paddleGeometry, trackGeometry, type GatePaddle, HOOD_HINGE, hoodGeometry, lotProps, boxGeometry, buildingModel, busGeometry, emuGeometry, kangarooGeometry, wombatGeometry, carGeometry, carrierGeometry, snowmobileGeometry, floodlightGeometry, kickerGeometry, liftStructure, markerGeometry, PAL,
   patrolGeometry, railGeometry, skierParts, snowcatModel, snowGunGeometry, treeGeometry, villageModel, type Model,
 } from './models';
 import type { PatrolSprite } from '../sim/patrol';
@@ -87,7 +88,17 @@ export class World {
   private roadCars!: THREE.InstancedMesh;
   private roadBuses!: THREE.InstancedMesh;
   private sleds!: THREE.InstancedMesh;
+  private tmpN = new THREE.Vector3();
+  private tmpF = new THREE.Vector3();
+  private tmpR = new THREE.Vector3();
+  private tmpM = new THREE.Matrix4();
   private fauna!: Record<Species | BirdKind, THREE.InstancedMesh>;
+  private trackMeshes!: Record<Species, THREE.InstancedMesh>;
+  private trackStamp = -1;
+  private paddles!: THREE.InstancedMesh;
+  private riders!: THREE.InstancedMesh;
+  private operators!: THREE.InstancedMesh;
+  private paddleList: { lift: Lift; p: GatePaddle }[] = [];
   private terrainMesh!: THREE.Mesh;
   private liftViews = new Map<number, { lift: Lift; group: THREE.Group; carriers: THREE.InstancedMesh; hoods: THREE.InstancedMesh | null; version: number }>();
   private structures = new THREE.Group();
@@ -418,6 +429,24 @@ export class World {
       wombat: fleet(wombatGeometry(), 16, false), kangaroo: fleet(kangarooGeometry(), 24, false), emu: fleet(emuGeometry(), 12, false),
       cockatoo: fleet(birdGeometry('cockatoo'), 24, false), rosella: fleet(birdGeometry('rosella'), 12, false),
     };
+    // Animal tracks are multiplied on to the snow, so a print is a faint blue shadow that can fade to nothing.
+    const printMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff, fog: false, toneMapped: false, depthWrite: false, transparent: true,
+      blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.ZeroFactor,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    });
+    const prints = (kind: Species) => {
+      const m = new THREE.InstancedMesh(trackGeometry(kind), printMat, TRACK_CAP[kind]);
+      m.frustumCulled = false;
+      m.count = 0;
+      m.renderOrder = 1;
+      this.scene.add(m);
+      return m;
+    };
+    this.trackMeshes = { wombat: prints('wombat'), kangaroo: prints('kangaroo'), emu: prints('emu') };
+    this.paddles = fleet(paddleGeometry(), 240, false);
+    this.riders = fleet(riderGeometry(), 80, false);
+    this.operators = fleet(operatorGeometry(), 80, false);
   }
 
   /** Falling snow: a box of flakes that follows the camera and wraps around, driven in the shader. */
@@ -486,6 +515,8 @@ export class World {
       }
       this.liftViews.set(lift.id, { lift, group, carriers, hoods, version: lift.version });
     }
+
+    this.paddleList = game.lifts.flatMap((lift) => gatePaddles(lift).map((p) => ({ lift, p })));
 
     // Buildings are few and cheap: rebuild them all.
     while (this.structures.children.length) this.disposeGroup(this.structures.children[0] as THREE.Group);
@@ -844,8 +875,10 @@ export class World {
     this.roadBuses.instanceMatrix.needsUpdate = true;
     if (this.roadCars.instanceColor) this.roadCars.instanceColor.needsUpdate = true;
 
-    // The crew's snowmobiles: parked at base, out at their posts, or on the move.
+    // The crew: snowmobiles parked at base or left at a post, with a rider only while they are being
+    // ridden, and operators on foot walking to the job, working at a lift, or walking back.
     const crew = game.crew.sleds;
+    let nRiders = 0, nOps = 0;
     for (let i = 0; i < Math.min(80, crew.length); i++) {
       const s = crew[i];
       d.position.set(s.x, s.y, s.z);
@@ -853,9 +886,68 @@ export class World {
       d.scale.setScalar(1.15);
       d.updateMatrix();
       this.sleds.setMatrixAt(i, d.matrix);
+      if (s.duty === 'riding') this.riders.setMatrixAt(nRiders++, d.matrix);
+      else if (s.duty === 'toWork' || s.duty === 'toSled' || (s.duty === 'working' && !s.inside)) {
+        const walking = s.duty !== 'working';
+        const stride = walking ? (s.ox + s.oz) * 1.5 : 0;
+        d.position.set(s.ox, game.surfaceAt(s.ox, s.oz) + (walking ? Math.abs(Math.sin(stride)) * 0.24 : 0), s.oz);
+        d.rotation.set(0, s.oHeading, walking ? Math.sin(stride) * 0.07 : 0, 'YXZ');
+        d.scale.setScalar(1.18);
+        d.updateMatrix();
+        this.operators.setMatrixAt(nOps++, d.matrix);
+      }
     }
     this.sleds.count = Math.min(80, crew.length);
+    this.riders.count = nRiders;
+    this.operators.count = nOps;
+    this.riders.instanceMatrix.needsUpdate = true;
+    this.operators.instanceMatrix.needsUpdate = true;
     this.sleds.instanceMatrix.needsUpdate = true;
+
+    // Gate paddles: turnstiles swing aside for each pass, timing gates drop open as a chair goes by.
+    let nPaddles = 0;
+    for (const { lift, p } of this.paddleList) {
+      if (nPaddles >= 240) break;
+      const left = p.kind === 'time' ? lift.gate : lift.scan[p.index];
+      const span = p.kind === 'time' ? GATE_OPEN : SCAN_OPEN;
+      // Snap open, hold, then ease shut over the last third.
+      const open = left <= 0 ? 0 : Math.min(1, (left / span) * 3);
+      d.position.set(p.x, p.y, p.z);
+      d.rotation.set(0, p.rot - open * 1.45, 0);
+      d.scale.set(p.len, 1, 1);
+      d.updateMatrix();
+      this.paddles.setMatrixAt(nPaddles++, d.matrix);
+    }
+    this.paddles.count = nPaddles;
+    this.paddles.instanceMatrix.needsUpdate = true;
+
+    // Animal tracks: redrawn only when a print is added or they have weathered a little.
+    if (game.wildlife.trackStamp !== this.trackStamp) {
+      this.trackStamp = game.wildlife.trackStamp;
+      const grad = { gx: 0, gz: 0 };
+      for (const kind of ['wombat', 'kangaroo', 'emu'] as Species[]) {
+        const mesh = this.trackMeshes[kind];
+        const list = game.wildlife.tracks[kind];
+        const n = Math.min(list.length, mesh.instanceMatrix.count);
+        for (let i = 0; i < n; i++) {
+          const t = list[i];
+          // Lie the print on the slope: tilt it to the ground's normal, then turn it to the heading.
+          this.terrain.gradient(t.x, t.z, grad, 1.5);
+          this.tmpN.set(-grad.gx, 1, -grad.gz).normalize();
+          this.tmpF.set(Math.sin(t.heading), 0, Math.cos(t.heading));
+          this.tmpF.addScaledVector(this.tmpN, -this.tmpF.dot(this.tmpN)).normalize();
+          this.tmpR.crossVectors(this.tmpN, this.tmpF);
+          this.tmpM.makeBasis(this.tmpR, this.tmpN, this.tmpF);
+          this.tmpM.setPosition(t.x, this.terrain.heightAt(t.x, t.z) + 0.07, t.z);
+          mesh.setMatrixAt(i, this.tmpM);
+          const s = Math.max(0, Math.min(1, t.strength * 1.6));
+          mesh.setColorAt(i, this.tmpC.setRGB(1 - 0.3 * s, 1 - 0.24 * s, 1 - 0.1 * s));
+        }
+        mesh.count = n;
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      }
+    }
 
     // Wildlife: wombats waddle, kangaroos hop, emus stride; birds wheel overhead until dusk.
     const seenFauna: Record<string, number> = { wombat: 0, kangaroo: 0, emu: 0, cockatoo: 0, rosella: 0 };

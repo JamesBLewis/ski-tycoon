@@ -1,4 +1,4 @@
-import { VILLAGE, VILLAGE_RADIUS, type Vec2 } from '../config';
+import { GAME_MIN_PER_SEC, VILLAGE, VILLAGE_RADIUS, type Vec2 } from '../config';
 import { Rng } from '../core/rng';
 import type { Game } from './game';
 import { St } from './skiers';
@@ -21,7 +21,28 @@ export interface Animal {
   timer: number;
   /** Distance covered, for the hop, stride or waddle. */
   gait: number;
+  /** Distance since it last left a print, and which foot is next. */
+  stride: number;
+  left: boolean;
 }
+
+/** One set of prints in the snow. */
+export interface Track {
+  x: number;
+  z: number;
+  heading: number;
+  /** 1 when fresh, fading to 0 as it weathers and fills with new snow. */
+  strength: number;
+  /** Prints on a piste are skied over and go quickly. */
+  piste: boolean;
+}
+
+/** How far apart each animal leaves its prints, and how many are remembered. */
+export const TRACK_STEP: Record<Species, number> = { wombat: 1.7, kangaroo: 6.5, emu: 2.7 };
+export const TRACK_CAP: Record<Species, number> = { wombat: 1000, kangaroo: 700, emu: 900 };
+/** Seconds for a print to weather away in still weather, and how much of one each centimetre of snowfall fills in. */
+const TRACK_LIFE = 260;
+const TRACK_SNOW = 0.16;
 
 export interface Bird {
   kind: BirdKind;
@@ -75,6 +96,10 @@ export class Wildlife {
   private flocks: Flock[] = [];
   private rng: Rng;
   private lookTimer = 0;
+  /** Prints in the snow, oldest first, by species. */
+  tracks: Record<Species, Track[]> = { wombat: [], kangaroo: [], emu: [] };
+  /** Bumped whenever the tracks change, so the renderer knows to redraw them. */
+  trackStamp = 0;
   sightingsToday = 0;
 
   constructor(private game: Game) {
@@ -106,7 +131,7 @@ export class Wildlife {
   private populate() {
     const rng = this.rng, t = this.game.terrain;
     const add = (kind: Species, x: number, z: number, group: number) => {
-      this.animals.push({ kind, group, x, y: t.heightAt(x, z), z, heading: rng.range(0, TAU), state: 'graze', tx: x, tz: z, timer: rng.range(1, 12), gait: rng.range(0, 10) });
+      this.animals.push({ kind, group, x, y: t.heightAt(x, z), z, heading: rng.range(0, TAU), state: 'graze', tx: x, tz: z, timer: rng.range(1, 12), gait: rng.range(0, 10), stride: 0, left: false });
     };
     for (let i = 0; i < 7; i++) {
       const p = this.somewhere(false);
@@ -224,6 +249,12 @@ export class Wildlife {
         a.x += (dx / d) * step;
         a.z += (dz / d) * step;
         a.gait += step;
+        a.stride += step;
+        if (a.stride >= TRACK_STEP[a.kind]) {
+          a.stride = 0;
+          a.left = !a.left;
+          this.print(a);
+        }
       }
       a.y = t.heightAt(a.x, a.z);
     }
@@ -246,9 +277,41 @@ export class Wildlife {
 
     this.lookTimer += dt;
     if (this.lookTimer >= 0.5) {
+      this.weather(this.lookTimer);
       this.lookTimer = 0;
       this.look();
     }
+  }
+
+  /** Leave a print where the animal is standing. */
+  private print(a: Animal) {
+    const list = this.tracks[a.kind];
+    // An emu puts one foot down at a time, either side of its line; the others leave a pair.
+    const off = a.kind === 'emu' ? (a.left ? -0.42 : 0.42) : 0;
+    const x = a.x + Math.cos(a.heading) * off, z = a.z - Math.sin(a.heading) * off;
+    const piste = this.game.runs.some((r) => r.nearest(x, z).dist < r.width * 0.5);
+    list.push({ x, z, heading: a.heading, strength: 1, piste });
+    if (list.length > TRACK_CAP[a.kind]) list.shift();
+    this.trackStamp++;
+  }
+
+  /** Prints weather away slowly, are skied flat on a piste, and fill in fast when it snows. */
+  private weather(dt: number) {
+    const game = this.game;
+    const snow = (game.weather.rate(game.hour) * dt * GAME_MIN_PER_SEC) / 60;
+    let changed = false;
+    for (const list of Object.values(this.tracks)) {
+      if (!list.length) continue;
+      changed = true;
+      for (const t of list) t.strength -= (dt / TRACK_LIFE) * (t.piste ? 4 : 1) + snow * TRACK_SNOW;
+      let gone = 0;
+      for (let i = 0; i < list.length; i++) {
+        if (list[i].strength > 0) list[i - gone] = list[i];
+        else gone++;
+      }
+      list.length -= gone;
+    }
+    if (changed) this.trackStamp++;
   }
 
   /** Who is near what: guests notice animals, and the shy ones bolt. */

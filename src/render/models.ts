@@ -339,7 +339,7 @@ export function birdGeometry(kind: 'cockatoo' | 'rosella'): THREE.BufferGeometry
   return b.build();
 }
 
-/** A snowmobile and its rider. Origin on the snow under the seat; +Z is forward. */
+/** A snowmobile. Origin on the snow under the seat; +Z is forward. Its rider is drawn separately, so it can stand empty. */
 export function snowmobileGeometry(): THREE.BufferGeometry {
   const b = new MeshBuilder();
   const hull = 0xf2c94c, dark = 0x20242e;
@@ -353,13 +353,35 @@ export function snowmobileGeometry(): THREE.BufferGeometry {
     b.beam([sx * 0.4, 0.7, 1.4], [sx * 0.85, 0.12, 2.1], 0.12, dark);
     b.box(sx * 0.85, 0, 2, 0.3, 0.1, 1.9, 0x39414f);
   }
-  // Rider in staff blue.
+  return b.build();
+}
+
+/** Someone riding a snowmobile, in staff blue. Same origin as the snowmobile. */
+export function riderGeometry(): THREE.BufferGeometry {
+  const b = new MeshBuilder();
+  const dark = 0x20242e;
   b.box(0, 1.5, -0.45, 1.15, 1.4, 0.8, 0x2f6fb5);
   b.box(-0.7, 1.9, 0.15, 0.3, 0.3, 1.1, 0x2f6fb5);
   b.box(0.7, 1.9, 0.15, 0.3, 0.3, 1.1, 0x2f6fb5);
   b.box(0, 2.9, -0.45, 0.7, 0.6, 0.7, 0x20242e);
   b.box(-0.45, 0.7, -0.2, 0.4, 0.9, 0.9, dark);
   b.box(0.45, 0.7, -0.2, 0.4, 0.9, 0.9, dark);
+  return b.build();
+}
+
+/** An operator on their feet: staff-blue jacket with a hi-vis band, dark trousers, a beanie and a radio. */
+export function operatorGeometry(): THREE.BufferGeometry {
+  const b = new MeshBuilder();
+  const blue = 0x2f6fb5, dark = 0x20242e;
+  b.box(-0.3, 0, 0, 0.45, 1.3, 0.55, dark);
+  b.box(0.3, 0, 0, 0.45, 1.3, 0.55, dark);
+  b.box(0, 1.3, 0, 1.25, 1.5, 0.85, blue);
+  b.box(0, 1.75, 0, 1.3, 0.28, 0.9, 0xd8f24a);
+  b.box(-0.82, 1.5, 0.05, 0.38, 1.2, 0.45, blue);
+  b.box(0.82, 1.5, 0.05, 0.38, 1.2, 0.45, blue);
+  b.box(0, 2.8, 0, 0.72, 0.5, 0.7, PAL.skin);
+  b.box(0, 3.25, 0, 0.82, 0.42, 0.82, dark);
+  b.box(0.5, 2.3, 0.45, 0.22, 0.4, 0.14, dark);
   return b.build();
 }
 
@@ -569,10 +591,7 @@ function loadArea(m: Model, lift: Lift) {
   for (let i = 0; i <= gates; i++) {
     const gx = x - width / 2 + (i * width) / gates;
     b.box(gx, 0.4, wait, 0.28, 1.5, 0.5, PAL.steelDark, lift.color);
-    if (i < gates) {
-      b.box(gx + width / gates / 2, 1.2, wait, width / gates - 0.4, 0.14, 0.1, 0xf2c94c);
-      w.box(gx + 0.02, 1.75, wait - 0.28, 0.2, 0.2, 0.1, 0x9dffc0);
-    }
+    if (i < gates) w.box(gx + 0.02, 1.75, wait - 0.28, 0.2, 0.2, 0.1, 0x9dffc0);
   }
   // Side boards funnel riders from the gates to the board.
   for (const sx of [-1, 1]) {
@@ -594,11 +613,83 @@ function loadArea(m: Model, lift: Lift) {
     const tx = ex - span / 2 + (i * span) / 2;
     b.box(tx, -1.6, ez, 0.34, 3.4, 1.1, PAL.steelDark, lift.color);
     w.box(tx, 1.9, ez + 0.5, 0.2, 0.2, 0.12, 0x9dffc0);
-    if (i < 2) b.box(tx + span / 4, 1.05, ez - 0.2, span / 2 - 0.45, 0.12, 0.1, 0xf2c94c);
   }
   for (const tx of [ex - span / 2 - 0.4, ex + span / 2 + 0.4]) b.cyl(tx, -1.6, ez, 0.15, 5.6, 5, PAL.steelDark);
   b.box(ex, 3.5, ez, span + 1.6, 0.9, 0.28, lift.color, PAL.snow);
   w.box(ex, 3.8, ez + 0.17, span * 0.7, 0.3, 0.08, 0xffffff);
+}
+
+/** One gate paddle: where its hinge is in the world, which way it lies when shut, and what opens it. */
+export interface GatePaddle {
+  x: number;
+  y: number;
+  z: number;
+  /** Heading of the closed paddle, from hinge to tip. */
+  rot: number;
+  len: number;
+  /** A timing gate at the wait line, or ticket turnstile 0 or 1 at the mouth of the maze. */
+  kind: 'time' | 'scan';
+  index: number;
+}
+
+/**
+ * The moving parts of a lift's gates, matching the posts `loadArea` builds: a paddle per rider at
+ * the wait line and two ticket turnstiles where the queue maze begins.
+ */
+export function gatePaddles(lift: Lift): GatePaddle[] {
+  if (lift.type.surface) return [];
+  const sup = lift.plan.supports[0];
+  const rot = yawOf(lift) + Math.PI;
+  const c = Math.cos(rot), sn = Math.sin(rot);
+  const place = (lx: number, ly: number, lz: number, len: number, kind: GatePaddle['kind'], index: number): GatePaddle =>
+    ({ x: sup.x + lx * c + lz * sn, y: sup.ground + ly, z: sup.z - lx * sn + lz * c, rot, len, kind, index });
+  const out: GatePaddle[] = [];
+  const x = lift.gauge / 2;
+  const width = Math.max(3.4, lift.seats * 1.15 + 0.8);
+  const wait = lift.queueStart - 1.5;
+  const gates = Math.min(lift.seats, Math.max(2, Math.round(width / 1.5)));
+  for (let i = 0; i < gates; i++) out.push(place(x - width / 2 + (i * width) / gates + 0.16, 1.25, wait, width / gates - 0.4, 'time', i));
+  const ex = lift.gauge / 2 - (QUEUE_FENCED_LANES - 1) * QUEUE_LANE_GAP;
+  const ez = lift.queueStart + (QUEUE_ROWS - 1) * QUEUE_ROW_GAP + 2.6;
+  for (let i = 0; i < 2; i++) out.push(place(ex - QUEUE_LANE_GAP / 2 + (i * QUEUE_LANE_GAP) / 2 + 0.2, 1.1, ez, QUEUE_LANE_GAP / 2 - 0.45, 'scan', 1 - i));
+  return out;
+}
+
+/** A gate paddle one unit long, hinged at the origin and lying along +X. */
+export function paddleGeometry(): THREE.BufferGeometry {
+  const b = new MeshBuilder();
+  b.box(0.5, -0.07, 0, 1, 0.14, 0.1, 0xf2c94c);
+  b.box(0.92, -0.1, 0, 0.16, 0.2, 0.14, 0xd94a3d);
+  return b.build();
+}
+
+/**
+ * Prints in the snow, lying flat with the animal's direction of travel along +Z. They are drawn
+ * white and multiplied on to the snow, so the renderer fades them by tinting towards white.
+ */
+export function trackGeometry(kind: 'wombat' | 'kangaroo' | 'emu'): THREE.BufferGeometry {
+  const b = new MeshBuilder();
+  const w = 0xffffff;
+  if (kind === 'wombat') {
+    // A waddle: fore and hind paws close together on each side, the sides staggered.
+    for (const [sx, sz] of [[-0.42, 0.28], [0.42, -0.28]]) {
+      b.cyl(sx, 0, sz, 0.24, 0.02, 6, w);
+      b.cyl(sx * 1.1, 0, sz - 0.5, 0.2, 0.02, 6, w);
+    }
+  } else if (kind === 'kangaroo') {
+    // Two long hind feet landing together, and the mark of the tail behind them.
+    for (const sx of [-0.42, 0.42]) {
+      b.box(sx, 0, 0.2, 0.3, 0.02, 1.25, w);
+      b.box(sx, 0, 0.95, 0.2, 0.02, 0.3, w);
+    }
+    b.box(0, 0, -1.1, 0.16, 0.02, 0.9, w);
+  } else {
+    // Three toes.
+    b.beam([0, 0.01, -0.1], [0, 0.01, 0.85], 0.15, w);
+    b.beam([0, 0.01, -0.05], [-0.45, 0.01, 0.6], 0.13, w);
+    b.beam([0, 0.01, -0.05], [0.45, 0.01, 0.6], 0.13, w);
+  }
+  return b.build();
 }
 
 /**
