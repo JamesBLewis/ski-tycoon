@@ -72,6 +72,8 @@ export interface SaveData {
 }
 
 const TREE_COST = 12;
+/** Trees felled round a car park: snow gums spread wide, so clear well past the kerb. */
+const LOT_CLEARING = 7;
 /** Game hours before first chair that guests start turning up. */
 const ARRIVE_LEAD = 1.3;
 /** Earthworks: brush size, height moved at the centre of one pass, and price per unit of height moved. */
@@ -709,7 +711,7 @@ export class Game {
     const bays = layout.bays.length;
     const old = this.lotById(skipId);
     const area = lotCost(spec.w, spec.d, bays) - (old ? old.cost : 0);
-    const trees = this.forest.countInBox(spec, 3) * TREE_COST;
+    const trees = this.forest.countInBox(spec, LOT_CLEARING) * TREE_COST;
     const out = { valid: false, reason: '', cost: Math.max(0, area) + trees, bays };
     const fail = (reason: string) => ({ ...out, reason });
     if (spec.w < LOT_MIN_W - 0.01 || spec.d < LOT_MIN_D - 0.01 || bays < 3) return fail('Too small for a car park');
@@ -748,7 +750,7 @@ export class Game {
     if (!plan.valid && !opts.data) return { ok: false, reason: plan.reason };
     if (!opts.free && plan.cost > this.money) return { ok: false, reason: `Not enough money ($${plan.cost.toLocaleString()} needed)` };
     const lot = new Lot(opts.data ?? { id: this.nextId++, name: buildingName('carpark', this.takenNames(), this.rng), open: true, ...spec });
-    this.forest.clearBox(lot, 3);
+    this.forest.clearBox(lot, LOT_CLEARING);
     if (!opts.free) this.spend(plan.cost, 'construction');
     this.lots.push(lot);
     this.changed();
@@ -765,7 +767,7 @@ export class Game {
     const before = lot.cost;
     Object.assign(lot, { x: spec.x, z: spec.z, rot: spec.rot, w: spec.w, d: spec.d });
     lot.relayout();
-    this.forest.clearBox(lot, 3);
+    this.forest.clearBox(lot, LOT_CLEARING);
     if (plan.cost > 0) this.spend(plan.cost, 'construction');
     else if (lot.cost < before) this.earn(Math.round((before - lot.cost) * REFUND), 'construction');
     this.changed();
@@ -964,8 +966,11 @@ export class Game {
     const cost = plan.cost + this.liftTreeCost(a, b, lift.gauge);
     if (!opts.free && cost > this.money) return { ok: false, reason: `Not enough money ($${cost.toLocaleString()} needed)` };
     this.forest.clearAlong(corridor(a, b), lift.gauge * 0.5 + 5);
-    this.forest.clearCircle(a.x, a.z, 13);
-    this.forest.clearCircle(b.x, b.z, 13);
+    // Room for the terminals, the queue behind the bottom one and the ramp beyond the top one.
+    for (const k of [-1, 0, 1]) {
+      this.forest.clearCircle(a.x + lift.dirX * k * 11, a.z + lift.dirZ * k * 11, 15);
+      this.forest.clearCircle(b.x + lift.dirX * k * 11, b.z + lift.dirZ * k * 11, 15);
+    }
     if (!opts.free) this.spend(cost, 'construction');
     this.lifts.push(lift);
     this.changed();
@@ -1005,6 +1010,8 @@ export class Game {
     if (!lift || !def) return { ok: false, reason: 'No such lift' };
     if (lift.has(key)) return { ok: false, reason: 'Already fitted' };
     if (!def.fits(lift.type)) return { ok: false, reason: `Not available on a ${lift.type.name}` };
+    const first = def.needs?.(lift);
+    if (first) return this.refuse(`${lift.name} needs ${LIFT_UPGRADES[first].name(lift.type).toLowerCase()} first`);
     const cost = def.cost(lift);
     if (cost > this.money) return this.refuse(`Not enough money ($${cost.toLocaleString()} needed)`);
     if (key === 'cafe') {
@@ -1028,6 +1035,7 @@ export class Game {
     this.spend(cost, 'construction');
     lift.upgrades.add(key);
     lift.version++;
+    lift.respace();
     this.toast(`${lift.name}: ${def.name(lift.type).toLowerCase()} fitted`, 'good');
     this.changed();
     return { ok: true, reason: '', item: lift };
@@ -1068,7 +1076,7 @@ export class Game {
     if (!lift) return;
     // Put everyone riding or queueing back on the snow.
     for (const sk of this.skiers.pool) {
-      if (sk.alive && sk.liftId === id && (sk.state === St.Ride || sk.state === St.Queue)) {
+      if (sk.alive && sk.liftId === id && (sk.state === St.Ride || sk.state === St.Queue || sk.state === St.Load)) {
         sk.y = this.terrain.heightAt(sk.x, sk.z);
         this.skiers.strand(sk, null);
       }

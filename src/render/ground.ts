@@ -10,12 +10,14 @@ import { BUS_STOP } from '../sim/skiers';
 
 export const SLOPE_OVERLAY = ['#58c878', '#5aa4ec', '#4a5263', '#c2475a'];
 const EDGE = ['#2fa84f', '#2d7dd2', '#1f2633', '#1f2633'];
+/** Spacing of the ribs a snowcat's comb leaves, in world units (four to a pass). */
+const CORD_RIB = 2.25;
 
 /** Snow wear is drawn in a few steps so the texture is only repainted when a run visibly changes. */
 export const WEAR_LEVELS = 12;
 export const wearLevel = (run: Run) => Math.round((run.surface / 100) * WEAR_LEVELS);
 /** Everything about a run that changes how its snow is painted. */
-const surfaceKey = (run: Run) => `${wearLevel(run)}|${run.depth < THIN_COVER ? 1 : 0}|${run.closed === 'snow' ? 1 : 0}|${run.lit ? 1 : 0}|${run.grooming ? 1 : 0}`;
+const surfaceKey = (run: Run) => `${wearLevel(run)}|${run.depth < THIN_COVER ? 1 : 0}|${run.closed === 'snow' ? 1 : 0}|${run.lit ? 1 : 0}|${run.grooming ? 1 : 0}|${run.groomed.toFixed(2)}`;
 
 export interface ZoneRing {
   x: number;
@@ -215,24 +217,9 @@ export class GroundTexture {
       trace(run);
       ctx.stroke();
 
-      // Corduroy: grooming lines along the run, fading as skiers carve them away.
-      if (wear < 0.8) {
-        ctx.strokeStyle = `rgba(140,165,204,${(0.42 * (1 - wear / 0.8)).toFixed(3)})`;
-        ctx.lineWidth = Math.max(1, 0.55 * k);
-        ctx.lineCap = 'butt';
-        const lanes = Math.floor(run.width / 2.6);
-        for (let lane = 1; lane < lanes; lane++) {
-          const off = (lane / lanes - 0.5) * run.width;
-          ctx.beginPath();
-          for (let i = 0; i < p.n; i++) {
-            const x = this.px(p.x[i] - p.tz[i] * off), z = this.px(p.z[i] + p.tx[i] * off);
-            if (i) ctx.lineTo(x, z);
-            else ctx.moveTo(x, z);
-          }
-          ctx.stroke();
-        }
-        ctx.lineCap = 'round';
-      }
+      // Corduroy wherever a snowcat has been, laid down pass by pass the way it drove,
+      // fading as skiers carve it away. A run no cat has touched has none.
+      if (wear < 0.8 && run.groomed > 0) this.corduroy(run, run.groomed, 1 - wear / 0.8, false);
 
       // Troughs between the moguls (the bumps themselves are 3D, drawn by the world).
       ctx.fillStyle = 'rgba(104,130,176,0.5)';
@@ -243,36 +230,8 @@ export class GroundTexture {
         ctx.fill();
       }
 
-      // Fresh corduroy wherever a working snowcat has already been: whole lanes, then its current pass.
-      if (run.grooming) {
-        const lanes = run.groomLanes;
-        const laneW = Math.min(LANE_WIDTH, run.width / lanes) ;
-        const strip = (lane: number, s0: number, s1: number) => {
-          const off = Math.min(run.width * 0.5 - laneW * 0.5, Math.max(-run.width * 0.5 + laneW * 0.5, -lanes * LANE_WIDTH * 0.5 + (lane + 0.5) * LANE_WIDTH));
-          const i0 = Math.max(0, Math.floor((s0 / run.length) * (p.n - 1))), i1 = Math.min(p.n - 1, Math.ceil((s1 / run.length) * (p.n - 1)));
-          if (i1 <= i0) return;
-          const line = (shift: number) => {
-            ctx.beginPath();
-            for (let i = i0; i <= i1; i++) {
-              const x = this.px(p.x[i] - p.tz[i] * (off + shift)), z = this.px(p.z[i] + p.tx[i] * (off + shift));
-              if (i === i0) ctx.moveTo(x, z);
-              else ctx.lineTo(x, z);
-            }
-            ctx.stroke();
-          };
-          ctx.lineCap = 'butt';
-          ctx.strokeStyle = 'rgb(244,248,253)';
-          ctx.lineWidth = (laneW + 0.6) * k;
-          line(0);
-          ctx.strokeStyle = 'rgba(140,165,204,0.42)';
-          ctx.lineWidth = Math.max(1, 0.55 * k);
-          for (let c = -1; c <= 1; c++) line(c * 2.6);
-          ctx.lineCap = 'round';
-        };
-        for (let lane = 0; lane < run.groomLane; lane++) strip(lane, 0, run.length);
-        if (run.groomUp) strip(run.groomLane, run.groomS, run.length);
-        else strip(run.groomLane, 0, run.groomS);
-      }
+      // Fresh corduroy behind a working snowcat: finished passes, then the one it is on.
+      if (run.grooming) this.corduroy(run, run.groomDone, 1, true);
 
       // Thin cover: earth and rock starting to show through.
       if (run.depth < THIN_COVER) {
@@ -356,6 +315,55 @@ export class GroundTexture {
     }
     ctx.globalCompositeOperation = 'source-over';
     this.lightTexture.needsUpdate = true;
+  }
+
+  /**
+   * Paint the corduroy a snowcat leaves on the first `done` passes of a run (see `Run.groomed`).
+   * Each pass is one tiller-width strip along the line the cat drove, ribbed lengthways, with
+   * alternate passes a shade apart because the cat drove them in opposite directions.
+   * `fresh` also repaints the snow underneath, covering bumps and wear the cat has flattened.
+   */
+  private corduroy(run: Run, done: number, strength: number, fresh: boolean) {
+    const ctx = this.ctx, k = this.k, p = run.plan;
+    const half = run.width * 0.5;
+    const line = (off: number, i0: number, i1: number) => {
+      ctx.beginPath();
+      for (let i = i0; i <= i1; i++) {
+        const x = this.px(p.x[i] - p.tz[i] * off), z = this.px(p.z[i] + p.tx[i] * off);
+        if (i === i0) ctx.moveTo(x, z);
+        else ctx.lineTo(x, z);
+      }
+      ctx.stroke();
+    };
+    ctx.lineCap = 'butt';
+    for (let lane = 0; lane < run.groomLanes; lane++) {
+      const span = run.groomedSpan(lane, done);
+      if (!span) continue;
+      const i0 = Math.max(0, Math.floor((span[0] / run.length) * (p.n - 1)));
+      const i1 = Math.min(p.n - 1, Math.ceil((span[1] / run.length) * (p.n - 1)));
+      if (i1 <= i0) continue;
+      // The strip this pass covered, trimmed to the piste.
+      const mid = run.laneOffset(lane);
+      const lo = Math.max(-half, mid - LANE_WIDTH * 0.5), hi = Math.min(half, mid + LANE_WIDTH * 0.5);
+      if (hi <= lo) continue;
+      if (fresh) {
+        ctx.strokeStyle = 'rgb(244,248,253)';
+        ctx.lineWidth = (hi - lo + 0.4) * k;
+        line((lo + hi) * 0.5, i0, i1);
+      }
+      if (lane % 2) {
+        ctx.strokeStyle = `rgba(150,172,208,${(0.1 * strength).toFixed(3)})`;
+        ctx.lineWidth = (hi - lo) * k;
+        line((lo + hi) * 0.5, i0, i1);
+      }
+      ctx.strokeStyle = `rgba(140,165,204,${(0.42 * strength).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1, 0.55 * k);
+      for (let rib = -1.5; rib <= 1.5; rib++) {
+        const off = mid + rib * CORD_RIB;
+        if (off > lo + 0.4 && off < hi - 0.4) line(off, i0, i1);
+      }
+    }
+    ctx.lineCap = 'round';
   }
 
   /** True if any run's snow has visibly changed since the last repaint. */

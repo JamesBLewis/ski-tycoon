@@ -37,7 +37,7 @@ export interface LiftType {
 export const LIFT_TYPES: Record<string, LiftType> = {
   carpet: {
     key: 'carpet', name: 'Magic Carpet', blurb: 'A conveyor belt for first-timers. Short and very gentle.',
-    seats: 1, speed: 3.4, spacing: 5, cableH: 0.3, minClear: -99, maxSpan: 7, minLen: 18, maxLen: 110, maxSlope: 12,
+    seats: 1, speed: 2.8, spacing: 5, cableH: 0.3, minClear: -99, maxSpan: 7, minLen: 18, maxLen: 110, maxSlope: 12,
     baseCost: 2200, costPerUnit: 16, upkeep: 8, upkeepPerUnit: 0.08, surface: true, hang: 0, family: 'surface', comfort: 58, minRise: 3,
   },
   rope: {
@@ -47,7 +47,7 @@ export const LIFT_TYPES: Record<string, LiftType> = {
   },
   tbar: {
     key: 'tbar', name: 'T-Bar', blurb: 'Cheap and short. Great for a beginner area.',
-    seats: 2, speed: 6.5, spacing: 15, cableH: 5, minClear: 3.2, maxSpan: 45, minLen: 40, maxLen: 260, maxSlope: 20,
+    seats: 2, speed: 8, spacing: 15, cableH: 5, minClear: 3.2, maxSpan: 45, minLen: 40, maxLen: 260, maxSlope: 20,
     baseCost: 3500, costPerUnit: 14, upkeep: 18, upkeepPerUnit: 0.1, surface: true, hang: 3.6, family: 'surface', comfort: 36, minRise: 8,
   },
   double: {
@@ -56,8 +56,8 @@ export const LIFT_TYPES: Record<string, LiftType> = {
     baseCost: 9000, costPerUnit: 26, upkeep: 45, upkeepPerUnit: 0.16, surface: false, hang: 4.2, family: 'chair', comfort: 50, minRise: 8,
   },
   quad: {
-    key: 'quad', name: 'Quad Chair', blurb: 'Fast, with double the seats. Clears big queues.',
-    seats: 4, speed: 11.5, spacing: 20, cableH: 12, minClear: 6.5, maxSpan: 85, minLen: 80, maxLen: 700, maxSlope: 40,
+    key: 'quad', name: 'Quad Chair', blurb: 'Twice the seats on a heavier rope. No faster than a double until it is made detachable.',
+    seats: 4, speed: 8, spacing: 15, cableH: 12, minClear: 6.5, maxSpan: 85, minLen: 80, maxLen: 700, maxSlope: 40,
     baseCost: 22000, costPerUnit: 48, upkeep: 95, upkeepPerUnit: 0.24, surface: false, hang: 4.4, family: 'chair', comfort: 55, minRise: 8,
   },
   gondola: {
@@ -69,7 +69,7 @@ export const LIFT_TYPES: Record<string, LiftType> = {
 export const LIFT_ORDER = ['carpet', 'rope', 'tbar', 'double', 'quad', 'gondola'];
 
 /** Things that can be bolted on to a lift after it is built. */
-export type LiftUpgrade = 'seats' | 'detachable' | 'bubble' | 'footrests' | 'loader' | 'tunnel' | 'cafe';
+export type LiftUpgrade = 'seats' | 'detachable' | 'bubble' | 'heated' | 'footrests' | 'loader' | 'tunnel' | 'cafe';
 
 export interface LiftUpgradeDef {
   key: LiftUpgrade;
@@ -77,24 +77,34 @@ export interface LiftUpgradeDef {
   blurb: string;
   fits: (t: LiftType) => boolean;
   cost: (l: Lift) => number;
+  /** Another upgrade that has to be fitted first. */
+  needs?: (l: Lift) => LiftUpgrade | null;
 }
 
 const hundreds = (v: number) => Math.max(100, Math.round(v / 100) * 100);
 export const LIFT_UPGRADES: Record<LiftUpgrade, LiftUpgradeDef> = {
   seats: {
     key: 'seats', name: (t) => (t.family === 'cabin' ? 'Ten-seat cabins' : t.seats <= 2 ? 'Triple chairs' : 'Six-pack chairs'),
-    blurb: 'Wider carriers: more guests on every one.',
+    blurb: 'Wider carriers: more guests on every one. A six-seater is too heavy to load at full speed, so it needs detachable grips.',
     fits: (t) => t.family !== 'surface', cost: (l) => hundreds(l.plan.cost * 0.4),
+    needs: (l) => (l.type.family === 'chair' && l.type.seats >= 4 && !l.has('detachable') ? 'detachable' : null),
   },
   detachable: {
     key: 'detachable', name: () => 'Detachable grips',
-    blurb: 'Chairs crawl through the stations and fly between them. 55% faster, and steadier in the wind.',
+    blurb: 'Chairs let go of the rope in a long terminal and crawl round for easy loading, then fly up the line at nearly twice the speed.',
     fits: (t) => t.family === 'chair', cost: (l) => hundreds(l.plan.cost * 0.6),
   },
   bubble: {
     key: 'bubble', name: () => 'Weather bubbles',
-    blurb: 'Pull-down hoods keep out the cold and snow, and the lift rides out all but the highest storms.',
+    blurb: 'Hoods that open in the station and close on the line keep out the cold and snow, and the lift rides out all but the highest storms. Needs detachable grips.',
     fits: (t) => t.family === 'chair', cost: (l) => hundreds(l.plan.cost * 0.3),
+    needs: (l) => (l.has('detachable') ? null : 'detachable'),
+  },
+  heated: {
+    key: 'heated', name: () => 'Heated seats',
+    blurb: 'Power rails in the bottom terminal warm each seat as it passes. Takes the edge off a cold day. Needs detachable grips.',
+    fits: (t) => t.family === 'chair', cost: (l) => hundreds(l.plan.cost * 0.12),
+    needs: (l) => (l.has('detachable') ? null : 'detachable'),
   },
   footrests: {
     key: 'footrests', name: () => 'Footrests',
@@ -103,7 +113,7 @@ export const LIFT_UPGRADES: Record<LiftUpgrade, LiftUpgradeDef> = {
   },
   loader: {
     key: 'loader', name: () => 'Loading carpet',
-    blurb: 'A conveyor at the loading point. Beginners get on cleanly, so the line can run 15% faster.',
+    blurb: 'A conveyor at the load board carries riders along with the chair, so a fixed-grip line can run 15% faster.',
     fits: (t) => t.family === 'chair', cost: () => 3800,
   },
   tunnel: {
@@ -117,7 +127,7 @@ export const LIFT_UPGRADES: Record<LiftUpgrade, LiftUpgradeDef> = {
     fits: (t) => t.key !== 'carpet' && t.key !== 'rope', cost: () => 7000,
   },
 };
-export const LIFT_UPGRADE_ORDER: LiftUpgrade[] = ['seats', 'detachable', 'bubble', 'footrests', 'loader', 'tunnel', 'cafe'];
+export const LIFT_UPGRADE_ORDER: LiftUpgrade[] = ['seats', 'detachable', 'bubble', 'heated', 'footrests', 'loader', 'tunnel', 'cafe'];
 
 export const LIFT_COLORS = [0xd94a3d, 0xf2a03d, 0x2f9c95, 0x7a5cc9, 0xe06c9f, 0x3d7dd9, 0x6aa84f, 0xf2c94c];
 
@@ -135,9 +145,28 @@ export interface LiftData {
   upgrades?: LiftUpgrade[];
 }
 
+/** How far up the line from the bottom bullwheel riders sit down, and how far short of the top one they stand up. */
+export const LOAD_AT = 2.4;
+export const UNLOAD_AT = 3.2;
+/** Length of line inside a detachable terminal, over which carriers slow down and speed up again. */
+export const TERMINAL = 17;
+/** Speed through a detachable station, as a fraction of line speed. */
+export const STATION_CRAWL = 0.2;
+/** Distance from each station to its first tower, where the rope climbs out of the low terminal. */
+const FIRST_TOWER = 15;
+
+/**
+ * Height of the rope at a station. Chairs and cabins come down to a low terminal so that a seat
+ * passes knee-high over the loading board; surface lifts keep their rope where it is.
+ */
+export function stationHeight(type: LiftType): number {
+  return type.family === 'surface' ? type.cableH : type.hang + (type.family === 'cabin' ? 1.3 : 1.25);
+}
+
+const TABLE_STEP = 2;
+
 /** Queue maze layout: rows of two per lane, distance from the station, and spacing. */
 export const QUEUE_ROWS = 9;
-export const QUEUE_START = 8;
 export const QUEUE_ROW_GAP = 2.3;
 export const QUEUE_LANE_GAP = 3.6;
 /** Lanes that get rope fences (longer queues spill out past them). */
@@ -186,12 +215,28 @@ export function planLift(type: LiftType, a: Vec2, b: Vec2, terrain: Terrain): Li
 
   // Regular spacing first, then add a tower wherever the cable gets too close to the snow
   // (this is what puts a tower on the lip of every ridge).
-  const segs = Math.max(1, Math.ceil(dist / type.maxSpan));
   let sup: Support[] = [];
-  for (let i = 0; i <= segs; i++) sup.push(mk((dist * i) / segs));
+  // How many supports at each end belong to the station: the terminal itself, and for aerial
+  // lifts the first tower, which lifts the rope from the low terminal up to line height.
+  let ends = 1;
+  if (type.family === 'surface' || dist < FIRST_TOWER * 3.2) {
+    const segs = Math.max(1, Math.ceil(dist / type.maxSpan));
+    for (let i = 0; i <= segs; i++) sup.push(mk((dist * i) / segs));
+  } else {
+    ends = 2;
+    const segs = Math.max(1, Math.ceil((dist - FIRST_TOWER * 2) / type.maxSpan));
+    sup.push(mk(0));
+    for (let i = 0; i <= segs; i++) sup.push(mk(FIRST_TOWER + ((dist - FIRST_TOWER * 2) * i) / segs));
+    sup.push(mk(dist));
+  }
+  if (type.family !== 'surface') {
+    sup[0].top = sup[0].ground + stationHeight(type);
+    sup[sup.length - 1].top = sup[sup.length - 1].ground + stationHeight(type);
+  }
   for (let iter = 0; iter < 60; iter++) {
     let worst = type.minClear, worstD = -1, worstSeg = -1;
-    for (let i = 0; i < sup.length - 1; i++) {
+    // The short spans in and out of the terminals are meant to be low: only the line between towers is checked.
+    for (let i = ends - 1; i < sup.length - ends; i++) {
       const s0 = sup[i], s1 = sup[i + 1];
       const span = s1.d - s0.d;
       for (let d = s0.d + 4; d < s1.d - 3.9; d += 4) {
@@ -286,8 +331,18 @@ export class Lift {
   /** Cable polyline: cumulative length and points. */
   private cum: number[] = [];
   L = 1;
+  /** Length of the half-turn around a bullwheel. */
+  arc = 0;
+  /** Once round: up the line, around the top wheel, down, and around the bottom one. */
+  loop = 2;
+  /** Seconds a carrier takes to go once round. */
+  loopTime = 1;
+  /** Arc length against time for one circuit, sampled every `TABLE_STEP` units. */
+  private timeAt: number[] = [0];
   carriers: Carrier[] = [];
   queue: number[] = [];
+  /** Riders who have been let through the gate and are standing on the load board for the next carrier. */
+  loading: number[] = [];
   ridersToday = 0;
   ridersTotal = 0;
   /** Smoothed queue wait in seconds. */
@@ -317,16 +372,103 @@ export class Lift {
     for (let i = 0; i < s.length - 1; i++) {
       this.cum.push(this.cum[i] + Math.hypot(s[i + 1].d - s[i].d, s[i + 1].top - s[i].top));
     }
-    const oldL = this.L;
+    const oldLoop = this.loop;
     this.L = this.cum[this.cum.length - 1];
+    this.arc = (Math.PI * this.gauge) / 2;
+    this.loop = 2 * this.L + 2 * this.arc;
     this.topAltitude = s[s.length - 1].ground / terrain.maxHeight;
+    this.retime();
     if (this.carriers.length) {
-      // The ground under the line changed: keep the carriers (and their riders), just rescale.
-      for (const c of this.carriers) c.u = (c.u / (2 * oldL)) * 2 * this.L;
+      // The line changed under the carriers: keep them (and their riders), just rescale.
+      for (const c of this.carriers) c.u = (c.u / oldLoop) * this.loop;
+      this.respace();
       return;
     }
-    const count = Math.max(2, Math.floor((2 * this.L) / this.type.spacing));
-    for (let i = 0; i < count; i++) this.carriers.push({ u: (i / count) * 2 * this.L, riders: [] });
+    // Carriers sit `spacing` apart out on the line; in a detachable terminal they bunch up.
+    this.respace();
+  }
+
+  /** Bubble chairs are run into a barn when the lift is not turning, out of the weather. */
+  get garaged(): boolean {
+    return this.has('bubble') && !this.running && !this.carriers.some((c) => c.riders.length);
+  }
+
+  /** Grips let go of the rope in the stations, so carriers crawl through them (gondolas, and chairs once upgraded). */
+  get detaches(): boolean {
+    return this.type.family === 'cabin' || this.has('detachable');
+  }
+
+  /** 1 inside a terminal, falling to 0 once a carrier is out on the line. */
+  inStation(u: number): number {
+    const v = ((u % this.loop) + this.loop) % this.loop;
+    let d: number;
+    if (v < this.L) d = Math.min(v, this.L - v);
+    else if (v < this.L + this.arc) d = 0;
+    else if (v < 2 * this.L + this.arc) d = Math.min(v - this.L - this.arc, 2 * this.L + this.arc - v);
+    else d = 0;
+    // Dead slow for the first third of the terminal (the load and unload points), then winding up to line speed.
+    return Math.max(0, Math.min(1, (1 - d / TERMINAL) * 1.5));
+  }
+
+  /** How fast a carrier at u is moving. */
+  speedAt(u: number): number {
+    if (!this.detaches) return this.speed;
+    const near = this.inStation(u);
+    // Gondola cabins creep past a level platform, slower still than a chair.
+    const crawl = this.type.family === 'cabin' ? STATION_CRAWL * 0.5 : STATION_CRAWL;
+    return this.speed * (1 - (1 - crawl) * near * near);
+  }
+
+  /** Rebuild the table of time against distance around the loop. */
+  private retime() {
+    const n = Math.max(8, Math.ceil(this.loop / TABLE_STEP));
+    this.timeAt = [0];
+    for (let i = 0; i < n; i++) {
+      const u0 = (i * this.loop) / n, step = this.loop / n;
+      this.timeAt.push(this.timeAt[i] + step / this.speedAt(u0 + step / 2));
+    }
+    this.loopTime = this.timeAt[n];
+  }
+
+  /** Seconds from the start of the loop to u. */
+  private timeTo(u: number): number {
+    const n = this.timeAt.length - 1;
+    const f = (Math.max(0, Math.min(this.loop, u)) / this.loop) * n;
+    const i = Math.min(n - 1, Math.floor(f));
+    return this.timeAt[i] + (this.timeAt[i + 1] - this.timeAt[i]) * (f - i);
+  }
+
+  private atTime(t: number): number {
+    const n = this.timeAt.length - 1;
+    const w = ((t % this.loopTime) + this.loopTime) % this.loopTime;
+    let lo = 0, hi = n;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (this.timeAt[mid] <= w) lo = mid;
+      else hi = mid;
+    }
+    const span = this.timeAt[lo + 1] - this.timeAt[lo] || 1;
+    return ((lo + (w - this.timeAt[lo]) / span) / n) * this.loop;
+  }
+
+  /**
+   * Put the carriers an equal time apart, keeping their order. On a fixed-grip lift that is an equal
+   * distance; on a detachable one they close up in the stations and string out on the line.
+   */
+  respace() {
+    this.retime();
+    // A faster line needs more carriers to keep them the same distance apart out on the rope.
+    const want = Math.max(2, Math.floor((this.loopTime * this.speed) / this.type.spacing));
+    while (this.carriers.length < want) this.carriers.push({ u: ((this.carriers.length + 0.5) / want) * this.loop, riders: [] });
+    const order = [...this.carriers].sort((p, q) => p.u - q.u);
+    const t0 = order.length ? this.timeTo(order[0].u) : 0;
+    order.forEach((c, i) => (c.u = this.atTime(t0 + (i / order.length) * this.loopTime)));
+  }
+
+  /** Move a carrier on by dt seconds. */
+  advance(c: Carrier, dt: number): void {
+    c.u += this.speedAt(c.u) * dt;
+    if (c.u >= this.loop) c.u -= this.loop;
   }
 
   /** Gap between the up and down cables. */
@@ -346,7 +488,8 @@ export class Lift {
 
   /** Line speed in units per second. */
   get speed(): number {
-    return this.type.speed * (this.has('detachable') ? 1.55 : 1) * (this.has('loader') ? 1.15 : 1);
+    // A loading carpet only helps a fixed-grip chair: a detachable one is already crawling at the load board.
+    return this.type.speed * (this.has('detachable') ? 1.9 : this.has('loader') ? 1.15 : 1);
   }
 
   /** A storm stops the lift if its top station sits higher than this fraction of the mountain. */
@@ -368,16 +511,17 @@ export class Lift {
     if (this.has('detachable')) c += 8;
     if (this.has('loader')) c += 5;
     if (this.has('tunnel')) c += 24;
+    if (this.has('heated')) c += 6;
     // A long, slow haul on an open chair wears thin.
     if (this.type.family === 'chair') c -= Math.min(12, Math.max(0, this.rideTime - 38) / 3.5);
     const cold = Math.min(1, Math.max(0, (-4 - temp) / 9)) * 16 + (snowing ? 8 : 0) + (storm ? 14 : 0);
-    c -= cold * (1 - this.shelter);
+    c -= cold * (1 - this.shelter) * (this.has('heated') ? 0.6 : 1);
     return Math.max(0, Math.min(100, Math.round(c)));
   }
 
   /** Riders per second when every seat is full. */
   get capacityPerSec(): number {
-    return (this.seats * this.speed) / ((2 * this.L) / this.carriers.length);
+    return (this.seats * this.carriers.length) / this.loopTime;
   }
 
   /** Riders per game hour. */
@@ -387,45 +531,71 @@ export class Lift {
 
   /** What it costs to keep this lift turning for one game hour. */
   get runCost(): number {
-    const extra = (this.has('detachable') ? 0.3 : 0) + (this.has('seats') ? 0.1 : 0) + (this.has('bubble') ? 0.08 : 0) + (this.has('loader') ? 0.05 : 0) + (this.has('tunnel') ? 0.15 : 0);
+    const extra = (this.has('detachable') ? 0.3 : 0) + (this.has('seats') ? 0.1 : 0) + (this.has('bubble') ? 0.08 : 0) + (this.has('heated') ? 0.06 : 0) + (this.has('loader') ? 0.05 : 0) + (this.has('tunnel') ? 0.15 : 0);
     return Math.round((this.type.upkeep + this.type.upkeepPerUnit * this.L) * (1 + extra));
   }
 
   get rideTime(): number {
-    return this.L / this.speed;
+    return this.timeTo(this.L - UNLOAD_AT) - this.timeTo(LOAD_AT);
   }
 
   get estWait(): number {
     return this.queue.length / this.capacityPerSec;
   }
 
-  /** Point on the cable loop at u (with the sideways offset for up/down lines). */
-  cablePoint(u: number, out: { x: number; y: number; z: number }) {
-    const up = u <= this.L;
-    const d = up ? u : 2 * this.L - u;
+  /**
+   * Point on the rope at u, measured round the loop from the bottom bullwheel: up the line on one
+   * side, around the top wheel, down the other side and around the bottom wheel. `heading` is the
+   * direction of travel there.
+   */
+  cablePoint(u: number, out: { x: number; y: number; z: number; heading?: number }) {
     const s = this.plan.supports;
+    const half = this.gauge * 0.5;
+    const yaw = Math.atan2(this.dirX, this.dirZ);
+    const v = ((u % this.loop) + this.loop) % this.loop;
+    const turn = (phi: number, top: boolean) => {
+      // Half a turn around a wheel: `phi` runs from 0 where the carrier arrives to pi where it leaves.
+      const sup = top ? s[s.length - 1] : s[0];
+      const sign = top ? 1 : -1;
+      const side = sign * Math.cos(phi) * half, along = sign * Math.sin(phi) * half;
+      out.x = (top ? this.b.x : this.a.x) + this.dirX * along - this.dirZ * side;
+      out.z = (top ? this.b.z : this.a.z) + this.dirZ * along + this.dirX * side;
+      out.y = sup.top;
+      out.heading = yaw + (top ? 0 : Math.PI) + phi;
+      return out;
+    };
+    if (v >= this.L && v < this.L + this.arc) return turn(((v - this.L) / this.arc) * Math.PI, true);
+    if (v >= 2 * this.L + this.arc) return turn(((v - 2 * this.L - this.arc) / (this.arc || 1)) * Math.PI, false);
+    const up = v < this.L;
+    const d = up ? v : 2 * this.L + this.arc - v;
     let i = 0;
     while (i < this.cum.length - 2 && this.cum[i + 1] < d) i++;
     const t = (d - this.cum[i]) / (this.cum[i + 1] - this.cum[i] || 1);
     const hd = s[i].d + (s[i + 1].d - s[i].d) * t;
-    const side = (up ? 1 : -1) * this.gauge * 0.5;
+    const side = (up ? 1 : -1) * half;
     out.x = this.a.x + this.dirX * hd - this.dirZ * side;
     out.z = this.a.z + this.dirZ * hd + this.dirX * side;
     out.y = s[i].top + (s[i + 1].top - s[i].top) * t;
+    out.heading = up ? yaw : yaw + Math.PI;
     return out;
   }
 
+  /** How far behind the bottom bullwheel the front of the queue waits: just clear of the carriers swinging round it. */
+  get queueStart(): number {
+    return Math.max(4.4, this.gauge * 0.5 + 2.8);
+  }
+
   /**
-   * Where the i-th person in the queue stands. The line is a switchback maze beside the loading
-   * area: pairs shuffle up one lane, turn, and come back down the next. Returns the direction
-   * that lane moves in (+1 towards the station, -1 away from it).
+   * Where the i-th person in the queue stands. The line is a switchback maze behind the station:
+   * pairs shuffle up one lane, turn, and come back down the next. The front row is the "wait here"
+   * line. Returns the direction that lane moves in (+1 towards the station, -1 away from it).
    */
   queueSlot(i: number, out: Vec2): number {
     const pair = Math.floor(i / 2), col = i % 2;
     const lane = Math.floor(pair / QUEUE_ROWS), q = pair % QUEUE_ROWS;
     const towards = lane % 2 === 0;
     const along = towards ? q : QUEUE_ROWS - 1 - q;
-    const back = QUEUE_START + along * QUEUE_ROW_GAP;
+    const back = this.queueStart + along * QUEUE_ROW_GAP;
     // Lane 0 lines up with the uphill cable; further lanes stack away from the operator's hut.
     const side = this.gauge * 0.5 - lane * QUEUE_LANE_GAP + (col - 0.5) * 1.5;
     out.x = this.a.x - this.dirX * back - this.dirZ * side;
@@ -433,10 +603,19 @@ export class Lift {
     return towards ? 1 : -1;
   }
 
-  /** Where riders step off at the top. */
+  /** Where rider k of n stands on the load board, waiting for the carrier coming round behind them. */
+  loadSlot(k: number, n: number, out: Vec2): Vec2 {
+    const side = this.gauge * 0.5 + (k - (n - 1) / 2) * (this.type.surface ? 1.5 : 1.15);
+    out.x = this.a.x + this.dirX * LOAD_AT - this.dirZ * side;
+    out.z = this.a.z + this.dirZ * LOAD_AT + this.dirX * side;
+    return out;
+  }
+
+  /** Where riders regroup at the top: straight ahead off the unload ramp, clear of the station. */
   exitPoint(out: Vec2): Vec2 {
-    out.x = this.b.x + this.dirX * 7;
-    out.z = this.b.z + this.dirZ * 7;
+    const far = this.gauge * 0.5 + (this.type.surface ? 6 : 12);
+    out.x = this.b.x + this.dirX * far;
+    out.z = this.b.z + this.dirZ * far;
     return out;
   }
 

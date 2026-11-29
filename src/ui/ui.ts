@@ -405,8 +405,10 @@ export class UI {
           const tag = h('em');
           btn.append(h('b', def.name(l.type)), tag, h('span', def.blurb));
           this.panelLive.push(() => {
+            const first = l.has(k) ? null : def.needs?.(l);
             btn.classList.toggle('on', l.has(k));
-            tag.textContent = l.has(k) ? 'Fitted' : $(def.cost(l));
+            tag.textContent = l.has(k) ? 'Fitted' : first ? `Needs ${LIFT_UPGRADES[first].name(l.type).toLowerCase()}` : $(def.cost(l));
+            btn.disabled = !!first;
           });
           return btn;
         });

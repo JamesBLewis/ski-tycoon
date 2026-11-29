@@ -65,13 +65,18 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
 
 ## What is in the game
 
-- **Mountain**: seeded procedural terrain with big flat-shaded facets, three summits, forests and a pre-built village.
+- **Mountain**: seeded procedural terrain with big flat-shaded facets, three summits, snow gum woodland and a pre-built village.
   The **Shape** tool raises, lowers, smooths and levels it; lifts re-plan their towers and runs are re-graded on the new ground.
 - **Lifts**: magic carpet, rope tow, T-bar, double chair, quad chair and gondola. Towers are placed automatically.
-  Each lift has its own hours and costs money for every hour it turns. Stations have ticket-scan gates, a loading area,
-  an unload ramp and a fenced switchback queue.
-- **Lift upgrades**: wider chairs, detachable grips, weather bubbles, footrests, a loading carpet, a tunnel over a magic
-  carpet, a summit café. Each lift has a comfort score that drops in cold, snow and storms unless riders are sheltered.
+  Each lift has its own hours and costs money for every hour it turns.
+- **Stations that work like real ones**: the rope comes down from the first tower to a low terminal, and carriers
+  swing round a bullwheel at each end. Guests scan in at the mouth of a switchback maze, wait at timing gates behind
+  the wheel, slide forward to the load board and sit as the next chair comes round. At the top they stand up short
+  of the wheel and slide off down a ramp.
+- **Lift upgrades**: triple or six-seat chairs, detachable grips, weather bubbles, heated seats, footrests, a loading carpet, a
+  tunnel over a magic carpet, a summit café. Detachable chairs let go of the rope in a long terminal, crawl through
+  it nose to tail and are flung back up to nearly twice the speed; six-seaters, bubbles and heated seats need them.
+  Bubbles open in the station, close on the line, and the chairs are run into a barn overnight. Each lift has a comfort score that drops in cold, snow and storms unless riders are sheltered.
 - **Runs**: free-form splines with adjustable width, draped on the terrain, with tree clearing and automatic difficulty
   rating. Runs that meet or cross merge into one piste. Upgrades: snowmaking, floodlights for night skiing, a winch
   anchor so snowcats can groom steep pitches, and a terrain park with kickers, rails and boxes.

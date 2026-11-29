@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildDemo, DEMO_SEED } from '../src/sim/demo';
 import { Game } from '../src/sim/game';
-import { LIFT_TYPES, LIFT_UPGRADES } from '../src/sim/lifts';
+import { LIFT_TYPES, LIFT_UPGRADES, LOAD_AT, stationHeight, UNLOAD_AT } from '../src/sim/lifts';
 import { BUS_CAPACITY, planRoad } from '../src/sim/roads';
 import { CAR_SEATS } from '../src/sim/traffic';
 import { lotFromRoad } from '../src/sim/snap';
@@ -122,6 +122,51 @@ describe('snow and grooming', () => {
   });
 });
 
+describe('corduroy', () => {
+  it('only shows where a snowcat has actually groomed', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    // The demo resort was groomed overnight, except runs that are off the list.
+    for (const r of game.runs) expect(r.groomed).toBe(r.groom ? r.groomLanes : 0);
+    // A brand-new run is fresh snow with no corduroy on it.
+    const run = game.runs.find((r) => r.groom && r.groomLanes >= 2)!;
+    const fresh = game.addRun(run.pts.map((p) => ({ x: p.x + 1, z: p.z })), run.width, { free: true });
+    if (fresh.ok) expect(fresh.item!.groomed).toBe(0);
+
+    // After the lifts close, a cat works the run one pass at a time: up the first, down the second.
+    until(game, 17);
+    run.groomed = 0;
+    run.condition = 40;
+    expect(game.groomNow(run.id)).toBe(true);
+    let lastDone = 0;
+    for (let i = 0; i < 20000 && !(run.grooming && run.groomLane === 1 && run.groomDone > 1.5); i++) {
+      game.tick(0.1);
+      const cover = Math.max(run.groomed, run.groomDone);
+      expect(cover).toBeGreaterThanOrEqual(lastDone);
+      lastDone = cover;
+    }
+    expect(run.grooming).toBe(true);
+    expect(run.groomedSpan(0, run.groomDone)).toEqual([0, run.length]);
+    const second = run.groomedSpan(1, run.groomDone)!;
+    expect(second[0]).toBe(0); // the second pass started at the top
+    expect(second[1]).toBeGreaterThan(run.length * 0.4);
+    expect(second[1]).toBeLessThan(run.length);
+    expect(run.groomedSpan(2, run.groomDone)).toBeNull();
+    // Morning comes before the cat is done: the corduroy stays exactly where it got to.
+    const done = run.groomDone;
+    game.groomers.endNight();
+    expect(run.grooming).toBe(false);
+    expect(run.groomed).toBeCloseTo(done, 1);
+    // And it survives a save.
+    const loaded = Game.fromSave(JSON.parse(JSON.stringify(game.toSave())));
+    expect(loaded.runById(run.id)!.groomed).toBeCloseTo(done, 1);
+    // Finishing a run covers every pass.
+    run.startGrooming();
+    run.finishGrooming();
+    expect(run.groomed).toBe(run.groomLanes);
+  });
+});
+
 describe('lift upgrades', () => {
   it('makes a chair carry more, run faster, ride storms out and feel better', () => {
     const game = new Game(DEMO_SEED);
@@ -132,20 +177,32 @@ describe('lift upgrades', () => {
     expect(before.storm).toBeLessThan(before.fine - 20);
     expect(quad.topAltitude).toBeGreaterThan(quad.windLimit);
 
+    // Six-seaters and bubbles are only built on detachable lifts.
+    expect(game.setLiftUpgrade(quad.id, 'seats').ok).toBe(false);
+    expect(game.setLiftUpgrade(quad.id, 'bubble').ok).toBe(false);
+    expect(game.setLiftUpgrade(quad.id, 'detachable').ok).toBe(true);
     const cash = game.money;
     expect(game.setLiftUpgrade(quad.id, 'seats').ok).toBe(true);
     expect(game.money).toBe(cash - LIFT_UPGRADES.seats.cost(quad));
     expect(quad.seats).toBe(6);
     expect(game.setLiftUpgrade(quad.id, 'seats').ok).toBe(false);
     expect(game.setLiftUpgrade(quad.id, 'tunnel').ok).toBe(false);
-    for (const u of ['detachable', 'bubble', 'footrests', 'loader'] as const) expect(game.setLiftUpgrade(quad.id, u).ok).toBe(true);
+    for (const u of ['bubble', 'heated', 'footrests'] as const) expect(game.setLiftUpgrade(quad.id, u).ok).toBe(true);
     expect(quad.capacityPerHour).toBeGreaterThan(before.cap * 2);
-    expect(quad.rideTime).toBeLessThan(before.ride * 0.6);
+    expect(quad.rideTime).toBeLessThan(before.ride * 0.8);
     expect(quad.runCost).toBeGreaterThan(before.cost);
     expect(quad.comfort(-2)).toBeGreaterThan(before.fine + 25);
     // Under a bubble, the weather barely registers.
     expect(quad.comfort(-2) - quad.comfort(-12, true, true)).toBeLessThan(8);
     expect(quad.windLimit).toBeGreaterThan(0.8);
+    // A loading carpet does nothing for a lift that already crawls past the load board.
+    const speed = quad.speed;
+    expect(game.setLiftUpgrade(quad.id, 'loader').ok).toBe(true);
+    expect(quad.speed).toBe(speed);
+    // Stopped for the night, bubble chairs are in the barn.
+    until(game, 22);
+    expect(quad.running).toBe(false);
+    expect(quad.garaged).toBe(true);
 
     // Upgrades survive a save.
     const again = Game.fromSave(JSON.parse(JSON.stringify(game.toSave())));
@@ -475,5 +532,74 @@ describe('wildlife', () => {
     expect(fled).toBe(true);
     until(game, 21);
     expect(w.birdsOut).toBe(false);
+  });
+});
+
+describe('lift stations', () => {
+  it('brings the rope down to a low terminal and takes carriers round the wheels', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    const lift = game.lifts.find((l) => l.type.key === 'quad')!;
+    const sup = lift.plan.supports;
+    // Low at both ends, line height from the first tower on.
+    expect(sup[0].top - sup[0].ground).toBeCloseTo(stationHeight(lift.type));
+    expect(sup[sup.length - 1].top - sup[sup.length - 1].ground).toBeCloseTo(stationHeight(lift.type));
+    expect(sup[1].top - sup[1].ground).toBeGreaterThanOrEqual(lift.type.cableH);
+    expect(sup[1].d).toBeLessThan(20);
+    // The loop is continuous: no jumps anywhere, including round both bullwheels.
+    const p = { x: 0, y: 0, z: 0 }, q = { x: 0, y: 0, z: 0 };
+    for (let u = 0; u < lift.loop; u += 0.5) {
+      lift.cablePoint(u, p);
+      lift.cablePoint(u + 0.5, q);
+      expect(Math.hypot(p.x - q.x, p.z - q.z, p.y - q.y)).toBeLessThan(0.9);
+    }
+    // A fixed-grip lift keeps its carriers evenly spaced.
+    const us = lift.carriers.map((c) => c.u).sort((a, b) => a - b);
+    const gaps = us.map((u, i) => (i ? u - us[i - 1] : u + lift.loop - us[us.length - 1]));
+    expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThan(1);
+  });
+
+  it('loads riders from the board and lets them off short of the top wheel', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    const lift = game.lifts.find((l) => l.type.key === 'quad')!;
+    let sawBoard = false, lowest = Infinity, highest = 0;
+    for (let i = 0; i < 400000 && game.hour < 10.5; i++) {
+      game.tick(0.1);
+      if (lift.loading.length) {
+        sawBoard = true;
+        expect(lift.loading.length).toBeLessThanOrEqual(lift.seats);
+        for (const id of lift.loading) expect(game.skiers.get(id).state).toBe(St.Load);
+      }
+      for (const c of lift.carriers) {
+        if (!c.riders.length) continue;
+        lowest = Math.min(lowest, c.u);
+        highest = Math.max(highest, c.u);
+        expect(c.riders.length).toBeLessThanOrEqual(lift.seats);
+      }
+    }
+    expect(sawBoard).toBe(true);
+    expect(lift.ridersToday).toBeGreaterThan(20);
+    // Nobody rides round a bullwheel: on at the board, off before the top.
+    expect(lowest).toBeGreaterThanOrEqual(LOAD_AT);
+    expect(highest).toBeLessThan(lift.L - UNLOAD_AT + 2);
+  });
+
+  it('slows detachable carriers through the terminals so they bunch there', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    game.money = 1e6;
+    const lift = game.lifts.find((l) => l.type.key === 'quad')!;
+    const fixedRide = lift.rideTime;
+    expect(lift.speedAt(0)).toBe(lift.speedAt(lift.L / 2));
+    game.setLiftUpgrade(lift.id, 'detachable');
+    expect(lift.speedAt(lift.L / 2)).toBeGreaterThan(lift.speedAt(LOAD_AT) * 3);
+    expect(lift.rideTime).toBeLessThan(fixedRide * 0.8);
+    const us = lift.carriers.map((c) => c.u).sort((a, b) => a - b);
+    const gaps = us.map((u, i) => (i ? u - us[i - 1] : u + lift.loop - us[us.length - 1]));
+    // Nose to tail in the station, strung out on the line.
+    expect(Math.min(...gaps)).toBeLessThan(Math.max(...gaps) * 0.45);
+    until(game, 10);
+    expect(lift.ridersToday).toBeGreaterThan(15);
   });
 });

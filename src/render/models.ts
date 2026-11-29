@@ -1,6 +1,6 @@
 import { lotToWorld, type Lot } from '../sim/lots';
 import * as THREE from 'three';
-import { QUEUE_FENCED_LANES, QUEUE_LANE_GAP, QUEUE_ROW_GAP, QUEUE_ROWS, QUEUE_START, type Lift } from '../sim/lifts';
+import { QUEUE_FENCED_LANES, QUEUE_LANE_GAP, QUEUE_ROW_GAP, QUEUE_ROWS, type Lift, LOAD_AT, UNLOAD_AT, TERMINAL } from '../sim/lifts';
 import { MeshBuilder } from './meshkit';
 
 export const PAL = {
@@ -15,9 +15,6 @@ export const PAL = {
   concrete: 0xb9c0c9,
   door: 0x47301f,
   glassDark: 0x26303f,
-  pine: 0x1f5a45,
-  pineDark: 0x1f4439,
-  larch: 0xd89c34,
   trunk: 0x5d4030,
   asphalt: 0x4f5764,
   skin: 0xe8b796,
@@ -393,6 +390,24 @@ export function carGeometry(): THREE.BufferGeometry {
 
 const yawOf = (l: Lift) => Math.atan2(l.dirX, l.dirZ);
 
+/** Width a carrier needs to swing past a station leg. */
+const sweep = (lift: Lift) => Math.max(2.7, (lift.seats * 1.15) / 2 + 1);
+
+/** A sheave train: a rocker beam with a row of wheels the rope runs over (or under). */
+function sheaves(b: MeshBuilder, x: number, y: number, z: number, len: number, wheels: number) {
+  b.box(x, y, z, 0.3, 0.3, len, PAL.steelDark);
+  for (let k = 0; k < wheels; k++) b.box(x, y - 0.32, z - len / 2 + ((k + 0.5) * len) / wheels, 0.5, 0.46, 0.46, 0x2a2e36);
+}
+
+/**
+ * One end of a lift. The local frame has +Z pointing away from the line, so the line arrives from -Z;
+ * `up` is the side (+1 or -1 in X) that the uphill rope runs on.
+ *
+ * Aerial lifts bring the rope down to a low terminal: carriers come in, swing half a turn around the
+ * bullwheel and leave. At the bottom riders wait behind the wheel, then slide forward to the load
+ * board and sit as the next chair comes round behind them. At the top they stand up short of the
+ * wheel and slide straight off down a ramp while the empty chair goes round.
+ */
 function station(m: Model, lift: Lift, top: boolean) {
   const { body: b, glow: w } = m;
   const s = lift.plan.supports;
@@ -400,8 +415,8 @@ function station(m: Model, lift: Lift, top: boolean) {
   const h = sup.top - sup.ground;
   const g = lift.gauge;
   const key = lift.type.key;
-  // Local +Z points out of the back of the station (away from the line).
   const rot = yawOf(lift) + (top ? 0 : Math.PI);
+  const up = top ? -1 : 1;
   b.at(sup.x, sup.ground, sup.z, rot);
   w.at(sup.x, sup.ground, sup.z, rot);
   if (key === 'carpet') {
@@ -415,134 +430,200 @@ function station(m: Model, lift: Lift, top: boolean) {
     }
     return;
   }
-  const detach = lift.has('detachable');
-  const wide = g + (key === 'gondola' ? 10 : 7);
-  const long = key === 'gondola' ? 22 : key === 'tbar' || key === 'rope' ? 8 : detach ? 23 : 16;
-  b.box(0, -10, long * 0.18, wide + 1, 10.4, long + 2, PAL.concrete, PAL.snow);
-  if (!top && lift.has('loader')) {
-    // Loading conveyor under the uphill line.
-    b.box(g / 2, 0.4, 2.5, 3.6, 0.2, 9, 0x2b3038);
-    for (const sx of [-1, 1]) b.box(g / 2 + sx * 1.9, 0.4, 2.5, 0.2, 0.34, 9, 0xf2c94c);
-    for (let i = 0; i < 6; i++) b.box(g / 2, 0.6, -1.2 + i * 1.5, 3.4, 0.03, 0.2, 0x59616e);
-  }
-  if (key === 'gondola') {
-    for (const sx of [-1, 1]) {
-      b.box(sx * (wide / 2 - 0.5), 0.4, long * 0.18, 1, h + 2, long, 0xdfe5ec);
-      for (let i = 0; i < 4; i++) w.box(sx * (wide / 2 + 0.05), h * 0.45, long * 0.18 - long / 2 + 2.5 + i * 4.6, 0.14, h * 0.45, 2.6, 0xffffff);
+  if (lift.type.surface) {
+    // T-bars and rope tows: a mast and return wheel, a hut, and a board to stand on.
+    b.box(0, -8, 1, g + 7, 8.4, 9, PAL.concrete, PAL.snow);
+    b.cyl(0, 0, 2.4, 0.45, h + 0.6, 6, PAL.steel);
+    b.box(0, h + 0.5, 1.2, 0.5, 0.4, 2.8, PAL.steelDark);
+    b.disc(0, h, 0, g / 2, 0.3, 10, PAL.steelDark);
+    b.box(0, h + 0.3, 0, 1.2, 0.6, 1.2, lift.color, PAL.snow);
+    b.box(-up * (g / 2 + 3), 0.4, 0, 2.8, 2.9, 2.8, PAL.wood, PAL.snow);
+    w.box(-up * (g / 2 + 3), 1.9, -1.45, 1.4, 1, 0.14, 0xffffff);
+    if (!top) {
+      b.box((up * g) / 2, 0.4, -LOAD_AT, 3, 0.1, 2.4, 0x39414f);
+      b.box((up * g) / 2, 0.5, -LOAD_AT + 1.3, 3, 0.04, 0.3, 0xd94a3d);
     }
-    b.box(0, 0.4, long * 0.68 - 0.4, wide, h + 2, 1, 0xdfe5ec);
-    b.box(0, h + 2.3, long * 0.18, wide + 2, 1.6, long + 2.5, lift.color, PAL.snow);
-    b.box(0, h + 1.9, long * 0.18, wide + 1, 0.5, long + 1.5, PAL.steelDark);
-  } else if (key === 'tbar' || key === 'rope') {
-    b.cyl(0, 0, 1.5, 0.45, h + 0.6, 6, PAL.steel);
-    b.box(0, h + 0.5, 1.2, g + 2.4, 0.5, 4.6, lift.color, PAL.snow);
-    b.box(-(g / 2 + 2.6), 0.4, 0.5, 2.8, 2.9, 2.8, PAL.wood, PAL.snow);
-    w.box(-(g / 2 + 2.6), 1.9, -0.95, 1.4, 1, 0.14, 0xffffff);
+    return;
+  }
+
+  const clear = sweep(lift);
+  const leg = g / 2 + clear;
+  const detach = lift.detaches;
+  const cabin = lift.type.family === 'cabin';
+  const wide = leg * 2 + 1.6;
+  // Hard-standing: under the terminal, the loading or unloading area, and out to the queue.
+  const padBack = top ? g / 2 + 2 : lift.queueStart + 1;
+  const padFront = detach ? TERMINAL + 2 : 8;
+  b.box(0, -10, (padBack - padFront) / 2, wide + 3, 10.4, padBack + padFront, PAL.concrete, PAL.snow);
+
+  // Bullwheel, spoked, with its hub in the lift's colour.
+  b.disc(0, h, 0, g / 2, 0.3, 14, PAL.steelDark);
+  for (let k = 0; k < 4; k++) {
+    const a = (k / 4) * Math.PI;
+    b.beam([Math.cos(a) * (g / 2 - 0.2), h + 0.36, Math.sin(a) * (g / 2 - 0.2)], [-Math.cos(a) * (g / 2 - 0.2), h + 0.36, -Math.sin(a) * (g / 2 - 0.2)], 0.2, PAL.steel);
+  }
+  b.cyl(0, h + 0.3, 0, 0.7, 1, 8, lift.color);
+
+  if (!detach) {
+    // Fixed grip: the wheel hangs from a portal frame that the chairs swing through.
+    for (const sx of [-1, 1]) {
+      b.cyl(sx * leg, 0.4, 1.4, 0.55, h + 1.4, 6, PAL.steel);
+      b.beam([sx * leg, 0.6, 3.6], [sx * leg, h + 0.6, 1.4], 0.26, PAL.steelDark);
+      b.box(sx * leg, 0.4, 3.6, 0.9, 0.5, 0.9, PAL.concrete);
+    }
+    b.box(0, h + 1.5, 1.4, leg * 2 + 1.2, 0.8, 1, PAL.steelDark);
+    b.box(0, h + 1.3, 0.3, 0.8, 0.5, 2.6, PAL.steelDark);
+    // Drive (or, at the top, the tensioning carriage) on the crossbeam.
+    b.box(0, h + 2.3, 1.4, top ? 2.2 : 3.4, top ? 1.1 : 1.9, top ? 2 : 2.8, lift.color, PAL.snow);
+    if (!top) for (let k = 0; k < 3; k++) b.box(1.72, h + 2.7 + k * 0.4, 1.4, 0.06, 0.16, 2.2, PAL.steelDark);
+    // The nose: an arm out over the line with the sheaves that feed the rope on and off the wheel.
+    b.box(0, h + 1.3, -2.4, 0.6, 0.5, 3.4, PAL.steelDark);
+    b.box(0, h + 1.1, -4, g + 1.4, 0.4, 0.6, PAL.steelDark);
+    for (const sx of [-1, 1]) sheaves(b, (sx * g) / 2, h + 0.45, -4, 2.6, 3);
   } else {
-    // A portal frame carries the terminal: two heavy legs behind the bullwheel, a lighter pair in front.
+    // Detachable: a long terminal over the line. Grips let go on the way in, banks of tyres slow the
+    // carriers to a crawl, carry them round the end and fling them back up to line speed on the way out.
+    const z0 = g / 2 + 2.4, z1 = -TERMINAL;
+    const zc = (z0 + z1) / 2, len = z0 - z1;
+    const roofY = h + (cabin ? 3.4 : 1.7);
+    for (const z of [1.2, z1 + 3]) {
+      for (const sx of [-1, 1]) b.cyl(sx * (leg + 0.3), 0.4, z, 0.6, roofY - 0.4, 6, PAL.steel);
+      b.box(0, roofY - 0.5, z, (leg + 0.3) * 2 + 1, 0.6, 0.9, PAL.steelDark);
+    }
+    b.box(0, roofY, zc, wide + 1.2, 2.2, len, lift.color, PAL.snow);
+    b.box(0, roofY - 0.35, zc, wide, 0.4, len - 1, PAL.steelDark);
+    // Rounded nose at the back and an open mouth facing the line.
+    b.cyl(0, roofY, z0 - 0.6, (wide + 1.2) / 2, 2.2, 10, lift.color, (wide + 1.2) / 2, PAL.snow);
+    b.box(0, roofY + 0.5, z1 - 0.2, wide + 1.6, 1.2, 0.5, PAL.steelDark);
     for (const sx of [-1, 1]) {
-      b.cyl(sx * (g / 2 + 1.6), 0, long * 0.42, 0.7, h + 0.8, 6, PAL.steel);
-      b.cyl(sx * (g / 2 + 1.6), 0, -long * 0.22, 0.45, h + 0.8, 6, PAL.steel);
-      b.beam([sx * (g / 2 + 1.6), 1.2, long * 0.42], [sx * (g / 2 + 1.6), h - 0.4, -long * 0.22], 0.24, PAL.steelDark);
-      // Service catwalk with a handrail down each flank of the terminal.
-      b.box(sx * (g / 2 + 3), h + 0.2, 1.2, 1.1, 0.14, long - 2, PAL.steelDark);
-      b.box(sx * (g / 2 + 3.5), h + 1.25, 1.2, 0.1, 0.1, long - 2, PAL.steel);
-      for (let i = 0; i <= 5; i++) b.box(sx * (g / 2 + 3.5), h + 0.3, 1.2 - (long - 2) / 2 + (i * (long - 2)) / 5, 0.1, 1, 0.1, PAL.steel);
+      // Glazing down each flank, and the tyre banks underneath it.
+      b.box(sx * (wide / 2 + 0.62), roofY + 0.5, zc, 0.1, 1.2, len - 4, PAL.glassDark);
+      for (let i = 0; i < 6; i++) w.box(sx * (wide / 2 + 0.7), roofY + 0.75, z1 + 3 + (i * (len - 6)) / 5, 0.08, 0.5, 1.4, 0xffffff);
+      b.box((sx * g) / 2, roofY - 0.75, (z1 + 0.6) / 2, 0.34, 0.3, -z1 + 0.6, PAL.steelDark);
+      for (let z = z1 + 0.7; z < 0.5; z += 1.15) b.box((sx * g) / 2, roofY - 1.15, z, 0.62, 0.62, 0.62, 0x22262d);
     }
-    b.cyl(0, 0.4, 2.2, 0.55, h - 0.2, 8, PAL.steelDark);
-    // Ladder up to the catwalk, and louvred vents over the drive.
-    for (const sx of [-0.35, 0.35]) b.box(-(g / 2 + 2.4) + sx, 0.4, long * 0.42 + 0.9, 0.08, h, 0.08, PAL.steel);
-    for (let y = 1; y < h; y += 0.8) b.box(-(g / 2 + 2.4), y, long * 0.42 + 0.9, 0.7, 0.07, 0.07, PAL.steel);
-    for (let i = 0; i < 4; i++) b.box(0, h + (detach ? 3.3 : 2.2), 4.5 - i * 1.6, g + 1.5, 0.12, 0.9, PAL.steelDark);
-    b.box(0, h + 0.7, -long / 2 + 1.4, g + 2.6, 0.9, 1.4, PAL.steelDark);
-    b.box(0, h + 0.7, 1.2, g + 4.6, detach ? 2.6 : 1.5, long - 1, lift.color, PAL.snow);
-    b.box(0, h + 0.35, 1.2, g + 3.8, 0.4, long - 2, PAL.steelDark);
-    if (detach) {
-      // A detachable terminal: a long glazed shed that swallows the chairs as they slow down.
-      for (const sx of [-1, 1]) {
-        b.box(sx * (g / 2 + 2.1), h - 1.4, 1.2, 0.3, 2.2, long - 2, PAL.glassDark);
-        b.cyl(sx * (g / 2 + 2.1), 0, 7.5, 0.4, h + 0.8, 6, PAL.steel);
-      }
-      for (let i = 0; i < 4; i++) w.box(g / 2 + 2.3, h - 0.9, -5 + i * 4.2, 0.14, 1.1, 2.4, 0xffffff);
+    for (let k = 1; k < 6; k++) {
+      const a = (k / 6) * Math.PI;
+      b.box(Math.cos(a) * (g / 2), roofY - 1.15, Math.sin(a) * (g / 2), 0.62, 0.62, 0.62, 0x22262d);
     }
-    b.box(-(g / 2 + 3.4), 0.4, 1, 3.4, 3.3, 3.4, PAL.wood, PAL.snow);
-    w.box(-(g / 2 + 3.4), 2.1, -0.75, 1.8, 1.2, 0.14, 0xffffff);
+    b.cyl(0, h + 1.2, 0, 0.3, roofY - h - 1.5, 6, PAL.steelDark);
   }
-  b.disc(0, h, 2.2, g / 2, 0.35, 12, PAL.steelDark);
-  b.disc(0, h + 0.35, 2.2, g / 2 - 0.5, 0.2, 12, lift.color);
-  if (top) unloadArea(m, lift, wide, long);
-  else {
-    scanGates(m, lift);
-    loadArea(m, lift);
+
+  // Operator's hut, beside the loading or unloading point with a window on to it.
+  const hx = up * (leg + 3.4);
+  b.box(hx, 0.4, -1.5, 3.6, 3.4, 3.6, PAL.wood, PAL.snow);
+  b.box(hx, 3.8, -1.5, 4.2, 0.3, 4.2, lift.color, PAL.snow);
+  w.box(hx - up * 1.85, 2, -1.5, 0.14, 1.2, 2.2, 0xffffff);
+  w.box(hx, 2, -3.35, 1.8, 1.2, 0.14, 0xffffff);
+
+  if (!top && lift.has('bubble')) {
+    // Chair barn: a siding off the terminal where the bubble chairs spend the night.
+    const bx = -up * (leg + 7.5);
+    b.box(bx, 0.4, -7, 9, 5.6, 18, 0xcfd6e0, PAL.snow);
+    b.gable(bx, 6, -7, 9.6, 2, 18.6, lift.color, 0xcfd6e0);
+    b.box(bx + up * 4.56, 0.4, -7, 0.12, 4.2, 6, 0x8a93a0);
+    for (let k = 0; k < 5; k++) b.box(bx + up * 4.64, 0.9 + k * 0.8, -7, 0.06, 0.08, 6, 0x59616e);
+    b.beam([bx + up * 4.5, h + 0.4, -7], [(-up * g) / 2, h + 0.4, -7], 0.22, PAL.steelDark);
   }
+  if (top) unloadArea(m, lift, leg);
+  else loadArea(m, lift);
 }
 
-/** Ticket-scan turnstiles between the queue maze and the loading point (base-station frame: +Z is back). */
-function scanGates(m: Model, lift: Lift) {
-  const { body: b, glow: w } = m;
-  const g = lift.gauge;
-  const z = QUEUE_START - 2.7;
-  const right = g / 2 + QUEUE_LANE_GAP * 0.5, lanes = 4, pitch = (QUEUE_LANE_GAP * 2) / lanes;
-  for (let i = 0; i <= lanes; i++) {
-    const x = right - i * pitch;
-    // Scanner pedestal with a reader light; a paddle swings across each lane.
-    b.box(x, 0.4, z, 0.36, 1.35, 1.2, PAL.steelDark, lift.color);
-    w.box(x, 1.5, z + 0.5, 0.2, 0.2, 0.14, 0x9dffc0);
-    if (i < lanes) b.box(x - pitch * 0.5, 1.15, z - 0.2, pitch - 0.5, 0.12, 0.1, 0xf2c94c);
-  }
-  // Gantry over the gates carrying the lift's colours.
-  for (const x of [right + 0.3, right - lanes * pitch - 0.3]) b.cyl(x, 0.4, z, 0.16, 3.7, 5, PAL.steelDark);
-  b.box(right - (lanes * pitch) / 2, 3.6, z, lanes * pitch + 1.4, 0.9, 0.3, lift.color, PAL.snow);
-  for (let i = 0; i < lanes; i++) w.box(right - (i + 0.5) * pitch, 3.9, z + 0.18, 0.5, 0.3, 0.08, 0xffffff);
-}
-
-/** The loading zone under the uphill line: mat, wait and load lines, side boards and a signal. */
+/**
+ * The bottom station's working area: the "wait here" gates at the front of the queue, the load
+ * board the chair scoops riders off, and the ticket readers at the mouth of the maze.
+ */
 function loadArea(m: Model, lift: Lift) {
   const { body: b, glow: w } = m;
-  const x = lift.gauge / 2;
-  if (lift.type.key === 'gondola') return;
-  b.box(x, 0.4, 3.2, 4.4, 0.1, 5.4, 0x39414f);
-  b.box(x, 0.5, 5.6, 4.4, 0.04, 0.4, 0xf2c94c);
-  b.box(x, 0.5, 2, 4.4, 0.04, 0.4, 0xd94a3d);
-  for (const sx of [-1, 1]) {
-    for (const sz of [0.6, 3.2, 5.8]) b.box(x + sx * 2.5, 0.4, sz, 0.16, 1.1, 0.16, PAL.steelDark);
-    b.beam([x + sx * 2.5, 1.3, 0.6], [x + sx * 2.5, 1.3, 5.8], 0.12, 0xf2a03d);
+  const g = lift.gauge;
+  const x = g / 2;
+  const cabin = lift.type.family === 'cabin';
+  const width = Math.max(3.4, lift.seats * 1.15 + 0.8);
+  const wait = lift.queueStart - 1.5;
+  if (lift.has('loader') && !lift.detaches) {
+    // Loading carpet: a belt from the gates to past the board, running at about a third of chair speed.
+    const len = wait + LOAD_AT + 3;
+    b.box(x, 0.4, (wait - LOAD_AT - 3) / 2, width, 0.2, len, 0x2b3038);
+    for (const sx of [-1, 1]) b.box(x + (sx * width) / 2, 0.4, (wait - LOAD_AT - 3) / 2, 0.22, 0.36, len, 0xf2c94c);
+    for (let z = -LOAD_AT - 2.5; z < wait; z += 1.3) b.box(x, 0.61, z, width - 0.3, 0.03, 0.18, 0x59616e);
+  } else {
+    b.box(x, 0.4, -LOAD_AT, width + 0.6, 0.1, cabin ? 6 : 3.2, 0x39414f);
   }
-  b.cyl(x + 3, 0.4, 5.8, 0.12, 3, 5, PAL.steelDark);
-  b.box(x + 3, 3.2, 5.8, 0.5, 0.9, 0.3, PAL.steelDark);
-  w.box(x + 3, 3.5, 5.62, 0.3, 0.3, 0.08, 0x9dffc0);
+  // "Load here": the red board riders stop on. "Wait here": yellow, behind where the chairs swing round.
+  b.box(x, 0.52, -LOAD_AT + 0.9, width + 0.6, 0.05, 0.42, 0xd94a3d);
+  b.box(x, 0.45, wait + 0.5, width, 0.05, 0.36, 0xf2c94c);
+  // Timing gates: a paddle per rider that drops open as each chair goes by.
+  const gates = Math.min(lift.seats, Math.max(2, Math.round(width / 1.5)));
+  for (let i = 0; i <= gates; i++) {
+    const gx = x - width / 2 + (i * width) / gates;
+    b.box(gx, 0.4, wait, 0.28, 1.5, 0.5, PAL.steelDark, lift.color);
+    if (i < gates) {
+      b.box(gx + width / gates / 2, 1.2, wait, width / gates - 0.4, 0.14, 0.1, 0xf2c94c);
+      w.box(gx + 0.02, 1.75, wait - 0.28, 0.2, 0.2, 0.1, 0x9dffc0);
+    }
+  }
+  // Side boards funnel riders from the gates to the board.
+  for (const sx of [-1, 1]) {
+    const fx = x + sx * (width / 2 + 0.6);
+    for (const fz of [wait - 0.4, (wait - LOAD_AT) / 2, -LOAD_AT - 0.8]) b.box(fx, 0.4, fz, 0.16, 1.1, 0.16, PAL.steelDark);
+    b.beam([fx, 1.3, wait - 0.4], [fx, 1.3, -LOAD_AT - 0.8], 0.11, 0xf2a03d);
+  }
+  // Stop/go light the operator watches.
+  b.cyl(x + width / 2 + 1.3, 0.4, -LOAD_AT - 1.2, 0.12, 3.1, 5, PAL.steelDark);
+  b.box(x + width / 2 + 1.3, 3.3, -LOAD_AT - 1.2, 0.5, 0.9, 0.3, PAL.steelDark);
+  w.box(x + width / 2 + 1.3, 3.6, -LOAD_AT - 1.02, 0.3, 0.3, 0.08, 0x9dffc0);
+
+  // Ticket readers where the maze begins: the far end of the last fenced lane.
+  const lane = QUEUE_FENCED_LANES - 1;
+  const ex = g / 2 - lane * QUEUE_LANE_GAP;
+  const ez = lift.queueStart + (QUEUE_ROWS - 1) * QUEUE_ROW_GAP + 2.6;
+  const span = QUEUE_LANE_GAP;
+  for (let i = 0; i <= 2; i++) {
+    const tx = ex - span / 2 + (i * span) / 2;
+    b.box(tx, -1.6, ez, 0.34, 3.4, 1.1, PAL.steelDark, lift.color);
+    w.box(tx, 1.9, ez + 0.5, 0.2, 0.2, 0.12, 0x9dffc0);
+    if (i < 2) b.box(tx + span / 4, 1.05, ez - 0.2, span / 2 - 0.45, 0.12, 0.1, 0xf2c94c);
+  }
+  for (const tx of [ex - span / 2 - 0.4, ex + span / 2 + 0.4]) b.cyl(tx, -1.6, ez, 0.15, 5.6, 5, PAL.steelDark);
+  b.box(ex, 3.5, ez, span + 1.6, 0.9, 0.28, lift.color, PAL.snow);
+  w.box(ex, 3.8, ez + 0.17, span * 0.7, 0.3, 0.08, 0xffffff);
 }
 
-/** Where riders get off (top-station frame: +Z carries on past the top): a ramp down and away, nets and a sign. */
-function unloadArea(m: Model, lift: Lift, wide: number, long: number) {
+/**
+ * The top station's unloading area: the line riders stand up on, short of the bullwheel, and a
+ * ramp that carries them straight ahead and down, away from the chairs going round behind them.
+ */
+function unloadArea(m: Model, lift: Lift, leg: number) {
   const { body: b, glow: w } = m;
-  const key = lift.type.key;
-  const half = wide / 2 + 0.5;
-  const z0 = long * 0.18 + long / 2 + 0.8, z1 = z0 + (lift.type.surface ? 6 : 11), drop = lift.type.surface ? 0.5 : 2.1;
-  // Packed-snow ramp falling away from the platform.
-  b.quad([-half, 0.4, z0], [half, 0.4, z0], [half + 1.5, 0.4 - drop, z1], [-half - 1.5, 0.4 - drop, z1], PAL.snow);
-  b.quad([-half, 0.4, z0], [-half - 1.5, 0.4 - drop, z1], [-half - 1.5, -8, z1], [-half, -8, z0], 0xdfe6f0);
-  b.quad([half + 1.5, 0.4 - drop, z1], [half, 0.4, z0], [half, -8, z0], [half + 1.5, -8, z1], 0xdfe6f0);
-  b.quad([-half - 1.5, 0.4 - drop, z1], [half + 1.5, 0.4 - drop, z1], [half + 1.5, -8, z1], [-half - 1.5, -8, z1], 0xdfe6f0);
-  if (key !== 'gondola') {
-    // Catch nets either side of the unload line, and the "unload here" board over it.
-    for (const sx of [-1, 1]) {
-      for (const sz of [-2, 2, 6]) b.box(sx * half, 0.4, sz, 0.18, 1.6, 0.18, 0xf2a03d);
-      b.beam([sx * half, 1.9, -2], [sx * half, 1.9, 6], 0.1, 0xf2a03d);
-      b.beam([sx * half, 1.2, -2], [sx * half, 1.2, 6], 0.1, 0xf2a03d);
-    }
-    b.box(-lift.gauge / 2, 0.42, 4.5, 4, 0.06, 0.45, 0xd94a3d);
-  }
-  for (const sx of [-1, 1]) b.cyl(sx * (half + 0.4), 0.4, z0 - 0.6, 0.14, 4.2, 5, PAL.steelDark);
-  b.box(0, 4.1, z0 - 0.6, half * 2 + 1.2, 0.9, 0.26, lift.color, PAL.snow);
-  w.box(0, 4.4, z0 - 0.42, half * 1.2, 0.3, 0.08, 0xffffff);
+  const g = lift.gauge;
+  const x = -g / 2;
+  const width = Math.max(3.4, lift.seats * 1.15 + 0.8);
+  b.box(x, 0.42, -UNLOAD_AT, width + 0.4, 0.06, 0.45, 0xd94a3d);
+  b.box(x, 0.4, -UNLOAD_AT + 1.6, width + 0.4, 0.08, 2.8, 0x39414f);
+  // The ramp begins at the unload line, where the rope breaks over: riders stand and it falls away under them.
+  const z0 = -UNLOAD_AT + 1.2, z1 = g / 2 + 13, half = leg + 0.6, drop = 2.4;
+  b.quad([-half, 0.42, z0], [half, 0.42, z0], [half + 2, 0.42 - drop, z1], [-half - 2, 0.42 - drop, z1], PAL.snow);
+  b.quad([-half, 0.42, z0], [-half - 2, 0.42 - drop, z1], [-half - 2, -9, z1], [-half, -9, z0], 0xdfe6f0);
+  b.quad([half + 2, 0.42 - drop, z1], [half, 0.42, z0], [half, -9, z0], [half + 2, -9, z1], 0xdfe6f0);
+  b.quad([-half - 2, 0.42 - drop, z1], [half + 2, 0.42 - drop, z1], [half + 2, -9, z1], [-half - 2, -9, z1], 0xdfe6f0);
+  // Stop gate: a wand hanging just past the unload line that halts the lift if anyone rides on into it.
+  b.cyl(x - width / 2 - 0.5, 0.4, -UNLOAD_AT + 2.6, 0.1, 2.6, 5, PAL.steelDark);
+  b.box(x, 2.85, -UNLOAD_AT + 2.6, width + 1, 0.1, 0.1, PAL.steelDark);
+  for (let k = 0; k < 3; k++) b.box(x - width / 3 + (k * width) / 3, 1.9, -UNLOAD_AT + 2.6, 0.08, 0.95, 0.08, 0xd94a3d);
+  // Catch net beyond the unload line on the side the empty chairs swing away to.
+  for (const fz of [-4, 0, 4]) b.box(half, 0.4, fz, 0.18, 1.8, 0.18, 0xf2a03d);
+  for (const y of [1.3, 2]) b.beam([half, y, -4], [half, y, 4], 0.1, 0xf2a03d);
+  // "Unload here" board on a gantry riders pass under on the way in.
+  for (const sx of [-1, 1]) b.cyl(x + sx * (width / 2 + 0.8), 0.4, -UNLOAD_AT - 4, 0.13, 3.9, 5, PAL.steelDark);
+  b.box(x, 3.7, -UNLOAD_AT - 4, width + 2, 0.8, 0.24, lift.color, PAL.snow);
+  w.box(x, 3.95, -UNLOAD_AT - 4.14, width * 0.6, 0.28, 0.08, 0xffffff);
 }
 
 /** Rope-and-post fences marking the switchback lanes of the lift queue. */
 function queueFences(b: MeshBuilder, lift: Lift, height: (x: number, z: number) => number) {
   b.at(0, 0, 0);
   const sideX = -lift.dirZ, sideZ = lift.dirX;
-  const near = QUEUE_START - 1.6, far = QUEUE_START + (QUEUE_ROWS - 1) * QUEUE_ROW_GAP + 1.6;
+  const near = lift.queueStart - 0.6, far = lift.queueStart + (QUEUE_ROWS - 1) * QUEUE_ROW_GAP + 1.6;
   const at = (back: number, side: number): [number, number, number] => {
     const x = lift.a.x - lift.dirX * back + sideX * side, z = lift.a.z - lift.dirZ * back + sideZ * side;
     return [x, height(x, z), z];
@@ -586,13 +667,12 @@ export function liftStructure(lift: Lift, height: (x: number, z: number) => numb
     const r = (heavy ? 0.85 : lift.type.surface ? 0.32 : 0.55) * (h > 24 ? 1.35 : 1);
     b.cyl(0, -6, 0, r * 1.25, h + 6.3, 6, PAL.steel, r * 0.8);
     b.box(0, h - 0.1, 0, g + 1.8, 0.5, 0.75, PAL.steelDark);
+    // The first tower out of each terminal holds the rope down as much as up, so it carries longer trains.
+    const end = !lift.type.surface && (i === 1 || i === s.length - 2);
     for (const sx of [-1, 1]) {
-      // Sheave train: a rocker beam with a row of wheels the cable rides over.
-      const len = heavy ? 4.4 : lift.type.surface ? 1.6 : 3;
-      b.box((sx * g) / 2, h - 0.5, 0, 0.3, 0.3, len, PAL.steelDark);
-      const wheels = heavy ? 4 : lift.type.surface ? 2 : 3;
-      for (let k = 0; k < wheels; k++) b.box((sx * g) / 2, h - 0.34, -len / 2 + ((k + 0.5) * len) / wheels, 0.5, 0.42, 0.42, 0x2a2e36);
-      b.beam([(sx * g) / 2, h - 0.2, 0], [sx * 0.3, h + 0.9, 0], 0.14, PAL.steelDark);
+      const len = (heavy ? 4.4 : lift.type.surface ? 1.6 : 3) * (end ? 1.5 : 1);
+      sheaves(b, (sx * g) / 2, h - 0.2, 0, len, (heavy ? 4 : lift.type.surface ? 2 : 3) + (end ? 2 : 0));
+      b.beam([(sx * g) / 2, h, 0], [sx * 0.3, h + 0.9, 0], 0.14, PAL.steelDark);
     }
     b.box(0, h + 0.4, 0, 1, 0.9, 1, lift.color, PAL.snow);
     if (!lift.type.surface) {
@@ -650,11 +730,23 @@ export function carrierGeometry(lift: Lift): THREE.BufferGeometry {
   const hang = lift.type.hang;
   const key = lift.type.key;
   if (key === 'gondola') {
+    // A rounded cabin: narrower at the sill and the roof, glazed all round, doors down one side.
     const big = lift.has('seats') ? 1.25 : 1;
-    b.beam([0, 0, 0], [0, -hang + 2.9, 0], 0.3, PAL.steelDark);
-    b.box(0, -hang - 0.9, 0, 3.3 * big, 3.6, 3.7 * big, lift.color);
-    b.box(0, -hang + 0.5, 0, 3.4 * big, 1.5, 3.8 * big, PAL.glassDark);
-    b.box(0, -hang + 2.7, 0, 2.9 * big, 0.3, 3.3 * big, PAL.snow);
+    const wx = 3.3 * big, wz = 3.7 * big, y0 = -hang - 0.9;
+    b.box(0, -0.3, 0, 0.6, 0.6, 1.4, PAL.steelDark);
+    b.beam([0, 0, 0], [0.5, -1.2, 0], 0.26, PAL.steelDark);
+    b.beam([0.5, -1.2, 0], [0, -hang + 2.85, 0], 0.26, PAL.steelDark);
+    b.box(0, y0, 0, wx - 0.5, 0.5, wz - 0.5, lift.color);
+    b.box(0, y0 + 0.5, 0, wx, 1.1, wz, lift.color);
+    b.box(0, y0 + 1.6, 0, wx + 0.06, 1.5, wz + 0.06, PAL.glassDark);
+    b.box(0, y0 + 3.1, 0, wx, 0.4, wz, lift.color);
+    b.box(0, y0 + 3.5, 0, wx - 0.6, 0.3, wz - 0.6, PAL.snow);
+    for (const sx of [-1, 1]) {
+      // Door frames, and skis standing in the rack outside.
+      for (const sz of [-0.05, 0.05]) b.box(sx * (wx / 2 + 0.05), y0 + 0.5, sz * 10, 0.08, 2.9, 0.08, PAL.steelDark);
+      for (const sz of [-wz / 2 + 0.3, wz / 2 - 0.3]) b.box(sx * (wx / 2 + 0.05), y0 + 0.5, sz, 0.08, 2.9, 0.1, lift.color);
+      for (let k = 0; k < 3; k++) b.box(sx * (wx / 2 + 0.2), y0 + 0.7, -0.9 + k * 0.3, 0.1, 2.5, 0.12, [0xe5484d, 0xf7d046, 0x2fa3d9][k]);
+    }
   } else if (key === 'carpet') {
     // A tread plate riding the belt.
     b.box(0, 0.02, 0, 1.9, 0.06, 0.9, 0x2b3038);
@@ -666,40 +758,89 @@ export function carrierGeometry(lift: Lift): THREE.BufferGeometry {
     b.box(0, -hang + 1.35, 0, 2.7, 0.2, 0.2, lift.color);
   } else {
     const width = lift.seats * 1.15 + 0.4;
-    if (lift.has('detachable')) b.box(0, -0.25, 0, 0.5, 0.5, 1.3, PAL.steelDark);
-    if (lift.has('footrests')) {
-      b.box(0, -hang + 1.25, 0.95, width, 0.12, 0.12, PAL.steelDark);
-      for (let k = 0; k < lift.seats; k += 2) b.beam([(k + 1 - lift.seats / 2) * 1.15, -hang + 1.25, 0.95], [(k + 1 - lift.seats / 2) * 1.15, -hang - 0.7, 1.15], 0.1, PAL.steelDark);
-      b.box(0, -hang - 0.8, 1.15, width - 0.4, 0.1, 0.3, PAL.steelDark);
-    }
-    if (lift.has('bubble')) {
-      // Tinted hood, tipped up and back so riders can still be seen.
-      b.box(0, -hang + 1.9, -0.35, width + 0.1, 1.15, 0.16, 0x7cc4ea);
-      b.box(0, -hang + 2.95, 0.25, width + 0.1, 0.16, 1.4, 0x7cc4ea);
-      for (const sx of [-1, 1]) b.box((sx * (width + 0.1)) / 2, -hang + 1.9, 0.2, 0.12, 1.15, 1.2, 0x7cc4ea);
-    }
-    b.beam([0, 0, 0], [0, -hang + 2.9, 0], 0.2, PAL.steelDark);
-    b.box(0, -hang + 2.8, -0.2, width, 0.18, 0.18, PAL.steelDark);
-    for (const sx of [-1, 1]) b.beam([(sx * width) / 2, -hang + 2.8, -0.2], [(sx * width) / 2, -hang + 0.4, -0.5], 0.16, PAL.steelDark);
+    // Grip: a small clamp on a fixed chair, a wheeled carriage on a detachable one.
+    if (lift.has('detachable')) {
+      b.box(0, -0.3, 0, 0.6, 0.6, 1.5, PAL.steelDark);
+      for (const sz of [-0.5, 0.5]) b.box(0.42, -0.1, sz, 0.22, 0.4, 0.4, 0x2a2e36);
+    } else b.box(0, -0.2, 0, 0.36, 0.4, 0.9, PAL.steelDark);
+    // Hanger: down from the grip, cranked back to clear the riders' heads, then out to a bail over the seat.
+    b.beam([0, 0, 0], [0, -hang + 3.3, -0.35], 0.2, PAL.steelDark);
+    b.box(0, -hang + 3.2, -0.35, width, 0.18, 0.18, PAL.steelDark);
+    for (const sx of [-1, 1]) b.beam([(sx * width) / 2, -hang + 3.2, -0.35], [(sx * width) / 2, -hang + 0.45, -0.55], 0.16, PAL.steelDark);
+    // Seat pan and backrest, with dividers between riders and an armrest at each end.
     b.box(0, -hang + 0.3, 0, width, 0.22, 1.2, lift.color);
-    b.box(0, -hang + 0.5, -0.6, width, 1.3, 0.2, lift.color);
-    for (let k = 1; k < lift.seats; k++) b.box(-width / 2 + (k * width) / lift.seats, -hang + 0.56, -0.47, 0.06, 1.15, 0.06, PAL.steelDark);
+    b.box(0, -hang + 0.5, -0.6, width, 1.35, 0.2, lift.color);
+    for (let k = 1; k < lift.seats; k++) b.box(-width / 2 + (k * width) / lift.seats, -hang + 0.56, -0.47, 0.06, 1.2, 0.06, PAL.steelDark);
+    if (lift.has('heated')) b.box(0, -hang + 0.52, 0.02, width - 0.3, 0.06, 0.9, 0x3a2f2b);
     for (const sx of [-1, 1]) b.box((sx * width) / 2, -hang + 0.5, 0, 0.12, 0.5, 1.1, PAL.steelDark);
-    b.box(0, -0.2, 0, 0.36, 0.4, 0.9, PAL.steelDark);
+    // Restraint bar, drawn down across the riders' laps, with footrests hanging from it if fitted.
+    b.box(0, -hang + 1.3, 0.72, width, 0.12, 0.12, PAL.steelDark);
+    for (const sx of [-1, 1]) b.beam([(sx * width) / 2, -hang + 1.3, 0.72], [(sx * width) / 2, -hang + 1.9, -0.5], 0.1, PAL.steelDark);
+    if (lift.has('footrests')) {
+      for (let k = 0; k < lift.seats; k += 2) b.beam([(k + 1 - lift.seats / 2) * 1.15, -hang + 1.3, 0.72], [(k + 1 - lift.seats / 2) * 1.15, -hang - 0.7, 1.1], 0.1, PAL.steelDark);
+      b.box(0, -hang - 0.8, 1.1, width - 0.4, 0.1, 0.3, PAL.steelDark);
+    }
+  }
+  return b.build();
+}
+
+/** Height of a bubble's hinge below the grip, and how far behind it. */
+export const HOOD_HINGE = { y: 3.25, z: -0.5 };
+
+/**
+ * A weather bubble, modelled closed with its origin on the hinge above the riders' heads. The
+ * renderer swings it up and back as the chair comes into a station, and down again as it leaves.
+ */
+export function hoodGeometry(lift: Lift): THREE.BufferGeometry {
+  const b = new MeshBuilder();
+  const width = lift.seats * 1.15 + 0.5;
+  const tint = 0x86c8ec, frame = 0x5d6b7a;
+  b.box(0, -0.1, 0.85, width, 0.14, 1.7, tint);
+  b.box(0, -1.0, 1.75, width, 0.95, 0.14, tint);
+  b.box(0, -2.3, 1.95, width, 1.35, 0.14, tint);
+  b.box(0, -2.4, 1.86, width + 0.1, 0.14, 0.24, frame);
+  for (const sx of [-1, 1]) {
+    b.box((sx * width) / 2, -1.5, 0.9, 0.12, 1.5, 1.8, tint);
+    b.beam([(sx * width) / 2, 0, 0], [(sx * width) / 2, -0.05, 1.7], 0.12, frame);
   }
   return b.build();
 }
 
 // ---------------------------------------------------------------- nature and people
 
-export function treeGeometry(golden: boolean): THREE.BufferGeometry {
+/**
+ * A snow gum: a short bole that splits low into leaning, twisting stems with smooth streaky bark,
+ * each carrying an open, flat-topped clump of grey-green leaves that holds the snow. `old` gives the
+ * second form: a single leaning trunk that forks higher up, with redder bark and olive leaves.
+ * Kept to around a hundred triangles because there are thousands of them.
+ */
+export function treeGeometry(old: boolean): THREE.BufferGeometry {
   const b = new MeshBuilder();
-  const base = golden ? PAL.larch : PAL.pine;
-  const tip = golden ? 0xfff1cf : PAL.snow;
-  b.cyl(0, -2, 0, 0.55, 4.5, 5, PAL.trunk, 0.4, PAL.trunk, false);
-  b.cyl(0, 1.6, 0, 3.5, 5, 6, base, 0, tip, false);
-  b.cyl(0, 4.4, 0, 2.8, 4.6, 6, base, 0, tip, false);
-  b.cyl(0, 7.2, 0, 2.0, 4.4, 6, base, 0, tip, false);
+  const cream = old ? 0xdcc8b2 : 0xded6c2, streak = old ? 0xc4856a : 0x8a9b7c, grey = 0x8f8b7f;
+  const dark = old ? 0x4c5f36 : 0x35584c, leaf = old ? 0x76894f : 0x55806d, cap = old ? 0xdfe6d8 : PAL.snow;
+  // A clump of foliage: a dark underside, a broad shoulder of leaves, and snow lying on top.
+  const clump = (x: number, y: number, z: number, r: number) => {
+    b.cyl(x, y - 0.9, z, r * 0.8, 1.1, 5, dark, r, leaf, false);
+    b.cyl(x, y + 0.2, z, r, 1.5, 5, leaf, r * 0.5, leaf, false);
+    b.cyl(x, y + 1.7, z, r * 0.5, 0.8, 5, leaf, 0, cap, false);
+  };
+  if (!old) {
+    b.cyl(0, -2, 0, 0.85, 3.6, 5, grey, 0.6, cream, false);
+    b.beam([0, 1.4, 0], [-2.7, 6, 0.6], 0.6, cream);
+    b.beam([0, 1.4, 0], [2.1, 7, -1], 0.55, streak);
+    b.beam([0, 1.2, 0], [0.5, 5.2, 2.6], 0.42, cream);
+    clump(-2.9, 6.6, 0.6, 3.1);
+    clump(2.3, 7.7, -1.1, 3.3);
+    clump(0.6, 5.8, 2.8, 2.5);
+  } else {
+    b.beam([0, -2, 0], [1.1, 4, 0.4], 0.92, grey);
+    b.beam([1.1, 3.8, 0.4], [3.5, 8, -0.5], 0.52, streak);
+    b.beam([1.1, 3.8, 0.4], [-1, 8.8, 1.1], 0.52, cream);
+    b.beam([0.4, 1.3, 0.1], [-2.8, 4.7, -1.5], 0.4, cream);
+    clump(3.7, 8.6, -0.5, 3);
+    clump(-1.1, 9.4, 1.1, 3.2);
+    clump(-3, 5.3, -1.6, 2.4);
+  }
   return b.build();
 }
 

@@ -188,6 +188,8 @@ export function buildDemo(game: Game) {
     steep.winch = true;
     steep.groom = true;
   }
+  // The cats were out last night: every run on the grooming list starts the day in corduroy.
+  for (const r of game.runs) if (r.groom && (r.winch || !r.needsWinch)) r.groomed = r.groomLanes;
   game.changed();
   // One operator for every lift, ticket window, lodge and hut.
   game.staff.operators = Math.min(game.crew.beds, game.crew.posts().length);

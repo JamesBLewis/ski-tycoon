@@ -13,7 +13,7 @@ export class Forest {
   z: Float32Array;
   scale: Float32Array;
   rot: Float32Array;
-  /** 0 = snowy pine, 1 = golden larch. */
+  /** 0 = a young, many-stemmed snow gum; 1 = an old leaning one with redder bark. Old trees stand in their own groves. */
   kind: Uint8Array;
   alive: Uint8Array;
   /** Indices changed since the view last synced. */
@@ -52,8 +52,8 @@ export class Forest {
         zs.push(z);
         sc.push(0.95 + sRoll * 0.85);
         ro.push(rRoll * Math.PI * 2);
-        const golden = noise.noise(x * 0.008 + 50, z * 0.008 - 50) > 0.33 && y < treeline * 0.7;
-        ki.push(golden && kRoll < 0.75 ? 1 : 0);
+        const grove = noise.noise(x * 0.008 + 50, z * 0.008 - 50) > 0.33 && y < treeline * 0.7;
+        ki.push(grove && kRoll < 0.75 ? 1 : 0);
       }
     }
     this.count = xs.length;
