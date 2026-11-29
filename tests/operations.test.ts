@@ -419,3 +419,43 @@ describe('toilets', () => {
     expect(dear.rating).toBeLessThan(free.rating);
   });
 });
+
+describe('wildlife', () => {
+  it('lives on sensible ground, keeps clear of the village, and delights guests who pass', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    const w = game.wildlife;
+    const count = (kind: string) => w.animals.filter((a) => a.kind === kind).length;
+    expect(count('wombat')).toBeGreaterThanOrEqual(5);
+    expect(count('kangaroo')).toBeGreaterThanOrEqual(9);
+    expect(count('emu')).toBeGreaterThanOrEqual(4);
+    expect(w.birds.length).toBeGreaterThan(12);
+
+    // The same mountain always has the same animals in the same places.
+    const again = new Game(DEMO_SEED);
+    expect(again.wildlife.animals.map((a) => [a.kind, a.x, a.z])).toEqual(new Game(DEMO_SEED).wildlife.animals.map((a) => [a.kind, a.x, a.z]));
+
+    let fled = false, moved = 0;
+    const start = w.animals.map((a) => ({ x: a.x, z: a.z }));
+    for (let i = 0; i < 400000 && game.hour < 15; i++) {
+      game.tick(0.1);
+      if (i % 40) continue;
+      for (const a of w.animals) {
+        if (a.state === 'flee') fled = true;
+        expect(game.terrain.inBounds(a.x, a.z, 20)).toBe(true);
+        expect(Math.hypot(a.x, a.z - 430)).toBeGreaterThan(100);
+        expect(Math.abs(a.y - game.terrain.heightAt(a.x, a.z))).toBeLessThan(0.01);
+      }
+    }
+    w.animals.forEach((a, i) => { if (Math.hypot(a.x - start[i].x, a.z - start[i].z) > 5) moved++; });
+    expect(moved).toBeGreaterThan(w.animals.length * 0.7);
+    expect(w.birdsOut).toBe(true);
+    // Guests have noticed them, each kind at most once per guest.
+    expect(w.sightingsToday).toBeGreaterThan(10);
+    const said = game.skiers.pool.filter((s) => s.alive && s.thoughts.some((t) => /wombat|roo|emu/i.test(t.text))).length;
+    expect(said).toBeGreaterThan(3);
+    expect(fled).toBe(true);
+    until(game, 21);
+    expect(w.birdsOut).toBe(false);
+  });
+});

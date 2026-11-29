@@ -13,6 +13,7 @@ import { buildingName, liftName, runName, staffName } from './names';
 import { Patrol } from './patrol';
 import { Crew, CREW_LEAD } from './crew';
 import { Tickets } from './tickets';
+import { Wildlife } from './wildlife';
 import { BUS_COST_PER_DAY, GUESTS_PER_BUS, MAX_BUSES, Traffic } from './traffic';
 import { MAIN_ROAD, nearestOnNetwork, nearestOnPath, PARKING_REACH, planRoad, Road, ROAD_WIDTH, type RoadData } from './roads';
 import { MADE_SNOW_MAX, PARK_COST, Run, SNOWMAKING_RATE, WINCH_COST, planRun, runCost, type RunData, type RunUpgrade } from './runs';
@@ -125,6 +126,7 @@ export class Game {
   crew!: Crew;
   tickets!: Tickets;
   traffic!: Traffic;
+  wildlife!: Wildlife;
   readonly groomers: Groomers;
   /** The network with everything open, used for warnings and for routing the snowcats. */
   dayGraph = new ResortGraph();
@@ -173,6 +175,7 @@ export class Game {
     this.crew = new Crew(this);
     this.tickets = new Tickets(this);
     this.traffic = new Traffic(this);
+    this.wildlife = new Wildlife(this);
     this.forest.clearCircle(DEPOT.x, DEPOT.z - 4, 30);
     this.rebuildGraph();
     this.groomers.syncFleet(this.staff.groomers);
@@ -242,6 +245,7 @@ export class Game {
       this.newWeatherDay();
       this.traffic.newDay();
       this.tickets.newDay();
+      this.wildlife.newDay();
     }
     // The crew rides out before first chair and home again once the hill has emptied.
     if (crossed(open - CREW_LEAD)) this.crew.startDay();
@@ -297,6 +301,7 @@ export class Game {
     }
     this.skiers.update(dt);
     this.patrol.update(dt);
+    this.wildlife.update(dt);
     if (this.skiers.count > this.peakGuests) this.peakGuests = this.skiers.count;
 
     // The cats go out once most guests are off the hill, and are back in the shed before opening.

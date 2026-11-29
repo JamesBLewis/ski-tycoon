@@ -261,6 +261,69 @@ export function villageModel(place: (x: number, z: number) => number, cx: number
   return m;
 }
 
+// ---------------------------------------------------------------- wildlife (origin on the snow, +Z forward)
+
+export function wombatGeometry(): THREE.BufferGeometry {
+  const b = new MeshBuilder();
+  const fur = 0x6f5a48, dark = 0x4a3b30;
+  b.box(0, 0.3, -0.1, 1.5, 1.05, 2.3, fur, 0x7d6753);
+  b.box(0, 0.45, 1.25, 1.15, 0.85, 0.75, fur, 0x7d6753);
+  b.box(0, 0.62, 1.66, 0.5, 0.34, 0.14, dark);
+  for (const sx of [-1, 1]) {
+    b.box(sx * 0.42, 1.25, 1.05, 0.26, 0.24, 0.14, dark);
+    for (const sz of [-0.85, 0.75]) b.box(sx * 0.52, 0, sz, 0.42, 0.4, 0.5, dark);
+  }
+  return b.build();
+}
+
+export function kangarooGeometry(): THREE.BufferGeometry {
+  const b = new MeshBuilder();
+  const fur = 0x9c8a74, pale = 0xcdbfa8, dark = 0x5d5044;
+  // Big haunches, an upright chest, a small head with tall ears, and the tail as a third leg.
+  b.box(0, 0.75, -0.25, 1.05, 1.25, 1.5, fur);
+  b.box(0, 1.75, 0.35, 0.85, 1.45, 0.85, fur, fur);
+  b.box(0, 1.8, 0.74, 0.5, 1.1, 0.12, pale);
+  b.box(0, 3.15, 0.6, 0.5, 0.55, 0.95, fur);
+  b.box(0, 3.2, 1.08, 0.3, 0.26, 0.14, dark);
+  for (const sx of [-1, 1]) {
+    b.box(sx * 0.2, 3.65, 0.35, 0.16, 0.6, 0.12, fur, dark);
+    b.box(sx * 0.5, 0.2, 0.1, 0.34, 0.95, 0.6, fur);
+    b.box(sx * 0.5, 0, 0.55, 0.3, 0.2, 1.3, dark);
+    b.box(sx * 0.42, 2.1, 0.85, 0.16, 0.6, 0.2, fur);
+  }
+  b.beam([0, 1.1, -0.95], [0, 0.18, -2.5], 0.32, fur);
+  return b.build();
+}
+
+export function emuGeometry(): THREE.BufferGeometry {
+  const b = new MeshBuilder();
+  const feather = 0x4f4238, shag = 0x62534a, skin = 0x5f7f96, leg = 0x3a3530;
+  b.box(0, 1.55, -0.2, 1.25, 1.2, 2.3, feather, shag);
+  b.box(0, 1.45, -1.45, 0.9, 0.9, 0.5, shag);
+  b.beam([0, 2.5, 0.8], [0, 4.1, 1.2], 0.26, skin);
+  b.box(0, 4, 1.25, 0.36, 0.36, 0.5, 0x2e2a28);
+  b.box(0, 4.08, 1.62, 0.16, 0.12, 0.34, 0x8a7a55);
+  for (const sx of [-1, 1]) {
+    b.beam([sx * 0.3, 1.6, -0.1], [sx * 0.3, 0.1, 0.05], 0.14, leg);
+    b.box(sx * 0.3, 0, 0.22, 0.26, 0.1, 0.6, leg);
+  }
+  return b.build();
+}
+
+/** A bird in flight, wings spread. */
+export function birdGeometry(kind: 'cockatoo' | 'rosella'): THREE.BufferGeometry {
+  const b = new MeshBuilder();
+  const body = kind === 'cockatoo' ? 0xf7f7f2 : 0xc8243a;
+  const wing = kind === 'cockatoo' ? 0xf7f7f2 : 0x2f5fc0;
+  b.box(0, -0.15, 0, 0.42, 0.36, 1.15, body);
+  b.box(0, 0, 0.05, 2.7, 0.07, 0.7, wing);
+  b.box(0, -0.05, -0.75, 0.34, 0.06, 0.5, kind === 'cockatoo' ? 0xf7f7f2 : 0x24408a);
+  b.box(0, 0, 0.62, 0.3, 0.3, 0.32, body);
+  b.box(0, 0.05, 0.84, 0.12, 0.12, 0.14, kind === 'cockatoo' ? 0x3a3a3a : 0xe9e2d0);
+  if (kind === 'cockatoo') b.box(0, 0.3, 0.5, 0.1, 0.32, 0.36, 0xf7d046);
+  return b.build();
+}
+
 /** A snowmobile and its rider. Origin on the snow under the seat; +Z is forward. */
 export function snowmobileGeometry(): THREE.BufferGeometry {
   const b = new MeshBuilder();

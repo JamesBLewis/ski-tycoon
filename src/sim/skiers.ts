@@ -96,6 +96,8 @@ export class Skier {
   thoughts: Thought[] = [];
   runsSkied = new Map<number, number>();
   seen = new Set<number>();
+  /** Which kinds of wildlife this guest has already noticed today (one bit per species). */
+  spotted = 0;
   runCount = 0;
   rideCount = 0;
   arrived = 0;
@@ -441,6 +443,12 @@ export class SkierSystem {
       return;
     }
     this.walkTo(sk, node.x, node.z, 'node', true);
+  }
+
+  /** Something nice happened that is worth telling people about. */
+  cheer(sk: Skier, amount: number, text: string) {
+    this.joy(sk, amount);
+    this.think(sk, text, 1);
   }
 
   /** Join the line at a ticket window. */

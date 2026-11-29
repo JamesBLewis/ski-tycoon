@@ -1,3 +1,4 @@
+import type { BirdKind, Species } from '../sim/wildlife';
 import { ROAD_WIDTH, type RoadPlan } from '../sim/roads';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -15,7 +16,7 @@ import type { Terrain } from '../world/terrain';
 import { GroundTexture } from './ground';
 import { MeshBuilder } from './meshkit';
 import {
-  anchorGeometry, boxGeometry, buildingModel, busGeometry, carGeometry, carrierGeometry, snowmobileGeometry, floodlightGeometry, kickerGeometry, liftStructure, markerGeometry, PAL,
+  anchorGeometry, birdGeometry, boxGeometry, buildingModel, busGeometry, emuGeometry, kangarooGeometry, wombatGeometry, carGeometry, carrierGeometry, snowmobileGeometry, floodlightGeometry, kickerGeometry, liftStructure, markerGeometry, PAL,
   patrolGeometry, railGeometry, skierParts, snowcatModel, snowGunGeometry, treeGeometry, villageModel, type Model,
 } from './models';
 import type { PatrolSprite } from '../sim/patrol';
@@ -81,6 +82,7 @@ export class World {
   private roadCars!: THREE.InstancedMesh;
   private roadBuses!: THREE.InstancedMesh;
   private sleds!: THREE.InstancedMesh;
+  private fauna!: Record<Species | BirdKind, THREE.InstancedMesh>;
   private terrainMesh!: THREE.Mesh;
   private liftViews = new Map<number, { lift: Lift; group: THREE.Group; carriers: THREE.InstancedMesh; version: number }>();
   private structures = new THREE.Group();
@@ -377,6 +379,10 @@ export class World {
     this.roadCars = fleet(carGeometry(), 120, true);
     this.roadBuses = fleet(busGeometry(), 24, false);
     this.sleds = fleet(snowmobileGeometry(), 80, false);
+    this.fauna = {
+      wombat: fleet(wombatGeometry(), 16, false), kangaroo: fleet(kangarooGeometry(), 24, false), emu: fleet(emuGeometry(), 12, false),
+      cockatoo: fleet(birdGeometry('cockatoo'), 24, false), rosella: fleet(birdGeometry('rosella'), 12, false),
+    };
   }
 
   /** Falling snow: a box of flakes that follows the camera and wraps around, driven in the shader. */
@@ -778,6 +784,42 @@ export class World {
     }
     this.sleds.count = Math.min(80, crew.length);
     this.sleds.instanceMatrix.needsUpdate = true;
+
+    // Wildlife: wombats waddle, kangaroos hop, emus stride; birds wheel overhead until dusk.
+    const seenFauna: Record<string, number> = { wombat: 0, kangaroo: 0, emu: 0, cockatoo: 0, rosella: 0 };
+    for (const a of game.wildlife.animals) {
+      const mesh = this.fauna[a.kind];
+      const i = seenFauna[a.kind];
+      if (i >= mesh.instanceMatrix.count) continue;
+      const moving = a.state !== 'graze';
+      const hop = a.kind === 'kangaroo' && moving ? Math.abs(Math.sin(a.gait * (a.state === 'flee' ? 0.3 : 0.45))) * (a.state === 'flee' ? 2.4 : 1.3)
+        : a.kind === 'emu' && moving ? Math.abs(Math.sin(a.gait * 0.9)) * 0.25 : 0;
+      d.position.set(a.x, a.y + hop, a.z);
+      // Grazing roos lean down to the grass; a wombat rolls from side to side as it walks.
+      d.rotation.set(a.kind === 'kangaroo' ? (moving ? -0.12 : 0.34) : 0, a.heading, a.kind === 'wombat' && moving ? Math.sin(a.gait * 2.4) * 0.09 : 0, 'YXZ');
+      d.scale.setScalar(a.kind === 'wombat' ? 1.3 : 1.2);
+      d.updateMatrix();
+      mesh.setMatrixAt(i, d.matrix);
+      seenFauna[a.kind] = i + 1;
+    }
+    if (game.wildlife.birdsOut) {
+      for (const b of game.wildlife.birds) {
+        const mesh = this.fauna[b.kind];
+        const i = seenFauna[b.kind];
+        if (i >= mesh.instanceMatrix.count) continue;
+        const beat = Math.sin(b.flap * Math.PI * 2);
+        d.position.set(b.x, b.y + beat * 0.3, b.z);
+        d.rotation.set(0, b.heading, beat * 0.32, 'YXZ');
+        d.scale.set(1.7 * (0.72 + 0.28 * Math.abs(Math.cos(b.flap * Math.PI * 2))), 1.7, 1.7);
+        d.updateMatrix();
+        mesh.setMatrixAt(i, d.matrix);
+        seenFauna[b.kind] = i + 1;
+      }
+    }
+    for (const k of Object.keys(this.fauna) as (Species | BirdKind)[]) {
+      this.fauna[k].count = seenFauna[k];
+      this.fauna[k].instanceMatrix.needsUpdate = true;
+    }
 
     // Ski patrol at work.
     const sprites = game.patrol.sprites(this.patrolSprites);
