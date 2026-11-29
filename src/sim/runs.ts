@@ -22,7 +22,7 @@ export interface RunData {
 }
 
 /** How fast skiers chew up the snow: condition lost per unit skied, per unit of piste area. */
-const WEAR_RATE = 10;
+const WEAR_RATE = 16;
 /** Below this a run has bumped up so badly that it skis a grade harder. */
 export const ROUGH_BELOW = 25;
 /** A rough run goes back to its normal grade once groomed above this. */
@@ -263,6 +263,47 @@ export class Run {
   toData(): RunData {
     return { id: this.id, name: this.name, pts: this.pts.map((p) => ({ x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 })), width: this.width, groom: this.groom, condition: Math.round(this.condition) };
   }
+}
+
+export interface Mogul {
+  x: number;
+  z: number;
+  /** Direction of travel at this spot, for orienting the bump. */
+  angle: number;
+  /** 0..1: bumps start small and grow as the run wears further. */
+  size: number;
+}
+
+/**
+ * Where the moguls are on a run, given its current wear. Each spot in a staggered grid has a
+ * fixed threshold, so bumps appear a few at a time and then grow, and grooming removes them.
+ */
+export function mogulSpots(run: Run): Mogul[] {
+  const wear = 1 - run.condition / 100;
+  const out: Mogul[] = [];
+  if (wear <= 0.2) return out;
+  const density = Math.min(1, (wear - 0.2) / 0.55);
+  const p = run.plan;
+  const stepS = 5.6, stepW = 5.6;
+  const rows = Math.floor(run.length / stepS);
+  const cols = Math.max(1, Math.floor((run.width - 6) / stepW));
+  let seed = (run.id * 7919 + 17) >>> 0;
+  for (let r = 1; r < rows; r++) {
+    const i = Math.min(p.n - 1, Math.floor(((r * stepS) / run.length) * (p.n - 1)));
+    for (let c = 0; c < cols; c++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const threshold = seed / 4294967296;
+      if (threshold > density) continue;
+      const off = ((c + (r % 2 ? 0.75 : 0.25)) / cols - 0.5) * (run.width - 6);
+      out.push({
+        x: p.x[i] - p.tz[i] * off,
+        z: p.z[i] + p.tx[i] * off,
+        angle: Math.atan2(p.tx[i], p.tz[i]),
+        size: Math.min(1, 0.4 + (density - threshold) * 1.5),
+      });
+    }
+  }
+  return out;
 }
 
 export interface RunSample {

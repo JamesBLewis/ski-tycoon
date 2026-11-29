@@ -8,7 +8,7 @@ import { DIFF_HEX, MAX_GUESTS, VILLAGE, WORLD_SIZE, type Vec2 } from '../config'
 import { BUILDING_TYPES } from '../sim/buildings';
 import type { Game } from '../sim/game';
 import type { Lift, LiftPlan } from '../sim/lifts';
-import { newRunSample, type RunPlan } from '../sim/runs';
+import { mogulSpots, newRunSample, type RunPlan } from '../sim/runs';
 import { St } from '../sim/skiers';
 import type { Terrain } from '../world/terrain';
 import { GroundTexture } from './ground';
@@ -82,6 +82,9 @@ export class World {
   /** Lower-body and gear variants: skis on, board on, skis carried, board carried. */
   private gearMeshes: THREE.InstancedMesh[] = [];
   private cats: THREE.Group[] = [];
+  private moguls: THREE.InstancedMesh | null = null;
+  private mogulGeo = mogulGeometry();
+  private snowMat = new THREE.MeshLambertMaterial({ color: 0xf6f9ff, flatShading: true });
   private frame = 0;
   private shownColor = new Int32Array(MAX_GUESTS).fill(-1);
   private previewMesh: THREE.Mesh;
@@ -366,6 +369,31 @@ export class World {
       this.scene.add(m);
     }
     this.ground.redraw();
+    this.syncMoguls();
+  }
+
+  /** Rebuild the 3D mogul bumps to match how worn each run is. */
+  private syncMoguls() {
+    if (this.moguls) {
+      this.scene.remove(this.moguls);
+      this.moguls.dispose();
+      this.moguls = null;
+    }
+    const spots = this.game.runs.flatMap((r) => mogulSpots(r));
+    if (!spots.length) return;
+    const m = new THREE.InstancedMesh(this.mogulGeo, this.snowMat, spots.length);
+    m.receiveShadow = true;
+    const d = this.dummy;
+    spots.forEach((s, i) => {
+      d.position.set(s.x, this.terrain.heightAt(s.x, s.z) - 0.15, s.z);
+      d.rotation.set(0, s.angle, 0);
+      d.scale.set(2.5 * s.size, 1.25 * s.size, 2.0 * s.size);
+      d.updateMatrix();
+      m.setMatrixAt(i, d.matrix);
+    });
+    m.computeBoundingSphere();
+    this.moguls = m;
+    this.scene.add(m);
   }
 
   private disposeGroup(group: THREE.Object3D) {
@@ -461,7 +489,10 @@ export class World {
     for (let i = cat; i < this.cats.length; i++) this.cats[i].visible = false;
 
     // Repaint the snow when a run has visibly worn or been groomed (checked a couple of times a second).
-    if (++this.frame % 30 === 0 && this.ground.wearChanged) this.ground.redraw();
+    if (++this.frame % 30 === 0 && this.ground.wearChanged) {
+      this.ground.redraw();
+      this.syncMoguls();
+    }
 
     if (Math.abs(game.hour - this.lastHour) > 0.02) this.setDaylight(game.hour);
     // Haze starts behind whatever the camera is looking at, however far out it is zoomed.
@@ -690,6 +721,13 @@ export class World {
     if (v.z > 1 || v.z < -1) return null;
     return { x: (v.x * 0.5 + 0.5) * w, y: (-v.y * 0.5 + 0.5) * h };
   }
+}
+
+/** A low, faceted dome: one mogul. Unit size, scaled per bump. */
+function mogulGeometry(): THREE.BufferGeometry {
+  const g = new THREE.SphereGeometry(1, 6, 2, 0, Math.PI * 2, 0, Math.PI / 2).toNonIndexed();
+  g.computeVertexNormals();
+  return g;
 }
 
 export const BUILDING_KEYS = Object.keys(BUILDING_TYPES);

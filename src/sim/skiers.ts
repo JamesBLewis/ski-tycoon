@@ -60,6 +60,10 @@ export class Skier {
   runId = -1;
   s = 0; targetS = 0;
   phase = 0; bias = 0; v = 0;
+  /** The line this guest prefers on a run (-1..1 across its width); bias drifts back to it. */
+  lane = 0;
+  /** Current sideways offset from the centreline, in world units. */
+  off = 0;
   skiedOnRun = 0;
   // lifts
   liftId = -1;
@@ -89,6 +93,7 @@ export class SkierSystem {
   pool: Skier[] = [];
   count = 0;
   turnedAway = [0, 0, 0, 0];
+  private onRun = new Map<number, Skier[]>();
 
   constructor(private game: Game) {
     for (let i = 0; i < MAX_GUESTS; i++) {
@@ -145,7 +150,7 @@ export class SkierSystem {
     sk.x = BUS_STOP.x + rng.range(-7, 7);
     sk.z = BUS_STOP.z + rng.range(-4, 4);
     sk.y = game.terrain.heightAt(sk.x, sk.z);
-    sk.bias = rng.range(-0.3, 0.3);
+    sk.bias = sk.lane = rng.range(-0.3, 0.3);
     sk.phase = rng.range(0, TAU);
     sk.hunger = rng.range(0, 38);
     sk.energy = 100;
@@ -215,6 +220,14 @@ export class SkierSystem {
 
   update(dt: number) {
     const game = this.game;
+    // Who is skiing each run right now, so guests can steer around one another.
+    this.onRun.clear();
+    for (const sk of this.pool) {
+      if (!sk.alive || sk.runId < 0 || (sk.state !== St.Ski && sk.state !== St.Fallen)) continue;
+      const list = this.onRun.get(sk.runId);
+      if (list) list.push(sk);
+      else this.onRun.set(sk.runId, [sk]);
+    }
     for (const sk of this.pool) {
       if (!sk.alive) continue;
       sk.hunger = Math.min(100, sk.hunger + dt * 0.55);
@@ -415,6 +428,32 @@ export class SkierSystem {
     let target = BASE_SPEED[sk.skill] * clamp(0.55 + tmpSample.slope / 24, 0.42, 1.5);
     if (over > 0) target *= 0.62;
     if (sk.boarder) target *= 0.94;
+    if (run.condition < 45) target *= 0.86; // moguls slow everyone down
+
+    // Look ahead: steer around anyone close in front, and ease off rather than run into them.
+    sk.bias += (sk.lane - sk.bias) * Math.min(1, dt * 0.2);
+    const mates = this.onRun.get(run.id);
+    if (mates && mates.length > 1) {
+      for (const o of mates) {
+        const ahead = o.s - sk.s;
+        if (o === sk || ahead <= 0 || ahead > 11) continue;
+        const side = o.off - sk.off;
+        if (Math.abs(side) > 3.4) continue;
+        sk.bias = clamp(sk.bias - (side >= 0 ? 1 : -1) * dt * 0.55, -0.72, 0.72);
+        if (ahead < 4.5) target *= 0.72;
+        if (ahead < 1.5 && Math.abs(side) < 1.1 && o.state === St.Ski && sk.v - o.v > 4.5 && game.rng.next() < dt * 1.2) {
+          // Too fast, too close: both go down.
+          for (const who of [sk, o]) {
+            who.state = St.Fallen;
+            who.timer = 2.4;
+            this.joy(who, -5);
+          }
+          this.think(o, `Someone crashed into me on ${run.name}`, -1);
+          this.think(sk, `It's so crowded on ${run.name} that I hit someone`, -1);
+          return;
+        }
+      }
+    }
     sk.v += (target - sk.v) * Math.min(1, dt * 1.4);
     const ds = sk.v * dt;
     sk.s += ds;
@@ -466,9 +505,12 @@ export class SkierSystem {
       sk.heading += dh * Math.min(1, dt * 12);
     }
     sk.lean = Math.cos(sk.phase) * 0.38;
+    sk.off = off;
     sk.x = x;
     sk.z = z;
-    sk.y = this.game.terrain.heightAt(x, z);
+    // On a bumped-up run guests bounce over the moguls.
+    const bumps = run.condition < 80 ? Math.max(0, Math.sin(sk.s * 1.12 + sk.id)) * 0.42 * (1 - run.condition / 80) : 0;
+    sk.y = this.game.terrain.heightAt(x, z) + bumps;
   }
 
   // ---------------------------------------------------------------- decisions

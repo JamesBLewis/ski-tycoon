@@ -38,7 +38,8 @@ describe('lift operations', () => {
     // Nobody is left riding or queueing long after the last chair.
     until(game, 19);
     expect(game.skiers.pool.filter((s) => s.alive && (s.state === St.Ride || s.state === St.Queue)).length).toBe(0);
-    expect(game.issues).toEqual([]);
+    // The network itself is sound (a busy run may be asking for a groomer by now).
+    expect(game.issues.filter((i) => !i.text.includes('grooming'))).toEqual([]);
   });
 
   it('lines guests up in a switchback without anyone sharing a spot', () => {
