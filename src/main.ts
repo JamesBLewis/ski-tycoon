@@ -6,8 +6,14 @@ import { World } from './render/world';
 import { buildDemo, DEMO_SEED } from './sim/demo';
 import { Game, type SaveData } from './sim/game';
 import { UI } from './ui/ui';
+import { Sound, type Cue } from './audio/sound';
+import { St } from './sim/skiers';
 
 const SAVE_KEY = 'ski-tycoon-save-v1';
+const sound = new Sound();
+addEventListener('click', (e) => {
+  if ((e.target as HTMLElement)?.closest?.('button')) sound.play('click');
+});
 const stage = document.getElementById('stage')!;
 const uiRoot = document.getElementById('ui')!;
 
@@ -113,8 +119,15 @@ function start(kind: StartKind, resume?: SaveData) {
       playing = true;
       start(k);
     },
+    soundOn: () => sound.enabled,
+    setSound: (on) => sound.setEnabled(on),
   });
+  game.on('toast', (_text: string, kind: string) => sound.play((kind === 'good' || kind === 'bad' ? kind : 'info') as Cue));
+  game.on('goal', () => sound.play('goal'));
+  game.on('structures', () => sound.play('build'));
+  game.on('terrain', () => sound.play('demolish'));
   game.on('structures', () => world.syncStructures());
+  game.on('terrain', () => world.refreshTerrain());
   game.on('dayEnd', () => writeSave(game));
   game.on('structures', () => writeSave(game));
   game.on('saveable', () => writeSave(game));
@@ -149,6 +162,26 @@ addEventListener('keydown', (e) => {
   else if (e.key.toLowerCase() === 'r') tools.rotate();
 });
 
+let soundTick = 0;
+/** What can be heard from where the camera is looking. */
+function listen(game: Game, rig: CameraRig) {
+  const x = rig.target.x, z = rig.target.z;
+  const near = (px: number, pz: number, r: number) => Math.max(0, 1 - Math.hypot(px - x, pz - z) / r);
+  // Pulled right back, the mountain is mostly wind.
+  const close = Math.max(0, Math.min(1, 1.5 - rig.dist / 600));
+  const h = game.hour;
+  let lifts = 0, crowd = 0, engines = 0;
+  for (const l of game.lifts) if (l.running) lifts = Math.max(lifts, near(l.a.x, l.a.z, 240), near(l.b.x, l.b.z, 240));
+  for (const s of game.skiers.pool) if (s.alive && s.state === St.Ski) crowd += near(s.x, s.z, 130) > 0 ? 1 : 0;
+  for (const c of game.groomers.cats) if (c.state !== 'parked') engines = Math.max(engines, near(c.x, c.z, 260));
+  for (const v of game.traffic.vehicles) engines = Math.max(engines, near(v.x, v.z, 170) * 0.5);
+  const sky = game.weather.storming(h) ? 1 : game.weather.rate(h) > 0 ? 0.5 : 0.12;
+  return {
+    wind: Math.min(1, sky + (rig.target.y / game.terrain.maxHeight) * 0.3 + (1 - close) * 0.25),
+    lifts: lifts * close, crowd: Math.min(1, crowd / 14) * close, engines: engines * close, paused: game.speed === 0,
+  };
+}
+
 let last = performance.now();
 let badFrames = 0;
 function frame(now: number) {
@@ -167,6 +200,7 @@ function frame(now: number) {
       world.update();
       ui.update(dt);
       world.render();
+      if (++soundTick % 12 === 0) sound.update(listen(game, rig));
       badFrames = 0;
     } catch (err) {
       // One bad frame should not freeze the whole game, but a run of them means it is broken.

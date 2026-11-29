@@ -1,14 +1,17 @@
+import type { SculptMode } from '../world/terrain';
+import { SCULPT_RADIUS } from '../sim/game';
 import { DIFF_NAMES, LINK_RADIUS, M_PER_UNIT, type Vec2 } from '../config';
 import { BUILDING_TYPES, planBuilding, siteHeight } from '../sim/buildings';
 import type { Game } from '../sim/game';
 import { LIFT_TYPES, planLift, type LiftPlan } from '../sim/lifts';
+import { nearestOnNetwork, planRoad, ROAD_MAX_GRADE, ROAD_SNAP, ROAD_WIDTH } from '../sim/roads';
 import { newRunSample, planRun, runCost, RUN_DEFAULT_WIDTH, RUN_MAX_WIDTH, RUN_MIN_WIDTH, type RunPlan } from '../sim/runs';
 import type { Ring, World } from '../render/world';
 import type { CameraRig } from './camera';
 
-export type ToolKind = 'select' | 'lift' | 'run' | 'building' | 'bulldoze';
+export type ToolKind = 'select' | 'lift' | 'run' | 'road' | 'building' | 'bulldoze' | 'terrain';
 export interface Selection {
-  kind: 'lift' | 'run' | 'building' | 'skier';
+  kind: 'lift' | 'run' | 'building' | 'skier' | 'road';
   id: number;
 }
 export interface Chip {
@@ -35,6 +38,8 @@ export class Tools {
   canConfirm = false;
   confirmLabel = 'Build';
   runWidth = RUN_DEFAULT_WIDTH;
+  sculptMode: SculptMode = 'level';
+  private brush: Vec2 | null = null;
   onChange: () => void = () => {};
 
   private liftA: Vec2 | null = null;
@@ -54,7 +59,7 @@ export class Tools {
   }
 
   get active(): boolean { return this.kind !== 'select'; }
-  get canUndo(): boolean { return this.kind === 'run' && this.runPts.length > 0; }
+  get canUndo(): boolean { return (this.kind === 'run' || this.kind === 'road') && this.runPts.length > 0; }
   get hasDraft(): boolean {
     return !!(this.liftA || this.runPts.length || this.bPos || this.doomed);
   }
@@ -64,6 +69,7 @@ export class Tools {
     this.kind = kind;
     if (kind === 'lift' && sub) this.liftType = sub;
     if (kind === 'building' && sub) this.buildingType = sub;
+    if (kind === 'terrain' && sub) this.sculptMode = sub as SculptMode;
     if (kind !== 'select') this.select(null);
     this.world.ground.setBuildZones(kind === 'lift' || kind === 'run');
     this.refresh();
@@ -78,6 +84,7 @@ export class Tools {
     this.bPos = null;
     this.bPinned = false;
     this.doomed = null;
+    this.brush = null;
     this.world.clearPreviews();
   }
 
@@ -146,6 +153,19 @@ export class Tools {
         this.runHover = null;
         break;
       }
+      case 'terrain': {
+        if (!p) break;
+        this.brush = { x: p.x, z: p.z };
+        const res = this.game.sculpt(p.x, p.z, this.sculptMode);
+        if (!res.ok) this.game.toast(res.reason, 'bad');
+        break;
+      }
+      case 'road': {
+        if (!p) break;
+        this.runPts.push(this.snapRoadPoint({ x: p.x, z: p.z }, this.runPts.length === 0));
+        this.runHover = null;
+        break;
+      }
       case 'building': {
         if (!p) break;
         this.bPos = { x: p.x, z: p.z };
@@ -166,11 +186,23 @@ export class Tools {
     } else if (this.kind === 'run') {
       if (!this.runPts.length) return;
       this.runHover = this.snapRunPoint({ x: p.x, z: p.z }, false);
+    } else if (this.kind === 'terrain') {
+      this.brush = { x: p.x, z: p.z };
+    } else if (this.kind === 'road') {
+      if (!this.runPts.length) return;
+      this.runHover = { x: p.x, z: p.z };
     } else if (this.kind === 'building') {
       if (this.bPinned) return;
       this.bPos = { x: p.x, z: p.z };
     }
     this.refresh();
+  }
+
+  /** A road has to branch off the network: pull its first point onto the nearest road. */
+  private snapRoadPoint(p: Vec2, first: boolean): Vec2 {
+    if (!first) return p;
+    const near = nearestOnNetwork(this.game.roadNetwork, p.x, p.z);
+    return near.dist < ROAD_SNAP * 3 ? { x: near.x, z: near.z } : p;
   }
 
   /** Pull a run's first point onto a lift's unloading spot, and later points onto lift bases. */
@@ -261,13 +293,18 @@ export class Tools {
         runHit = r.id;
       }
     }
-    return runHit >= 0 ? { kind: 'run', id: runHit } : null;
+    if (runHit >= 0) return { kind: 'run', id: runHit };
+    // Roads can only be picked for demolition.
+    if (!guests) {
+      for (const r of g.roads) if (nearestOnNetwork([r.samples], p.x, p.z).dist < ROAD_WIDTH) return { kind: 'road', id: r.id };
+    }
+    return null;
   }
 
   // ---------------------------------------------------------------- actions
 
   undo() {
-    if (this.kind === 'run' && this.runPts.length) {
+    if ((this.kind === 'run' || this.kind === 'road') && this.runPts.length) {
       this.runPts.pop();
       this.runHover = null;
       this.refresh();
@@ -309,6 +346,11 @@ export class Tools {
       if (res.ok) g.toast(`${res.item!.name} is open (${DIFF_NAMES[res.item!.difficulty]})`, 'good');
       else g.toast(res.reason, 'bad');
       if (res.ok) this.reset();
+    } else if (this.kind === 'road') {
+      const res = g.addRoad(this.runPts);
+      if (res.ok) g.toast('The road is open. Car parks can go alongside it.', 'good');
+      else g.toast(res.reason, 'bad');
+      if (res.ok) this.reset();
     } else if (this.kind === 'building' && this.bPos) {
       const res = g.addBuilding(this.buildingType, this.bPos.x, this.bPos.z, this.bRot);
       if (res.ok) g.toast(`${res.item!.name} is open`, 'good');
@@ -320,6 +362,7 @@ export class Tools {
       if (d.kind === 'lift') g.removeLift(d.id);
       else if (d.kind === 'run') g.removeRun(d.id);
       else if (d.kind === 'building') g.removeBuilding(d.id);
+      else if (d.kind === 'road') g.removeRoad(d.id);
       this.updateRings();
     }
     this.world.ground.setBuildZones(this.kind === 'lift' || this.kind === 'run');
@@ -347,18 +390,25 @@ export class Tools {
     this.confirmLabel = 'Build';
     if (this.kind === 'lift') this.refreshLift();
     else if (this.kind === 'run') this.refreshRun();
+    else if (this.kind === 'road') this.refreshRoad();
+    else if (this.kind === 'terrain') {
+      const verb = { raise: 'Raise', lower: 'Lower', smooth: 'Smooth', level: 'Level' }[this.sculptMode];
+      this.status = `${verb}: tap the ground, as often as it takes. Each pass is paid for by how much earth it moves.`;
+      const b = this.brush;
+      w.setRings(b ? [{ x: b.x, z: b.z, r: SCULPT_RADIUS, color: g.terrainLocked(b.x, b.z) ? 0xff5d5d : 0x3ddc84 }] : []);
+    }
     else if (this.kind === 'building') this.refreshBuilding();
     else if (this.kind === 'bulldoze') {
       const d = this.doomed;
-      if (!d) this.status = 'Tap a lift, run or building to demolish it';
+      if (!d) this.status = 'Tap a lift, run, building or road to demolish it';
       else {
-        const name = d.kind === 'lift' ? g.liftById(d.id)?.name : d.kind === 'run' ? g.runById(d.id)?.name : g.buildingById(d.id)?.name;
+        const name = d.kind === 'road' ? 'this road' : d.kind === 'lift' ? g.liftById(d.id)?.name : d.kind === 'run' ? g.runById(d.id)?.name : g.buildingById(d.id)?.name;
         this.status = `Demolish ${name}? You get 30% of its cost back.`;
         this.canConfirm = true;
         this.confirmLabel = 'Demolish';
       }
     }
-    if (this.kind !== 'lift' && this.kind !== 'run') w.showLiftPreview(null);
+    if (this.kind !== 'lift' && this.kind !== 'run' && this.kind !== 'road') w.showLiftPreview(null);
     if (this.kind !== 'building') w.showBuildingGhost(null);
     if (this.cost > g.money && !this.problem && this.cost > 0) {
       this.problem = `Not enough money (${money(this.cost)} needed)`;
@@ -438,6 +488,32 @@ export class Tools {
     w.showRunPreview(plan, this.runWidth, this.runPts);
   }
 
+  private refreshRoad() {
+    const g = this.game, w = this.world;
+    this.confirmLabel = 'Finish road';
+    if (!this.runPts.length) {
+      this.status = 'Road: tap the valley road (or any road) to branch off it';
+      w.showRoadPreview(null);
+      return;
+    }
+    const pts = this.runHover ? [...this.runPts, this.runHover] : this.runPts;
+    const onNetwork = nearestOnNetwork(g.roadNetwork, pts[0].x, pts[0].z).dist <= ROAD_SNAP;
+    this.chips.push(onNetwork ? { text: 'Joins the road network', ok: true } : { text: 'Not joined to a road', ok: false });
+    if (pts.length < 2) {
+      this.status = 'Tap where the road should go next';
+      w.showRoadPreview(planRoad(pts, g.terrain, g.roadNetwork), pts);
+      return;
+    }
+    const plan = planRoad(pts, g.terrain, g.roadNetwork);
+    this.cost = plan.cost + (plan.valid ? g.roadTreeCost(plan.samples) : 0);
+    this.status = `Road · ${m(plan.length)} · steepest ${Math.round(plan.maxGrade)}° (max ${ROAD_MAX_GRADE}°)`;
+    this.problem = plan.valid ? '' : plan.reason;
+    const real = this.runPts.length >= 2 ? planRoad(this.runPts, g.terrain, g.roadNetwork) : null;
+    this.canConfirm = !!real?.valid;
+    if (real && !this.runHover) this.problem = real.valid ? '' : real.reason;
+    w.showRoadPreview(plan, this.runPts);
+  }
+
   private refreshBuilding() {
     const g = this.game, w = this.world;
     const type = BUILDING_TYPES[this.buildingType];
@@ -450,6 +526,14 @@ export class Tools {
     const site = planBuilding(type, this.bPos.x, this.bPos.z, g.terrain);
     this.status = `${type.name} · ${type.blurb}`;
     this.problem = site.valid ? '' : site.reason;
+    if (type.parking) {
+      const road = g.nearRoad(this.bPos.x, this.bPos.z);
+      this.chips.push(road ? { text: 'Beside a road', ok: true } : { text: 'No road here', ok: false });
+      if (site.valid && !road) {
+        site.valid = false;
+        this.problem = 'A car park has to sit beside a road';
+      }
+    }
     this.canConfirm = site.valid && this.bPinned;
     w.showBuildingGhost(type.key, this.bPos.x, siteHeight(g.terrain, this.bPos.x, this.bPos.z, type.radius), this.bPos.z, this.bRot, site.valid);
   }

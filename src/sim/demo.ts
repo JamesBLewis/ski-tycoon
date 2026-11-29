@@ -38,6 +38,42 @@ function findBeginnerLift(game: Game): { a: Vec2; b: Vec2 } | null {
   return best;
 }
 
+/** A magic carpet and a nursery slope on the village apron, wherever there is a gentle, empty patch. */
+export function addNursery(game: Game): boolean {
+  const type = LIFT_TYPES.carpet;
+  let best: { a: Vec2; b: Vec2; rise: number } | null = null;
+  for (let ang = 0; ang < Math.PI * 2; ang += 0.2) {
+    for (const r of [96, 112, 128]) {
+      const a = { x: VILLAGE.x + Math.cos(ang) * r, z: VILLAGE.z + Math.sin(ang) * r };
+      for (let dir = 0; dir < Math.PI * 2; dir += 0.35) {
+        for (const len of [60, 80, 100]) {
+          const b = { x: a.x + Math.cos(dir) * len, z: a.z + Math.sin(dir) * len };
+          const mid = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+          const plan = planLift(type, a, b, game.terrain);
+          if (!plan.valid || (best && plan.rise <= best.rise)) continue;
+          if (game.lifts.some((l) => Math.hypot(l.a.x - mid.x, l.a.z - mid.z) < 70)) continue;
+          if (game.runs.some((run) => [a, b, mid].some((p) => run.nearest(p.x, p.z).dist < run.width * 0.5 + 34))) continue;
+          if (game.buildings.some((o) => Math.hypot(o.x - mid.x, o.z - mid.z) < 60)) continue;
+          best = { a, b, rise: plan.rise };
+        }
+      }
+    }
+  }
+  if (!best) return false;
+  const res = game.addLift('carpet', best.a, best.b, { free: true });
+  if (!res.ok || !res.item) return false;
+  const l = res.item;
+  const top = { x: l.b.x + l.dirX * 8, z: l.b.z + l.dirZ * 8 };
+  const foot = { x: l.a.x - l.dirX * 12, z: l.a.z - l.dirZ * 12 };
+  for (const side of [16, -16, 24, -24]) {
+    const off = (p: Vec2): Vec2 => ({ x: p.x - l.dirZ * side, z: p.z + l.dirX * side });
+    const pts = [top, off(top), off({ x: (l.a.x + l.b.x) / 2, z: (l.a.z + l.b.z) / 2 }), off(foot), foot];
+    if (planRun(pts, 20, game.terrain).valid && game.addRun(pts, 20, { free: true }).ok) return true;
+  }
+  game.removeLift(l.id);
+  return false;
+}
+
 /** Control points for a run that sweeps through `stops` in gentle S-turns. */
 export function sweep(stops: Vec2[], amp: number, waves: number): Vec2[] {
   const base = sampleSpline(stops, 62);
@@ -112,5 +148,44 @@ export function buildDemo(game: Game) {
     }
   }
   game.addBuilding('lodge', -34, 398, 0.5, { free: true });
+  // Somewhere to go, at the bottom and half way up.
+  for (const [x, z] of [[-58, 446], [58, 446], [-70, 420]]) if (game.addBuilding('toilet', x, z, 0, { free: true }).ok) break;
+  if (game.lifts[1]) {
+    const top = game.lifts[1].b;
+    for (const [dx, dz] of [[-40, 24], [44, 34], [-46, -12], [26, 44]]) if (game.addBuilding('toilet', top.x + dx, top.z + dz, 0, { free: true }).ok) break;
+  }
+  addNursery(game);
+  // Parking along the valley road, either side of the bus stop.
+  let lots = 0;
+  for (const [x, z] of [[-128, 522], [136, 528], [-176, 528], [184, 534], [-224, 532]]) {
+    if (lots >= 2) break;
+    const lot = game.addBuilding('carpark', x, z, 0, { free: true });
+    if (!lot.ok) continue;
+    lots++;
+    // A ticket kiosk beside each car park, so drivers do not have to trek to the village office.
+    for (const [dx, dz] of [[0, -27], [Math.sign(x) * -28, -8], [Math.sign(x) * 28, -8]]) {
+      if (game.addBuilding('kiosk', x + dx, z + dz, Math.atan2(-dx, -dz), { free: true }).ok) break;
+    }
+  }
+  // More posts than the village yard has beds for: a staff base by the nursery slope.
+  for (const [x, z] of [[-150, 452], [150, 456], [-190, 470], [190, 470], [-110, 440]]) {
+    if (game.addBuilding('staffbase', x, z, 0.3, { free: true }).ok) break;
+  }
+  // A working crew: two snowcats, a mechanic and a patroller. The first steep run gets a winch
+  // anchor so the cats can groom it; any other stays a bumps run.
+  game.staff = { groomers: 2, mechanics: 1, patrol: 1, operators: 3 };
+  game.groomers.syncFleet(2);
+  const steep = game.runs.find((r) => r.needsWinch);
+  if (steep) {
+    steep.winch = true;
+    steep.groom = true;
+  }
+  game.changed();
+  // One operator for every lift, ticket window, lodge and hut.
+  game.staff.operators = Math.min(game.crew.beds, game.crew.posts().length);
+  game.buses = 4;
+  game.ticketPrice = Math.round((game.fairPrice * 0.85) / 5) * 5;
+  game.crew.settle();
+  game.staffingChanged();
   game.money = 60000;
 }

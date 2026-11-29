@@ -10,8 +10,8 @@ describe('demo resort', () => {
     for (const l of game.lifts) console.log('lift', l.name, l.type.key, 'len', l.L.toFixed(0), 'rise', l.plan.rise.toFixed(0), 'towers', l.plan.supports.length - 2, 'cap/hr', l.capacityPerHour);
     for (const r of game.runs) console.log('run', r.name, DIFF_NAMES[r.difficulty], 'len', r.length.toFixed(0), 'drop', r.plan.drop.toFixed(0), 'avg', r.plan.avgSlope.toFixed(1), 'max', r.plan.maxSlope.toFixed(1));
     console.log('buildings', game.buildings.map((b) => b.name), 'issues', game.issues, 'fair', game.fairPrice);
-    expect(game.lifts.length).toBe(3);
-    expect(game.runs.length).toBeGreaterThanOrEqual(7);
+    expect(game.lifts.length).toBe(4);
+    expect(game.runs.length).toBeGreaterThanOrEqual(8);
     expect(game.issues).toEqual([]);
     // Lifts start turning at 8:00; before that nobody can ski anything.
     while (game.hour < 8.1) game.tick(0.1);

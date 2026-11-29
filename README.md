@@ -1,22 +1,16 @@
-# Ski Tycoon (prototype)
+# Ski Tycoon
 
-A low-poly ski resort builder in the browser. Build lifts up the mountain and runs back down,
-then watch skiers and snowboarders ride them. Built with Three.js, TypeScript and Vite.
+A low-poly ski resort builder in the browser. Build lifts up the mountain and runs back down, get guests
+to the snow, staff the place, and watch skiers and snowboarders ride it. Built with Three.js, TypeScript and Vite.
+
+**Play it: https://ski.jameslewis.au/** (works on phones: drag to move, pinch to zoom, twist to rotate)
 
 ![The demo resort at midday](docs/resort.jpg)
 
 | | |
 |---|---|
-| ![Village close-up](docs/village.jpg) | ![The village at night](docs/night.jpg) |
-
-## Play it
-
-Once GitHub Pages is switched on for the repo (Settings → Pages → Source: **GitHub Actions**), every push to `main`
-is built and published by `.github/workflows/pages.yml` at:
-
-https://jamesblewis.github.io/ski-tycoon/
-
-It works on phones: drag to move, pinch to zoom, twist to rotate.
+| ![First buses of the morning and the queue for tickets](docs/village.jpg) | ![Snowcats grooming floodlit runs at night](docs/night.jpg) |
+| ![A chairlift base station: scan gates, loading area, queue maze](docs/station.jpg) | ![A car park with its ticket kiosk beside the valley road](docs/parking.jpg) |
 
 ## Run it locally
 
@@ -25,16 +19,17 @@ npm install
 npm run dev        # http://localhost:5173
 ```
 
-Other scripts:
-
 | Command | What it does |
 |---|---|
-| `npm test` | Unit tests for terrain, simulation and the demo resort |
-| `npm run test:e2e` | Plays the opening moves through the real UI in headless Chromium (needs `npm run dev` running and Playwright available) |
+| `npm test` | Unit tests for the terrain, the simulation and the demo resort |
+| `npm run test:e2e` | Plays the opening moves through the real UI in headless Chromium (needs `npm run dev` running and Playwright available). `TOUCH=1` plays it as a phone |
 | `npm run build` | Type-check and build to `dist/` |
 | `npm run build:single` | Build one self-contained `dist-single/index.html` |
 
 Add `?start=demo`, `?start=empty` or `?start=random` to the URL to skip the title card.
+
+Every push to `main` is tested, built and published to GitHub Pages by `.github/workflows/pages.yml`
+(Settings → Pages → Source: **GitHub Actions**, custom domain `ski.jameslewis.au`).
 
 ## How to play
 
@@ -42,12 +37,18 @@ Add `?start=demo`, `?start=empty` or `?start=random` to the URL to skip the titl
 2. **Runs**: tap the top of the run (beside a lift's top station), tap more points down the hill, then **Finish run**.
    A run is rated green, blue, black or double black from its steepest sustained pitch.
 3. Everything has to connect: a lift needs a run leading down from its top, and a run needs to end at a
-   lift, another run or the village. The dashed rings show where things link up, and the alert card lists anything broken.
+   lift, another run, the village or a car park. The dashed rings show where things link up, and the alert card lists anything broken.
 4. Guests only ride a lift if they can get home on runs they can handle. Use the **Slopes** overlay to find terrain for each grade.
-5. Tap a guest to read their thoughts. The **Guests** panel shows the most common ones, which tell you what to fix.
-6. Hungry guests need a lodge or hut near a junction. Lookouts make guests happier the higher they sit.
-7. The ticket price is in **Finance**. A bigger resort supports a higher price.
-8. Tap a lift to set its opening hours: shorter hours save running costs, but guests leave after the last lift closes. Tap a run to see its snow condition and choose whether it is groomed each night.
+5. **Staff** (Mountain panel): every lift, ticket window, lodge and hut needs an operator. They ride out by snowmobile
+   before first chair, and nothing opens until its operator arrives. Groomers drive the snowcats at night, mechanics fix
+   breakdowns, patrol rescues the injured.
+6. **Getting here** (Mountain panel): guests come by shuttle bus or by car. Car parks have to sit beside a road; draw new
+   roads with **Build → Road**. Everyone buys a ticket at a ticket window first, so put a kiosk wherever guests arrive.
+7. Tap a lift for its hours, comfort score and **upgrades**. Tap a run for its snow, grooming and upgrades
+   (snowmaking, floodlights, winch anchor, terrain park).
+8. Tap a guest to read their thoughts. The **Guests** panel shows the most common ones, which tell you what to fix.
+9. The ticket price is in **Finance**. A bigger, better resort supports a higher price.
+10. **Shape** moves earth: level a bench for a building, soften a pitch, or build a ramp.
 
 ![The slope overlay](docs/slopes.jpg)
 
@@ -58,48 +59,74 @@ Add `?start=demo`, `?start=empty` or `?start=random` to the URL to skip the titl
 | Scroll / pinch | Zoom |
 | `W A S D`, `Q E` | Move, rotate |
 | `Space`, `1 2 3` | Pause, speed |
-| `Enter`, `Esc`, `Z`, `R` | Confirm, cancel, undo a run point, rotate a building |
+| `Enter`, `Esc`, `Z`, `R` | Confirm, cancel, undo a point, rotate a building |
 
-## What is in the prototype
+## What is in the game
 
 - **Mountain**: seeded procedural terrain with big flat-shaded facets, three summits, forests and a pre-built village.
-- **Lifts**: T-bar, double chair, quad chair and gondola. Towers are placed automatically, including on ridge lines to keep the cable clear of the snow. Each lift has its own opening and closing time and costs money for every hour it turns. Guests queue in a fenced switchback line.
-- **Runs**: free-form splines with adjustable width, draped on the terrain, with tree clearing and automatic difficulty rating. Runs that meet or cross merge into one piste.
-- **Snow and grooming**: skiers wear a run down from corduroy to moguls. A skied-out run skis a grade harder and annoys less skilled guests. Snowcats groom overnight for a fee per run, or on demand at double the price.
-- **Guests**: four skill levels, skiers and snowboarders, with hunger, energy and happiness. They walk from the shuttle carrying their gear, queue, ride, carve turns, fall on runs that are too hard, eat, and go home.
-- **Navigation graph**: lifts, runs and short walks form a directed graph that guests route on. Runs join where they meet or cross.
-- **Economy**: build costs, lift running costs, grooming, building upkeep, lift tickets, food sales, a resort rating that drives demand, and ten goals with cash rewards.
-- **Buildings**: lodge, cocoa hut and lookout.
-- **Day and night**: moving sun, dusk, glowing windows at night, and a clock that fast-forwards when the mountain is empty.
+  The **Shape** tool raises, lowers, smooths and levels it; lifts re-plan their towers and runs are re-graded on the new ground.
+- **Lifts**: magic carpet, rope tow, T-bar, double chair, quad chair and gondola. Towers are placed automatically.
+  Each lift has its own hours and costs money for every hour it turns. Stations have ticket-scan gates, a loading area,
+  an unload ramp and a fenced switchback queue.
+- **Lift upgrades**: wider chairs, detachable grips, weather bubbles, footrests, a loading carpet, a tunnel over a magic
+  carpet, a summit café. Each lift has a comfort score that drops in cold, snow and storms unless riders are sheltered.
+- **Runs**: free-form splines with adjustable width, draped on the terrain, with tree clearing and automatic difficulty
+  rating. Runs that meet or cross merge into one piste. Upgrades: snowmaking, floodlights for night skiing, a winch
+  anchor so snowcats can groom steep pitches, and a terrain park with kickers, rails and boxes.
+- **Snow**: skiers wear a run from corduroy into moguls; a skied-out run skis a grade harder. Snow depth varies with
+  altitude and weather, thin cover wears fast, and runs close when the snow runs out.
+- **Grooming**: snowcats leave the shed after closing, drive up the pistes and groom each booked run lane by lane.
+  Too many runs for the fleet and some are not finished by morning.
+- **Weather**: a rolling forecast of clear, cloudy, snowy and stormy days. Fresh snow is a powder day; storms put
+  exposed lifts on wind hold and keep guests away.
+- **Guests**: four skill levels, skiers and snowboarders, with hunger, energy, happiness and a bladder. They arrive by
+  bus or car, queue for a ticket, walk carrying their gear, queue for lifts, carve turns, steer around each other,
+  fall on runs that are too hard, eat, and go home.
+- **Getting there**: shuttle buses and cars drive the road network and queue behind one another. Car parks need a
+  road, hold eighteen cars, and one gate serving everybody will jam. A car park away from the village is a second base area.
+- **Staff**: operators (with snowmobiles and staff bases), groomers, lift mechanics and ski patrol.
+- **Buildings**: lodge, café, cocoa hut, toilets (free, or not: your call), lookout, ticket kiosk, staff base, car park.
+- **Economy**: construction, lift running costs, wages, power, upkeep, the bus contract; lift tickets, food and
+  toilet takings; a resort rating that drives demand; ten goals with cash rewards.
+- **Day and night**: moving sun, dusk, glowing windows and floodlit pistes, and a clock that fast-forwards when the
+  mountain is empty.
+- **Sound**: synthesised wind, lift machinery, carving skis and engines near the camera, and interface cues. Mute it in the menu.
 - **Tools**: slope-difficulty overlay, labels, inspector panels, demolish with partial refund, save to browser storage.
-- **Look**: flat-shaded snow with blue shadows and an optional tilt-shift blur (Menu, on by default on desktop).
 - **Demo resort** to watch straight away, plus empty and random mountains.
 
 ## Code map
 
 ```
 src/
-  config.ts          Tuning constants (world size, slope thresholds, clock, money)
+  config.ts          Shared constants (world size, slope thresholds, clock, money)
   core/              Seeded RNG and noise
+  audio/sound.ts     WebAudio ambience and interface cues
   world/
-    terrain.ts       Heightfield and queries: height, slope, raycast
+    terrain.ts       Heightfield, queries (height, slope, raycast) and earthworks
     forest.ts        Tree positions and clearing
   sim/               Simulation only, no rendering (runs headless in tests)
-    game.ts          Clock, money, goals, build/demolish API, save data
-    lifts.ts         Lift types, tower placement, carriers, queues
-    runs.ts          Spline sampling, difficulty rating, validity
+    game.ts          Clock, money, goals, build/demolish API, issues, save data
+    lifts.ts         Lift types and upgrades, tower placement, carriers, queues
+    runs.ts          Spline sampling, difficulty rating, snow, grooming state, upgrades
     graph.ts         Resort navigation graph and route fields
     skiers.ts        Guest state machine and decisions
-    buildings.ts     Lodge, hut, lookout
+    buildings.ts     Building types and placement
+    roads.ts         Road planning and the valley road
+    traffic.ts       Buses and cars: routing, car-following, parking
+    tickets.ts       Ticket windows and their queues
+    crew.ts          Operators and their snowmobiles
+    groomers.ts      Snowcat fleet and route finding over the pistes
+    patrol.ts        Ski patrol rescues
+    weather.ts       Forecast, snowfall, temperature
     demo.ts          The demo resort
   render/
-    world.ts         Scene, lighting, instanced guests/trees/carriers, previews
-    ground.ts        Canvas texture for runs, village and overlays
+    world.ts         Scene, lighting, instanced guests/trees/vehicles, previews
+    ground.ts        Canvas texture for runs, roads, village, overlays and night lighting
     models.ts        Low-poly models built in code
     meshkit.ts       Box/roof/cylinder mesh builder
   input/
     camera.ts        Orbit camera, mouse and touch
-    tools.ts         Lift, run, building, demolish and select tools
+    tools.ts         Lift, run, road, building, shape, demolish and select tools
   ui/ui.ts           HUD, panels, labels, title card
 ```
 
@@ -107,9 +134,8 @@ src/
 
 ## Not built yet
 
-- Sound and music.
-- Weather, snow depth and snowmaking.
-- Staff, lift breakdowns and ski patrol.
-- Terrain parks, night skiing and terrain editing.
-- Guests do not avoid each other on a run.
-- Balance is a first pass. Most numbers live in `config.ts`, `sim/lifts.ts`, `sim/buildings.ts` and `sim/game.ts`.
+- Music.
+- Guests are not saved: loading a resort starts the day with an empty mountain.
+- Roads do not bridge or tunnel, and vehicles never overtake.
+- Balance has had one measured pass since the big feature batch. Most numbers live in `sim/game.ts`, `sim/lifts.ts`,
+  `sim/buildings.ts`, `sim/traffic.ts` and `sim/skiers.ts`.

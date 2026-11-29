@@ -12,6 +12,10 @@ page.on('console', (m) => { if (m.type() === 'error') console.log('[console]', m
 page.on('pageerror', (e) => console.log('[pageerror]', e.message));
 await page.goto(url, { waitUntil: 'load' });
 await page.waitForFunction(() => !!window.app, null, { timeout: 30000 });
+// The dev server may push one reload after recent edits: let it settle before driving the page.
+await page.waitForTimeout(3000);
+await page.waitForLoadState('load');
+await page.waitForFunction(() => !!window.app, null, { timeout: 30000 });
 for (const s of steps) {
   if (s.js) { const r = await page.evaluate(s.js); if (r !== undefined && r !== null) console.log(JSON.stringify(r)); }
   if (s.click) await page.mouse.click(s.click[0], s.click[1]);

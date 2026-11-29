@@ -19,18 +19,52 @@ export interface RunData {
   groom?: boolean;
   /** Snow condition, 0 (scraped off and mogulled) to 100 (fresh corduroy). */
   condition?: number;
+  /** Terrain park with jumps and rails. */
+  park?: boolean;
+  /** Floodlit for night skiing. */
+  lit?: boolean;
+  /** Extra cover from snow guns, in cm. */
+  madeSnow?: number;
+  /** Snow guns down the side of the run. */
+  snowmaking?: boolean;
+  /** Winch anchor at the top, so a snowcat can groom the steep pitches. */
+  winch?: boolean;
 }
 
+export type RunUpgrade = 'park' | 'lit' | 'snowmaking' | 'winch';
+/** Width of one grooming pass (the snowcat's tiller), in world units. */
+export const LANE_WIDTH = 9;
+/** Runs with a pitch steeper than this cannot be groomed without a winch anchor. */
+export const WINCH_ABOVE = 28;
+export const WINCH_COST = 6000;
+/** Snowmaking: cm of cover per game hour on a cold night, and where it tops out. */
+export const SNOWMAKING_RATE = 1.6;
+export const MADE_SNOW_MAX = 55;
+
+export interface ParkFeature {
+  /** Distance from the top of the run. */
+  s: number;
+  /** Sideways offset from the centreline. */
+  off: number;
+  kind: 'kicker' | 'rail' | 'box';
+}
+
+/** Distance a guest stays airborne (or on the rail) after hitting a feature. */
+export const FEATURE_LENGTH = 9;
+export const PARK_COST = 4500;
+/** Floodlights: price per unit of run to install, and per unit per game hour to run. */
+const LIGHT_COST = 9;
+const LIGHT_RUN_COST = 0.045;
+
 /** How fast skiers chew up the snow: condition lost per unit skied, per unit of piste area. */
-const WEAR_RATE = 10;
+const WEAR_RATE = 16;
 /** Below this a run has bumped up so badly that it skis a grade harder. */
 export const ROUGH_BELOW = 25;
 /** A rough run goes back to its normal grade once groomed above this. */
 const SMOOTH_ABOVE = 55;
 /** Grooming price per unit of piste area. */
 const GROOM_RATE = 0.02;
-/** How fast a snowcat climbs a run, in units per second. */
-export const GROOM_SPEED = 11;
+
 
 export interface RunPlan {
   valid: boolean;
@@ -181,8 +215,29 @@ export class Run {
   groom = true;
   /** Bumped up enough to ski one grade harder than it is rated. */
   rough = false;
-  /** Distance from the top that a working snowcat has reached, or -1 when none is on the run. */
-  catAt = -1;
+  /** A snowcat is working on the run right now. */
+  grooming = false;
+  /** Which pass the cat is on, which way it is heading, and how far down the run it is. */
+  groomLane = 0;
+  groomUp = true;
+  groomS = 0;
+  /** Condition when the cat started: the ungroomed part of the run still looks like this. */
+  groomFrom = 100;
+  snowmaking = false;
+  winch = false;
+  park = false;
+  lit = false;
+  /** Cover added by snow guns, in cm. */
+  madeSnow = 0;
+  /** Total snow depth right now (natural, scaled by altitude, plus machine-made), in cm. */
+  depth = 90;
+  /** Average height of the run as a fraction of the mountain (0 = valley, 1 = summit). */
+  altitude = 0.5;
+  /** Why guests cannot use the run right now, if they can't. */
+  closed: '' | 'snow' | 'dark' = '';
+  /** About to close for the night: guests stop relying on it to get home. */
+  closingSoon = false;
+  features: ParkFeature[] = [];
   skiers = 0;
   visitsToday = 0;
   visitsTotal = 0;
@@ -195,11 +250,87 @@ export class Run {
     this.groom = data.groom ?? true;
     this.condition = data.condition ?? 100;
     this.rough = this.condition < ROUGH_BELOW;
+    this.park = data.park ?? false;
+    this.lit = data.lit ?? false;
+    this.madeSnow = data.madeSnow ?? 0;
+    this.snowmaking = data.snowmaking ?? false;
+    this.winch = data.winch ?? false;
     this.rebuild(terrain);
   }
 
   rebuild(terrain: Terrain) {
     this.plan = planRun(this.pts, this.width, terrain);
+    let sum = 0;
+    for (let i = 0; i < this.plan.n; i++) sum += this.plan.y[i];
+    this.altitude = Math.min(1, Math.max(0, sum / this.plan.n / terrain.maxHeight));
+    this.layOutPark();
+  }
+
+  /** Jumps, rails and boxes down a terrain park, alternating sides of the run. */
+  layOutPark() {
+    this.features = [];
+    if (!this.park) return;
+    const kinds: ParkFeature['kind'][] = ['kicker', 'rail', 'kicker', 'box'];
+    let k = 0;
+    for (let s = 46; s < this.length - 38; s += 46) {
+      this.features.push({ s, off: (k % 2 ? 1 : -1) * this.width * 0.2, kind: kinds[k % kinds.length] });
+      k++;
+    }
+  }
+
+  /** Whether a terrain park can go on this run. */
+  get parkable(): boolean { return this.plan.difficulty <= 2 && this.length >= 150; }
+  get lightCost(): number { return Math.round((this.length * LIGHT_COST) / 100) * 100; }
+  /** Electricity per game hour while the floodlights are on. */
+  get lightRunCost(): number { return this.length * LIGHT_RUN_COST; }
+  /** Too steep for a snowcat to hold on without a winch cable. */
+  get needsWinch(): boolean { return this.plan.maxSlope > WINCH_ABOVE; }
+  get snowmakingCost(): number { return Math.round((this.length * 14) / 100) * 100; }
+  /** Power and water per game hour while the guns are blowing. */
+  get snowmakingRunCost(): number { return this.length * 0.07; }
+  /** Passes a snowcat needs to cover the full width. */
+  get groomLanes(): number { return Math.max(1, Math.ceil((this.width - 2) / LANE_WIDTH)); }
+  /** Roughly how many seconds a cat needs for this run. */
+  get groomSeconds(): number { return (this.groomLanes * this.length) / 13; }
+  /** What the ungroomed part of the run looks like (it keeps its old wear while a cat works). */
+  get surface(): number { return this.grooming ? this.groomFrom : this.condition; }
+
+  startGrooming() {
+    this.grooming = true;
+    this.groomFrom = this.condition;
+    this.groomLane = 0;
+    this.groomUp = true;
+    this.groomS = this.length;
+  }
+
+  /** The cat has moved: condition climbs with the share of the run it has covered. */
+  groomProgress(lane: number, up: boolean, s: number) {
+    this.groomLane = lane;
+    this.groomUp = up;
+    this.groomS = s;
+    const pass = up ? (this.length - s) / this.length : s / this.length;
+    this.condition = this.groomFrom + (100 - this.groomFrom) * Math.min(1, (lane + pass) / this.groomLanes);
+  }
+
+  /** Has the cat already been over this spot? (`off` is the sideways offset from the centreline.) */
+  isGroomedAt(s: number, off: number): boolean {
+    if (!this.grooming) return false;
+    const lanes = this.groomLanes;
+    const lane = Math.min(lanes - 1, Math.max(0, Math.floor((off + lanes * LANE_WIDTH * 0.5) / LANE_WIDTH)));
+    if (lane !== this.groomLane) return lane < this.groomLane;
+    return this.groomUp ? s >= this.groomS : s <= this.groomS;
+  }
+
+  /** The cat has finished every pass. Returns true if the run stopped being rough. */
+  finishGrooming(): boolean {
+    this.grooming = false;
+    return this.restore(100);
+  }
+
+  /** The cat left part-way: keep what was done. */
+  settleGrooming() {
+    this.grooming = false;
+    this.restore(this.condition);
   }
 
   get length() { return this.plan.length; }
@@ -214,8 +345,8 @@ export class Run {
    * A skier has travelled `dist` along the run. Narrow, steep and busy runs wear fastest.
    * Returns true if the run just tipped over into "rough".
    */
-  wear(dist: number): boolean {
-    this.condition = Math.max(0, this.condition - (dist * WEAR_RATE * (1 + this.plan.difficulty * 0.3)) / (this.length * this.width));
+  wear(dist: number, factor = 1): boolean {
+    this.condition = Math.max(0, this.condition - (dist * factor * WEAR_RATE * (1 + this.plan.difficulty * 0.3)) / (this.length * this.width));
     if (!this.rough && this.condition < ROUGH_BELOW) {
       this.rough = true;
       return true;
@@ -261,8 +392,50 @@ export class Run {
   }
 
   toData(): RunData {
-    return { id: this.id, name: this.name, pts: this.pts.map((p) => ({ x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 })), width: this.width, groom: this.groom, condition: Math.round(this.condition) };
+    return { id: this.id, name: this.name, pts: this.pts.map((p) => ({ x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 })), width: this.width, groom: this.groom, condition: Math.round(this.condition), park: this.park, lit: this.lit, madeSnow: Math.round(this.madeSnow), snowmaking: this.snowmaking, winch: this.winch };
   }
+}
+
+export interface Mogul {
+  x: number;
+  z: number;
+  /** Direction of travel at this spot, for orienting the bump. */
+  angle: number;
+  /** 0..1: bumps start small and grow as the run wears further. */
+  size: number;
+}
+
+/**
+ * Where the moguls are on a run, given its current wear. Each spot in a staggered grid has a
+ * fixed threshold, so bumps appear a few at a time and then grow, and grooming removes them.
+ */
+export function mogulSpots(run: Run): Mogul[] {
+  const wear = 1 - run.surface / 100;
+  const out: Mogul[] = [];
+  if (wear <= 0.2) return out;
+  const density = Math.min(1, (wear - 0.2) / 0.55);
+  const p = run.plan;
+  const stepS = 5.6, stepW = 5.6;
+  const rows = Math.floor(run.length / stepS);
+  const cols = Math.max(1, Math.floor((run.width - 6) / stepW));
+  let seed = (run.id * 7919 + 17) >>> 0;
+  for (let r = 1; r < rows; r++) {
+    const i = Math.min(p.n - 1, Math.floor(((r * stepS) / run.length) * (p.n - 1)));
+    for (let c = 0; c < cols; c++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const threshold = seed / 4294967296;
+      if (threshold > density) continue;
+      const off = ((c + (r % 2 ? 0.75 : 0.25)) / cols - 0.5) * (run.width - 6);
+      if (run.isGroomedAt(r * stepS, off)) continue; // the snowcat has flattened this one
+      out.push({
+        x: p.x[i] - p.tz[i] * off,
+        z: p.z[i] + p.tx[i] * off,
+        angle: Math.atan2(p.tx[i], p.tz[i]),
+        size: Math.min(1, 0.4 + (density - threshold) * 1.5),
+      });
+    }
+  }
+  return out;
 }
 
 export interface RunSample {

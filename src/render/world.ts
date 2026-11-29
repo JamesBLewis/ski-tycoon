@@ -1,3 +1,4 @@
+import { ROAD_WIDTH, type RoadPlan } from '../sim/roads';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
@@ -8,12 +9,16 @@ import { DIFF_HEX, MAX_GUESTS, VILLAGE, WORLD_SIZE, type Vec2 } from '../config'
 import { BUILDING_TYPES } from '../sim/buildings';
 import type { Game } from '../sim/game';
 import type { Lift, LiftPlan } from '../sim/lifts';
-import { newRunSample, type RunPlan } from '../sim/runs';
+import { MADE_SNOW_MAX, mogulSpots, newRunSample, type RunPlan } from '../sim/runs';
 import { St } from '../sim/skiers';
 import type { Terrain } from '../world/terrain';
 import { GroundTexture } from './ground';
 import { MeshBuilder } from './meshkit';
-import { buildingModel, carrierGeometry, liftStructure, markerGeometry, PAL, skierParts, snowcatModel, treeGeometry, villageModel, type Model } from './models';
+import {
+  anchorGeometry, boxGeometry, buildingModel, busGeometry, carGeometry, carrierGeometry, snowmobileGeometry, floodlightGeometry, kickerGeometry, liftStructure, markerGeometry, PAL,
+  patrolGeometry, railGeometry, skierParts, snowcatModel, snowGunGeometry, treeGeometry, villageModel, type Model,
+} from './models';
+import type { PatrolSprite } from '../sim/patrol';
 
 interface LightKey {
   h: number;
@@ -72,7 +77,12 @@ export class World {
   private skyTex: THREE.CanvasTexture;
   private structMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
   private glowMat = new THREE.MeshBasicMaterial({ color: 0x33415a });
-  private liftViews = new Map<number, { lift: Lift; group: THREE.Group; carriers: THREE.InstancedMesh }>();
+  private cars: THREE.InstancedMesh | null = null;
+  private roadCars!: THREE.InstancedMesh;
+  private roadBuses!: THREE.InstancedMesh;
+  private sleds!: THREE.InstancedMesh;
+  private terrainMesh!: THREE.Mesh;
+  private liftViews = new Map<number, { lift: Lift; group: THREE.Group; carriers: THREE.InstancedMesh; version: number }>();
   private structures = new THREE.Group();
   private treeMeshes: THREE.InstancedMesh[] = [];
   private treeSlot!: Int32Array;
@@ -82,6 +92,22 @@ export class World {
   /** Lower-body and gear variants: skis on, board on, skis carried, board carried. */
   private gearMeshes: THREE.InstancedMesh[] = [];
   private cats: THREE.Group[] = [];
+  private cables: THREE.Line[] = [];
+  /** Things standing on the runs: park features, floodlights, snow guns, winch anchors. */
+  private runProps = new THREE.Group();
+  private plumes: THREE.InstancedMesh | null = null;
+  private plumeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide });
+  private patrolMesh!: THREE.InstancedMesh;
+  private sledMesh!: THREE.InstancedMesh;
+  private patrolSprites: PatrolSprite[] = [];
+  private terrainMat!: THREE.MeshLambertMaterial;
+  private guestMat!: THREE.MeshLambertMaterial;
+  private snowfall!: THREE.Points;
+  private snowUniforms = { uTime: { value: 0 }, uCenter: { value: new THREE.Vector3() }, uSize: { value: 2 }, uOpacity: { value: 0 } };
+  private surfaceSeen = -1;
+  private moguls: THREE.InstancedMesh | null = null;
+  private mogulGeo = mogulGeometry();
+  private snowMat = new THREE.MeshLambertMaterial({ color: 0xf6f9ff, flatShading: true });
   private frame = 0;
   private shownColor = new Int32Array(MAX_GUESTS).fill(-1);
   private previewMesh: THREE.Mesh;
@@ -138,6 +164,8 @@ export class World {
     this.buildForest();
     this.buildVillage();
     this.buildSkiers();
+    this.buildSnowfall();
+    this.scene.add(this.runProps);
     this.scene.add(this.structures);
 
     this.previewMesh = new THREE.Mesh(new THREE.BufferGeometry(), this.previewMat);
@@ -172,7 +200,7 @@ export class World {
 
   // ---------------------------------------------------------------- static scenery
 
-  private buildTerrain() {
+  private terrainGeometry(): THREE.BufferGeometry {
     const t = this.terrain;
     const n = t.n, n1 = n + 1;
     const pos: number[] = [], col: number[] = [], uv: number[] = [];
@@ -210,7 +238,27 @@ export class World {
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.computeVertexNormals();
-    const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, map: this.ground.texture }));
+    return geo;
+  }
+
+  /** The ground has been reshaped: rebuild its facets and sit the trees back on it. */
+  refreshTerrain() {
+    this.terrainMesh.geometry.dispose();
+    this.terrainMesh.geometry = this.terrainGeometry();
+    this.ground.terrainChanged();
+    this.placeTrees();
+  }
+
+  private buildTerrain() {
+    const t = this.terrain;
+    const n = t.n, n1 = n + 1;
+    const geo = this.terrainGeometry();
+    this.terrainMat = new THREE.MeshLambertMaterial({
+      vertexColors: true, flatShading: true, map: this.ground.texture,
+      emissive: 0xffffff, emissiveMap: this.ground.lightTexture, emissiveIntensity: 0,
+    });
+    const mesh = new THREE.Mesh(geo, this.terrainMat);
+    this.terrainMesh = mesh;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     this.scene.add(mesh);
@@ -247,11 +295,16 @@ export class World {
     });
     this.treeSlot = new Int32Array(f.count);
     const next = [0, 0];
+    for (let i = 0; i < f.count; i++) this.treeSlot[i] = next[f.kind[i]]++;
+    this.placeTrees();
+  }
+
+  private placeTrees() {
+    const f = this.game.forest;
     const d = this.dummy;
     for (let i = 0; i < f.count; i++) {
       const kind = f.kind[i];
-      const slot = next[kind]++;
-      this.treeSlot[i] = slot;
+      const slot = this.treeSlot[i];
       d.position.set(f.x[i], f.y[i], f.z[i]);
       d.rotation.set(0, f.rot[i], 0);
       const s = f.scale[i];
@@ -264,6 +317,7 @@ export class World {
       m.computeBoundingSphere();
     }
     f.dirty.length = 0;
+    f.moved = false;
   }
 
   private addModel(parent: THREE.Object3D, model: Model): THREE.Group {
@@ -273,6 +327,7 @@ export class World {
     body.receiveShadow = true;
     group.add(body);
     if (!model.glow.empty) group.add(new THREE.Mesh(model.glow.build(), this.glowMat));
+    if (model.extra) this.addModel(group, model.extra);
     parent.add(group);
     return group;
   }
@@ -283,7 +338,7 @@ export class World {
 
   private buildSkiers() {
     const parts = skierParts();
-    const tint = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+    const tint = (this.guestMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, emissive: 0x6d7fa8, emissiveIntensity: 0 }));
     const mk = (geo: THREE.BufferGeometry) => {
       const m = new THREE.InstancedMesh(geo, tint, MAX_GUESTS);
       m.frustumCulled = false;
@@ -298,6 +353,69 @@ export class World {
     this.jacketMesh = mk(parts.jacket);
     this.hatMesh = mk(parts.hat);
     this.gearMeshes = [mk(parts.skis), mk(parts.board), mk(parts.skisCarried), mk(parts.boardCarried)];
+    const pg = patrolGeometry();
+    const mkPatrol = (geo: THREE.BufferGeometry) => {
+      const m = new THREE.InstancedMesh(geo, this.structMat, 12);
+      m.frustumCulled = false;
+      m.castShadow = true;
+      m.count = 0;
+      this.scene.add(m);
+      return m;
+    };
+    this.patrolMesh = mkPatrol(pg.patroller);
+    this.sledMesh = mkPatrol(pg.sled);
+    // Traffic on the roads and the crew's snowmobiles.
+    const fleet = (geo: THREE.BufferGeometry, n: number, tinted: boolean) => {
+      const m = new THREE.InstancedMesh(geo, tinted ? new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }) : this.structMat, n);
+      m.frustumCulled = false;
+      m.castShadow = true;
+      m.count = 0;
+      if (tinted) for (let i = 0; i < n; i++) m.setColorAt(i, this.tmpC.setHex(0xffffff));
+      this.scene.add(m);
+      return m;
+    };
+    this.roadCars = fleet(carGeometry(), 120, true);
+    this.roadBuses = fleet(busGeometry(), 24, false);
+    this.sleds = fleet(snowmobileGeometry(), 80, false);
+  }
+
+  /** Falling snow: a box of flakes that follows the camera and wraps around, driven in the shader. */
+  private buildSnowfall() {
+    const count = this.mobile ? 2200 : 4500;
+    const seeds = new Float32Array(count * 3);
+    for (let i = 0; i < seeds.length; i++) seeds[i] = Math.random();
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(seeds, 3));
+    const mat = new THREE.ShaderMaterial({
+      uniforms: this.snowUniforms,
+      transparent: true,
+      depthWrite: false,
+      vertexShader: `
+        uniform float uTime; uniform vec3 uCenter; uniform float uSize;
+        void main() {
+          vec3 box = vec3(760.0, 420.0, 760.0);
+          vec3 p = position * box;
+          p.y = mod(p.y - uTime * (24.0 + position.x * 16.0), box.y);
+          p.x = mod(p.x + uTime * 11.0 + sin(uTime * 0.6 + position.z * 6.28) * 7.0, box.x);
+          p += uCenter - box * 0.5;
+          p.y += box.y * 0.3;
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
+          gl_Position = projectionMatrix * mv;
+          gl_PointSize = uSize * (0.6 + position.y * 0.8) * (420.0 / -mv.z);
+        }`,
+      fragmentShader: `
+        uniform float uOpacity;
+        void main() {
+          float d = length(gl_PointCoord - 0.5);
+          if (d > 0.5) discard;
+          gl_FragColor = vec4(1.0, 1.0, 1.0, uOpacity * smoothstep(0.5, 0.15, d));
+        }`,
+    });
+    this.snowfall = new THREE.Points(geo, mat);
+    this.snowfall.frustumCulled = false;
+    this.snowfall.renderOrder = 3;
+    this.snowfall.visible = false;
+    this.scene.add(this.snowfall);
   }
 
   // ---------------------------------------------------------------- structures
@@ -307,7 +425,7 @@ export class World {
     const game = this.game;
     // Lifts: only rebuild the ones that are new or gone.
     for (const [id, view] of this.liftViews) {
-      if (!game.lifts.includes(view.lift)) {
+      if (!game.lifts.includes(view.lift) || view.version !== view.lift.version) {
         this.disposeGroup(view.group);
         this.liftViews.delete(id);
       }
@@ -319,7 +437,7 @@ export class World {
       carriers.frustumCulled = false;
       carriers.castShadow = true;
       group.add(carriers);
-      this.liftViews.set(lift.id, { lift, group, carriers });
+      this.liftViews.set(lift.id, { lift, group, carriers, version: lift.version });
     }
 
     // Buildings are few and cheap: rebuild them all.
@@ -329,6 +447,43 @@ export class World {
       const g = this.addModel(this.structures, buildingModel(b.type.key, [0xd94a3d, 0xf2a03d, 0x2f9c95, 0x3d7dd9, 0xe06c9f, 0x6aa84f][lift]));
       g.position.set(b.x, b.y, b.z);
       g.rotation.y = b.rot;
+    }
+
+    // Parked cars: every bay gets one, shuffled, and only as many as there are guests are drawn.
+    if (this.cars) {
+      this.scene.remove(this.cars);
+      this.cars.dispose();
+      this.cars = null;
+    }
+    const lots = game.buildings.filter((b) => b.type.parking > 0);
+    if (lots.length) {
+      const bays: { x: number; y: number; z: number; rot: number; key: number }[] = [];
+      for (const b of lots) {
+        const c = Math.cos(b.rot), s = Math.sin(b.rot);
+        for (let i = 0; i < 9; i++) {
+          for (const row of [-1, 1]) {
+            const lx = -12 + i * 3, lz = row * 6.4;
+            const key = Math.abs(Math.sin(b.id * 12.9898 + i * 78.233 + row * 37.7) * 43758.5453) % 1;
+            bays.push({ x: b.x + lx * c + lz * s, y: b.y + 0.3, z: b.z - lx * s + lz * c, rot: b.rot + (row > 0 ? Math.PI : 0), key });
+          }
+        }
+      }
+      bays.sort((a, b) => a.key - b.key);
+      const paint = [0xd94a3d, 0xf4f6f8, 0x2f3a4a, 0x3d7dd9, 0xb8c2cc, 0xf2c94c, 0x2f9c95, 0x8a93a0, 0xf4f6f8, 0x4a5261];
+      const m = new THREE.InstancedMesh(carGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), bays.length);
+      bays.forEach((bay, i) => {
+        this.dummy.position.set(bay.x, bay.y, bay.z);
+        this.dummy.rotation.set(0, bay.rot, 0);
+        this.dummy.scale.set(1, 1, 1);
+        this.dummy.updateMatrix();
+        m.setMatrixAt(i, this.dummy.matrix);
+        m.setColorAt(i, this.tmpC.setHex(paint[Math.floor(bay.key * 997) % paint.length]));
+      });
+      m.castShadow = true;
+      m.frustumCulled = false;
+      m.count = 0;
+      this.cars = m;
+      this.scene.add(m);
     }
 
     // Piste markers down both edges of every run.
@@ -365,7 +520,97 @@ export class World {
       this.markers = m;
       this.scene.add(m);
     }
+    this.syncRunProps();
     this.ground.redraw();
+    this.syncMoguls();
+  }
+
+  /** Park features, floodlights, snow guns and winch anchors along the runs. */
+  private syncRunProps() {
+    for (const child of [...this.runProps.children]) {
+      this.runProps.remove(child);
+      (child as THREE.InstancedMesh).dispose?.();
+    }
+    this.plumes = null;
+    type Spot = { x: number; z: number; rot: number };
+    const kickers: Spot[] = [], rails: Spot[] = [], boxes: Spot[] = [], lights: Spot[] = [], guns: Spot[] = [], anchors: Spot[] = [];
+    const smp = newRunSample();
+    for (const run of this.game.runs) {
+      for (const f of run.features) {
+        run.at(f.s, smp);
+        const spot = { x: smp.x - smp.tz * f.off, z: smp.z + smp.tx * f.off, rot: Math.atan2(smp.tx, smp.tz) };
+        (f.kind === 'kicker' ? kickers : f.kind === 'rail' ? rails : boxes).push(spot);
+      }
+      const edge = run.width * 0.5 + 2.5;
+      if (run.lit) {
+        for (let d = 14, n = 0; d < run.length - 6; d += 44, n++) {
+          run.at(d, smp);
+          const side = n % 2 ? 1 : -1;
+          // Lamp arm points back across the piste.
+          lights.push({ x: smp.x - smp.tz * edge * side, z: smp.z + smp.tx * edge * side, rot: Math.atan2(smp.tz * side, -smp.tx * side) });
+        }
+      }
+      if (run.snowmaking) {
+        for (let d = 30; d < run.length - 10; d += 68) {
+          run.at(d, smp);
+          guns.push({ x: smp.x + smp.tz * edge, z: smp.z - smp.tx * edge, rot: Math.atan2(-smp.tz, smp.tx) });
+        }
+      }
+      if (run.winch) {
+        run.at(0, smp);
+        anchors.push({ x: smp.x - smp.tx * 5, z: smp.z - smp.tz * 5, rot: 0 });
+      }
+    }
+    const place = (geo: THREE.BufferGeometry, spots: Spot[], mat: THREE.Material = this.structMat, shadow = true) => {
+      if (!spots.length) return null;
+      const m = new THREE.InstancedMesh(geo, mat, spots.length);
+      m.castShadow = shadow;
+      m.receiveShadow = shadow;
+      spots.forEach((sp, i) => {
+        this.dummy.position.set(sp.x, this.terrain.heightAt(sp.x, sp.z), sp.z);
+        this.dummy.rotation.set(0, sp.rot, 0);
+        this.dummy.scale.set(1, 1, 1);
+        this.dummy.updateMatrix();
+        m.setMatrixAt(i, this.dummy.matrix);
+      });
+      m.computeBoundingSphere();
+      this.runProps.add(m);
+      return m;
+    };
+    place(kickerGeometry(), kickers);
+    place(railGeometry(), rails);
+    place(boxGeometry(), boxes);
+    place(anchorGeometry(), anchors);
+    const fl = floodlightGeometry();
+    place(fl.pole, lights);
+    place(fl.lamp, lights, this.glowMat, false);
+    const sg = snowGunGeometry();
+    place(sg.gun, guns);
+    this.plumes = place(sg.plume, guns, this.plumeMat, false);
+  }
+
+  /** Rebuild the 3D mogul bumps to match how worn each run is. */
+  private syncMoguls() {
+    if (this.moguls) {
+      this.scene.remove(this.moguls);
+      this.moguls.dispose();
+      this.moguls = null;
+    }
+    const spots = this.game.runs.flatMap((r) => mogulSpots(r));
+    if (!spots.length) return;
+    const m = new THREE.InstancedMesh(this.mogulGeo, this.snowMat, spots.length);
+    m.receiveShadow = true;
+    const d = this.dummy;
+    spots.forEach((s, i) => {
+      d.position.set(s.x, this.terrain.heightAt(s.x, s.z) - 0.15, s.z);
+      d.rotation.set(0, s.angle, 0);
+      d.scale.set(2.5 * s.size, 1.25 * s.size, 2.0 * s.size);
+      d.updateMatrix();
+      m.setMatrixAt(i, d.matrix);
+    });
+    m.computeBoundingSphere();
+    this.moguls = m;
+    this.scene.add(m);
   }
 
   private disposeGroup(group: THREE.Object3D) {
@@ -382,10 +627,17 @@ export class World {
     const game = this.game;
     // Felled trees.
     const f = game.forest;
-    if (f.dirty.length) {
+    if (f.moved) this.placeTrees();
+    else if (f.dirty.length) {
       for (const i of f.dirty) this.treeMeshes[f.kind[i]].setMatrixAt(this.treeSlot[i], this.zero);
       for (const m of this.treeMeshes) m.instanceMatrix.needsUpdate = true;
       f.dirty.length = 0;
+    }
+
+    if (this.cars) {
+      let parked = 0;
+      for (const n of this.game.traffic.parked.values()) parked += n;
+      this.cars.count = Math.min(this.cars.instanceMatrix.count, parked);
     }
 
     // Chairs and cabins.
@@ -398,7 +650,8 @@ export class World {
         lift.cablePoint(u, p);
         d.position.set(p.x, p.y, p.z);
         d.rotation.set(0, u <= lift.L ? yaw : yaw + Math.PI, 0);
-        d.scale.set(1, 1, 1);
+        // A magic carpet's belt returns underneath, out of sight.
+        d.scale.setScalar(lift.type.key === 'carpet' && u > lift.L ? 0 : 1);
         d.updateMatrix();
         carriers.setMatrixAt(i, d.matrix);
       }
@@ -426,14 +679,19 @@ export class World {
         this.hatMesh.setColorAt(i, this.tmpC.setHex(sk.hat));
         colorDirty = true;
       }
-      const fallen = sk.state === St.Fallen;
+      const fallen = sk.state === St.Fallen || sk.state === St.Hurt;
       // On foot guests carry their gear and bob along; otherwise they are on their skis or board.
-      const walking = sk.state === St.Walk && sk.onFoot;
+      const walking = (sk.state === St.Walk && sk.onFoot) || sk.state === St.Ticket;
       const step = walking ? sk.stride * 1.45 : 0;
       d.position.set(sk.x, sk.y + (fallen ? 0.5 : walking ? Math.abs(Math.sin(step)) * 0.26 : 0), sk.z);
       if (walking) d.rotation.set(0, sk.heading, Math.sin(step) * 0.07, 'YXZ');
       else if (sk.boarder) d.rotation.set(sk.state === St.Ski ? sk.lean : 0, sk.heading - Math.PI / 2 + (sk.state === St.Ski ? 0 : Math.PI / 2), fallen ? 1.35 : 0, 'YXZ');
       else d.rotation.set(fallen ? -1.35 : 0, sk.heading, sk.lean, 'YXZ');
+      if (sk.air >= 0 && sk.state === St.Ski && sk.airKind === 'kicker') {
+        // Airborne off a kicker: boarders spin a 360, skiers tuck back into a grab.
+        if (sk.boarder) d.rotation.y += sk.air * Math.PI * 2;
+        else d.rotation.x = -0.55 * Math.sin(sk.air * Math.PI);
+      }
       d.scale.setScalar(1.22);
       d.updateMatrix();
       this.jacketMesh.setMatrixAt(i, d.matrix);
@@ -447,26 +705,122 @@ export class World {
       this.hatMesh.instanceColor!.needsUpdate = true;
     }
 
-    // Snowcats working their way up the runs.
-    let cat = 0;
-    for (const run of game.runs) {
-      if (run.catAt < 0) continue;
-      if (!this.cats[cat]) this.cats[cat] = this.addModel(this.scene, snowcatModel());
-      const g = this.cats[cat++];
-      run.at(run.catAt, this.catSample);
-      g.visible = true;
-      g.position.set(this.catSample.x, this.terrain.heightAt(this.catSample.x, this.catSample.z), this.catSample.z);
-      g.rotation.y = Math.atan2(-this.catSample.tx, -this.catSample.tz);
+    // The snowcat fleet: parked at the shed, driving to a run, or grooming it.
+    const fleet = game.groomers.cats;
+    let cable = 0;
+    for (let i = 0; i < Math.max(fleet.length, this.cats.length); i++) {
+      const cat = fleet[i];
+      if (cat && !this.cats[i]) {
+        this.cats[i] = this.addModel(this.scene, snowcatModel());
+        this.cats[i].scale.setScalar(1.1);
+      }
+      const g = this.cats[i];
+      if (!g) continue;
+      g.visible = !!cat;
+      if (!cat) continue;
+      g.position.set(cat.x, cat.y, cat.z);
+      // Tilt with the slope so it sits on the snow rather than floating level.
+      const fx = Math.sin(cat.heading), fz = Math.cos(cat.heading);
+      const pitch = Math.atan2(this.terrain.heightAt(cat.x - fx * 4, cat.z - fz * 4) - this.terrain.heightAt(cat.x + fx * 4, cat.z + fz * 4), 8);
+      g.rotation.set(pitch, cat.heading, 0, 'YXZ');
+      const run = cat.winched ? game.runById(cat.runId) : undefined;
+      if (run) {
+        // Winch cable from the anchor at the top of the run down to the cat.
+        if (!this.cables[cable]) {
+          const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+          this.cables[cable] = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0x1c2230 }));
+          this.cables[cable].frustumCulled = false;
+          this.scene.add(this.cables[cable]);
+        }
+        const line = this.cables[cable++];
+        const pos = line.geometry.getAttribute('position') as THREE.BufferAttribute;
+        const p = run.plan;
+        const ax = p.x[0] - p.tx[0] * 5, az = p.z[0] - p.tz[0] * 5;
+        pos.setXYZ(0, ax, this.terrain.heightAt(ax, az) + 4.2, az);
+        pos.setXYZ(1, cat.x, cat.y + 3.4, cat.z);
+        pos.needsUpdate = true;
+        line.visible = true;
+      }
     }
-    for (let i = cat; i < this.cats.length; i++) this.cats[i].visible = false;
+    for (let i = cable; i < this.cables.length; i++) this.cables[i].visible = false;
 
-    // Repaint the snow when a run has visibly worn or been groomed (checked a couple of times a second).
-    if (++this.frame % 30 === 0 && this.ground.wearChanged) this.ground.redraw();
+    // Buses and cars on the road.
+    let nCars = 0, nBuses = 0;
+    for (const v of game.traffic.vehicles) {
+      const mesh = v.kind === 'bus' ? this.roadBuses : this.roadCars;
+      const i = v.kind === 'bus' ? nBuses : nCars;
+      if (i >= mesh.instanceMatrix.count) continue;
+      d.position.set(v.x, v.y + 0.25, v.z);
+      d.rotation.set(0, v.heading, 0);
+      d.scale.setScalar(v.kind === 'bus' ? 1 : 1.25);
+      d.updateMatrix();
+      mesh.setMatrixAt(i, d.matrix);
+      if (v.kind === 'car') {
+        mesh.setColorAt(i, this.tmpC.setHex(v.color));
+        nCars++;
+      } else nBuses++;
+    }
+    this.roadCars.count = nCars;
+    this.roadBuses.count = nBuses;
+    this.roadCars.instanceMatrix.needsUpdate = true;
+    this.roadBuses.instanceMatrix.needsUpdate = true;
+    if (this.roadCars.instanceColor) this.roadCars.instanceColor.needsUpdate = true;
+
+    // The crew's snowmobiles: parked at base, out at their posts, or on the move.
+    const crew = game.crew.sleds;
+    for (let i = 0; i < Math.min(80, crew.length); i++) {
+      const s = crew[i];
+      d.position.set(s.x, s.y, s.z);
+      d.rotation.set(0, s.heading, 0);
+      d.scale.setScalar(1.15);
+      d.updateMatrix();
+      this.sleds.setMatrixAt(i, d.matrix);
+    }
+    this.sleds.count = Math.min(80, crew.length);
+    this.sleds.instanceMatrix.needsUpdate = true;
+
+    // Ski patrol at work.
+    const sprites = game.patrol.sprites(this.patrolSprites);
+    let sleds = 0;
+    sprites.slice(0, 12).forEach((sp, i) => {
+      d.position.set(sp.x, sp.y, sp.z);
+      d.rotation.set(0, sp.heading, 0);
+      d.scale.setScalar(1.22);
+      d.updateMatrix();
+      this.patrolMesh.setMatrixAt(i, d.matrix);
+      if (sp.towing) this.sledMesh.setMatrixAt(sleds++, d.matrix);
+    });
+    this.patrolMesh.count = Math.min(12, sprites.length);
+    this.sledMesh.count = sleds;
+    this.patrolMesh.instanceMatrix.needsUpdate = true;
+    this.sledMesh.instanceMatrix.needsUpdate = true;
+
+    // Snow guns throw a plume while they are making snow.
+    if (this.plumes) this.plumes.visible = game.snowmakingOn && game.runs.some((r) => r.snowmaking && r.madeSnow < MADE_SNOW_MAX);
+
+    // Repaint the snow when a run has visibly worn, been groomed, or a cat is working on it.
+    if (++this.frame % 30 === 0 && (this.ground.wearChanged || game.surfaceVersion !== this.surfaceSeen)) {
+      this.surfaceSeen = game.surfaceVersion;
+      this.ground.redraw();
+      this.syncMoguls();
+    }
+
+    // Weather: falling snow around the camera, and lit pistes and guests glowing after dark.
+    const fallRate = game.weather.rate(game.hour);
+    this.snowfall.visible = fallRate > 0;
+    if (fallRate > 0) {
+      this.snowUniforms.uTime.value = performance.now() / 1000;
+      this.snowUniforms.uCenter.value.copy(this.focus);
+      this.snowUniforms.uSize.value = this.renderer.getPixelRatio() * (fallRate > 1.5 ? 2.6 : 2.0);
+      this.snowUniforms.uOpacity.value = fallRate > 1.5 ? 0.95 : 0.75;
+    }
+    this.terrainMat.emissiveIntensity = this.glow * 0.95;
+    this.guestMat.emissiveIntensity = this.glow * 0.55;
 
     if (Math.abs(game.hour - this.lastHour) > 0.02) this.setDaylight(game.hour);
     // Haze starts behind whatever the camera is looking at, however far out it is zoomed.
     const fog = this.scene.fog as THREE.Fog;
-    fog.near = this.focusDist * 1.15 + 500;
+    fog.near = (this.focusDist * 1.15 + 500) * (1 - 0.45 * game.weather.cloud(game.hour));
     fog.far = this.focusDist * 3 + 3200;
     this.fitShadows();
   }
@@ -532,8 +886,13 @@ export class World {
     this.hemi.intensity = a.hemiI + (b.hemiI - a.hemiI) * t;
     this.glow = a.glow + (b.glow - a.glow) * t;
 
-    const top = mix(a.top, b.top).getStyle();
-    const botC = mix(a.bot, b.bot).clone();
+    // Cloud cover greys the sky, dims the sun and flattens the light.
+    const cloud = this.game.weather.cloud(hour);
+    this.sun.intensity *= 1 - 0.62 * cloud;
+    this.hemi.intensity *= 1 + 0.14 * cloud;
+    const grey = new THREE.Color(0xaab4c2).multiplyScalar(0.35 + 0.65 * (1 - this.glow));
+    const top = mix(a.top, b.top).clone().lerp(grey, cloud * 0.85).getStyle();
+    const botC = mix(a.bot, b.bot).clone().lerp(grey.clone().multiplyScalar(1.18), cloud * 0.8);
     const ctx = this.skyCanvas.getContext('2d')!;
     const g = ctx.createLinearGradient(0, 0, 0, 256);
     g.addColorStop(0, top);
@@ -632,6 +991,28 @@ export class World {
     this.setPreview(b);
   }
 
+  /** A ribbon along a road being drawn: grey where it works, red from where it gets too steep. */
+  showRoadPreview(plan: RoadPlan | null, pts: Vec2[] = []) {
+    if (!plan) {
+      this.previewMesh.visible = false;
+      return;
+    }
+    const b = new MeshBuilder();
+    const t = this.terrain, s = plan.samples;
+    const at = (i: number, side: number): [number, number, number] => {
+      const a = s[Math.max(0, i - 1)], c = s[Math.min(s.length - 1, i + 1)];
+      const len = Math.hypot(c.x - a.x, c.z - a.z) || 1;
+      const x = s[i].x - ((c.z - a.z) / len) * side, z = s[i].z + ((c.x - a.x) / len) * side;
+      return [x, t.heightAt(x, z) + 1.1, z];
+    };
+    for (let i = 0; i < s.length - 1; i++) {
+      const bad = plan.badFrom >= 0 && i >= plan.badFrom;
+      b.quad(at(i, -ROAD_WIDTH / 2), at(i, ROAD_WIDTH / 2), at(i + 1, ROAD_WIDTH / 2), at(i + 1, -ROAD_WIDTH / 2), bad ? 0xff7d7d : 0x6d7686);
+    }
+    for (const p of pts) b.cyl(p.x, t.heightAt(p.x, p.z), p.z, 2.2, 5, 6, 0xffcf3f, 0);
+    this.setPreview(b);
+  }
+
   private setPreview(b: MeshBuilder) {
     this.previewMesh.geometry.dispose();
     this.previewMesh.geometry = b.build();
@@ -690,6 +1071,13 @@ export class World {
     if (v.z > 1 || v.z < -1) return null;
     return { x: (v.x * 0.5 + 0.5) * w, y: (-v.y * 0.5 + 0.5) * h };
   }
+}
+
+/** A low, faceted dome: one mogul. Unit size, scaled per bump. */
+function mogulGeometry(): THREE.BufferGeometry {
+  const g = new THREE.SphereGeometry(1, 6, 2, 0, Math.PI * 2, 0, Math.PI / 2).toNonIndexed();
+  g.computeVertexNormals();
+  return g;
 }
 
 export const BUILDING_KEYS = Object.keys(BUILDING_TYPES);

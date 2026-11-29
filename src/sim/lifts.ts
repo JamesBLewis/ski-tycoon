@@ -27,31 +27,97 @@ export interface LiftType {
   /** Surface lifts drag riders along the snow. */
   surface: boolean;
   hang: number;
+  family: 'surface' | 'chair' | 'cabin';
+  /** How pleasant the ride is on a fine day, 0 to 100. */
+  comfort: number;
+  /** Least height the top station must gain over the base. */
+  minRise: number;
 }
 
 export const LIFT_TYPES: Record<string, LiftType> = {
+  carpet: {
+    key: 'carpet', name: 'Magic Carpet', blurb: 'A conveyor belt for first-timers. Short and very gentle.',
+    seats: 1, speed: 3.4, spacing: 5, cableH: 0.3, minClear: -99, maxSpan: 7, minLen: 18, maxLen: 110, maxSlope: 12,
+    baseCost: 2200, costPerUnit: 16, upkeep: 8, upkeepPerUnit: 0.08, surface: true, hang: 0, family: 'surface', comfort: 58, minRise: 3,
+  },
+  rope: {
+    key: 'rope', name: 'Rope Tow', blurb: 'The cheapest way up a short hill. Hard work on the arms.',
+    seats: 1, speed: 5.4, spacing: 8, cableH: 2.3, minClear: 1.5, maxSpan: 26, minLen: 30, maxLen: 170, maxSlope: 16,
+    baseCost: 1500, costPerUnit: 9, upkeep: 9, upkeepPerUnit: 0.07, surface: true, hang: 1.3, family: 'surface', comfort: 24, minRise: 5,
+  },
   tbar: {
     key: 'tbar', name: 'T-Bar', blurb: 'Cheap and short. Great for a beginner area.',
     seats: 2, speed: 6.5, spacing: 15, cableH: 5, minClear: 3.2, maxSpan: 45, minLen: 40, maxLen: 260, maxSlope: 20,
-    baseCost: 3500, costPerUnit: 14, upkeep: 18, upkeepPerUnit: 0.1, surface: true, hang: 3.6,
+    baseCost: 3500, costPerUnit: 14, upkeep: 18, upkeepPerUnit: 0.1, surface: true, hang: 3.6, family: 'surface', comfort: 36, minRise: 8,
   },
   double: {
     key: 'double', name: 'Double Chair', blurb: 'A slow, affordable workhorse.',
     seats: 2, speed: 8.5, spacing: 15, cableH: 11, minClear: 6, maxSpan: 75, minLen: 60, maxLen: 520, maxSlope: 38,
-    baseCost: 9000, costPerUnit: 26, upkeep: 45, upkeepPerUnit: 0.16, surface: false, hang: 4.2,
+    baseCost: 9000, costPerUnit: 26, upkeep: 45, upkeepPerUnit: 0.16, surface: false, hang: 4.2, family: 'chair', comfort: 50, minRise: 8,
   },
   quad: {
     key: 'quad', name: 'Quad Chair', blurb: 'Fast, with double the seats. Clears big queues.',
     seats: 4, speed: 11.5, spacing: 20, cableH: 12, minClear: 6.5, maxSpan: 85, minLen: 80, maxLen: 700, maxSlope: 40,
-    baseCost: 22000, costPerUnit: 48, upkeep: 95, upkeepPerUnit: 0.24, surface: false, hang: 4.4,
+    baseCost: 22000, costPerUnit: 48, upkeep: 95, upkeepPerUnit: 0.24, surface: false, hang: 4.4, family: 'chair', comfort: 55, minRise: 8,
   },
   gondola: {
     key: 'gondola', name: 'Gondola', blurb: 'Long, high and fast. Reaches the summits.',
     seats: 8, speed: 15, spacing: 46, cableH: 17, minClear: 9, maxSpan: 130, minLen: 150, maxLen: 1100, maxSlope: 46,
-    baseCost: 48000, costPerUnit: 82, upkeep: 170, upkeepPerUnit: 0.3, surface: false, hang: 5.2,
+    baseCost: 48000, costPerUnit: 82, upkeep: 170, upkeepPerUnit: 0.3, surface: false, hang: 5.2, family: 'cabin', comfort: 86, minRise: 8,
   },
 };
-export const LIFT_ORDER = ['tbar', 'double', 'quad', 'gondola'];
+export const LIFT_ORDER = ['carpet', 'rope', 'tbar', 'double', 'quad', 'gondola'];
+
+/** Things that can be bolted on to a lift after it is built. */
+export type LiftUpgrade = 'seats' | 'detachable' | 'bubble' | 'footrests' | 'loader' | 'tunnel' | 'cafe';
+
+export interface LiftUpgradeDef {
+  key: LiftUpgrade;
+  name: (t: LiftType) => string;
+  blurb: string;
+  fits: (t: LiftType) => boolean;
+  cost: (l: Lift) => number;
+}
+
+const hundreds = (v: number) => Math.max(100, Math.round(v / 100) * 100);
+export const LIFT_UPGRADES: Record<LiftUpgrade, LiftUpgradeDef> = {
+  seats: {
+    key: 'seats', name: (t) => (t.family === 'cabin' ? 'Ten-seat cabins' : t.seats <= 2 ? 'Triple chairs' : 'Six-pack chairs'),
+    blurb: 'Wider carriers: more guests on every one.',
+    fits: (t) => t.family !== 'surface', cost: (l) => hundreds(l.plan.cost * 0.4),
+  },
+  detachable: {
+    key: 'detachable', name: () => 'Detachable grips',
+    blurb: 'Chairs crawl through the stations and fly between them. 55% faster, and steadier in the wind.',
+    fits: (t) => t.family === 'chair', cost: (l) => hundreds(l.plan.cost * 0.6),
+  },
+  bubble: {
+    key: 'bubble', name: () => 'Weather bubbles',
+    blurb: 'Pull-down hoods keep out the cold and snow, and the lift rides out all but the highest storms.',
+    fits: (t) => t.family === 'chair', cost: (l) => hundreds(l.plan.cost * 0.3),
+  },
+  footrests: {
+    key: 'footrests', name: () => 'Footrests',
+    blurb: 'Safety bars with somewhere to rest tired legs.',
+    fits: (t) => t.family === 'chair', cost: (l) => hundreds(900 + l.carriers.length * 60),
+  },
+  loader: {
+    key: 'loader', name: () => 'Loading carpet',
+    blurb: 'A conveyor at the loading point. Beginners get on cleanly, so the line can run 15% faster.',
+    fits: (t) => t.family === 'chair', cost: () => 3800,
+  },
+  tunnel: {
+    key: 'tunnel', name: () => 'Weather tunnel',
+    blurb: 'A glazed gallery over the belt: warm and dry whatever the sky is doing.',
+    fits: (t) => t.key === 'carpet', cost: (l) => hundreds(1500 + l.L * 55),
+  },
+  cafe: {
+    key: 'cafe', name: () => 'Summit café',
+    blurb: 'A café beside the top station, for coffee with a view.',
+    fits: (t) => t.key !== 'carpet' && t.key !== 'rope', cost: () => 7000,
+  },
+};
+export const LIFT_UPGRADE_ORDER: LiftUpgrade[] = ['seats', 'detachable', 'bubble', 'footrests', 'loader', 'tunnel', 'cafe'];
 
 export const LIFT_COLORS = [0xd94a3d, 0xf2a03d, 0x2f9c95, 0x7a5cc9, 0xe06c9f, 0x3d7dd9, 0x6aa84f, 0xf2c94c];
 
@@ -66,6 +132,7 @@ export interface LiftData {
   /** Daily operating hours (24h clock). Optional so older saves still load. */
   openHour?: number;
   closeHour?: number;
+  upgrades?: LiftUpgrade[];
 }
 
 /** Queue maze layout: rows of two per lane, distance from the station, and spacing. */
@@ -77,7 +144,7 @@ export const QUEUE_LANE_GAP = 3.6;
 export const QUEUE_FENCED_LANES = 3;
 
 export const LIFT_OPEN_RANGE = [6, 11] as const;
-export const LIFT_CLOSE_RANGE = [13, 20] as const;
+export const LIFT_CLOSE_RANGE = [13, 22] as const;
 
 export interface Support {
   /** Horizontal distance from the base station. */
@@ -166,9 +233,9 @@ export function planLift(type: LiftType, a: Vec2, b: Vec2, terrain: Terrain): Li
   if (!terrain.inBounds(a.x, a.z, 24) || !terrain.inBounds(b.x, b.z, 24)) plan.reason = 'Too close to the edge of the map';
   else if (dist < type.minLen) plan.reason = `Too short (min ${Math.round(type.minLen * 2)} m)`;
   else if (dist > type.maxLen) plan.reason = `Too long for a ${type.name} (max ${Math.round(type.maxLen * 2)} m)`;
-  else if (plan.rise < 8) plan.reason = 'The top station must be higher than the base';
+  else if (plan.rise < type.minRise) plan.reason = 'The top station must be higher than the base';
   else if (plan.grade > type.maxSlope) plan.reason = `Too steep for a ${type.name}`;
-  else if (type.surface && steepest > type.maxSlope + 9) plan.reason = 'A T-Bar needs a smooth, gentle slope';
+  else if (type.surface && steepest > type.maxSlope + 9) plan.reason = `A ${type.name} needs a smooth, gentle slope`;
   else if (terrain.slopeAt(a.x, a.z) > 30 || terrain.slopeAt(b.x, b.z) > 34) plan.reason = 'Stations need flatter ground';
   else plan.valid = true;
   return plan;
@@ -197,7 +264,21 @@ export class Lift {
   closingSoon = false;
   /** Carriers are moving (accepting, or still clearing the last riders after closing). */
   running = false;
+  /** Broken down and waiting for the mechanics. */
+  broken = false;
+  /** Game hours of repair work still to do. */
+  repairLeft = 0;
+  breakdowns = 0;
+  /** Switched on, but its operator has not arrived (or there is nobody to send). */
+  unstaffed = false;
+  /** Stopped because a storm is blowing across its top station. */
+  windHold = false;
+  /** Height of the top station as a fraction of the mountain. */
+  topAltitude = 0.5;
   costToday = 0;
+  upgrades = new Set<LiftUpgrade>();
+  /** Bumped whenever the lift needs redrawing (new towers, new upgrades). */
+  version = 0;
   color: number;
   plan!: LiftPlan;
   dirX = 0;
@@ -222,10 +303,12 @@ export class Lift {
     this.openHour = data.openHour ?? 8;
     this.closeHour = data.closeHour ?? 17;
     this.color = data.color;
+    for (const u of data.upgrades ?? []) if (LIFT_UPGRADES[u]?.fits(type)) this.upgrades.add(u);
     this.rebuild(terrain);
   }
 
   rebuild(terrain: Terrain) {
+    this.version++;
     this.plan = planLift(this.type, this.a, this.b, terrain);
     const s = this.plan.supports;
     this.dirX = (this.b.x - this.a.x) / this.plan.dist;
@@ -234,20 +317,67 @@ export class Lift {
     for (let i = 0; i < s.length - 1; i++) {
       this.cum.push(this.cum[i] + Math.hypot(s[i + 1].d - s[i].d, s[i + 1].top - s[i].top));
     }
+    const oldL = this.L;
     this.L = this.cum[this.cum.length - 1];
+    this.topAltitude = s[s.length - 1].ground / terrain.maxHeight;
+    if (this.carriers.length) {
+      // The ground under the line changed: keep the carriers (and their riders), just rescale.
+      for (const c of this.carriers) c.u = (c.u / (2 * oldL)) * 2 * this.L;
+      return;
+    }
     const count = Math.max(2, Math.floor((2 * this.L) / this.type.spacing));
-    this.carriers = [];
     for (let i = 0; i < count; i++) this.carriers.push({ u: (i / count) * 2 * this.L, riders: [] });
   }
 
   /** Gap between the up and down cables. */
   get gauge(): number {
-    return this.type.key === 'gondola' ? 5 : this.type.key === 'tbar' ? 2.6 : 3.8;
+    const k = this.type.key;
+    return k === 'gondola' ? 5 : k === 'tbar' ? 2.6 : k === 'rope' ? 2.4 : k === 'carpet' ? 0 : this.has('seats') ? 4.6 : 3.8;
+  }
+
+  has(u: LiftUpgrade): boolean {
+    return this.upgrades.has(u);
+  }
+
+  /** Riders per carrier, with any wider chairs or cabins fitted. */
+  get seats(): number {
+    return this.type.seats + (this.has('seats') ? (this.type.seats <= 2 ? 1 : 2) : 0);
+  }
+
+  /** Line speed in units per second. */
+  get speed(): number {
+    return this.type.speed * (this.has('detachable') ? 1.55 : 1) * (this.has('loader') ? 1.15 : 1);
+  }
+
+  /** A storm stops the lift if its top station sits higher than this fraction of the mountain. */
+  get windLimit(): number {
+    if (this.type.surface) return Infinity;
+    return 0.5 + (this.has('bubble') ? 0.24 : 0) + (this.has('detachable') ? 0.08 : 0);
+  }
+
+  /** How much of the weather the riders are sheltered from, 0 to 1. */
+  get shelter(): number {
+    return this.type.family === 'cabin' || this.has('tunnel') ? 1 : this.has('bubble') ? 0.85 : 0;
+  }
+
+  /** Comfort of a ride right now, 0 to 100: the hardware, less whatever the weather throws at an open seat. */
+  comfort(temp = -3, snowing = false, storm = false): number {
+    let c = this.type.comfort;
+    if (this.has('footrests')) c += 12;
+    if (this.has('bubble')) c += 14;
+    if (this.has('detachable')) c += 8;
+    if (this.has('loader')) c += 5;
+    if (this.has('tunnel')) c += 24;
+    // A long, slow haul on an open chair wears thin.
+    if (this.type.family === 'chair') c -= Math.min(12, Math.max(0, this.rideTime - 38) / 3.5);
+    const cold = Math.min(1, Math.max(0, (-4 - temp) / 9)) * 16 + (snowing ? 8 : 0) + (storm ? 14 : 0);
+    c -= cold * (1 - this.shelter);
+    return Math.max(0, Math.min(100, Math.round(c)));
   }
 
   /** Riders per second when every seat is full. */
   get capacityPerSec(): number {
-    return (this.type.seats * this.type.speed) / ((2 * this.L) / this.carriers.length);
+    return (this.seats * this.speed) / ((2 * this.L) / this.carriers.length);
   }
 
   /** Riders per game hour. */
@@ -257,11 +387,12 @@ export class Lift {
 
   /** What it costs to keep this lift turning for one game hour. */
   get runCost(): number {
-    return Math.round(this.type.upkeep + this.type.upkeepPerUnit * this.L);
+    const extra = (this.has('detachable') ? 0.3 : 0) + (this.has('seats') ? 0.1 : 0) + (this.has('bubble') ? 0.08 : 0) + (this.has('loader') ? 0.05 : 0) + (this.has('tunnel') ? 0.15 : 0);
+    return Math.round((this.type.upkeep + this.type.upkeepPerUnit * this.L) * (1 + extra));
   }
 
   get rideTime(): number {
-    return this.L / this.type.speed;
+    return this.L / this.speed;
   }
 
   get estWait(): number {
@@ -311,6 +442,6 @@ export class Lift {
 
   toData(): LiftData {
     const r = (v: number) => Math.round(v * 10) / 10;
-    return { id: this.id, type: this.type.key, name: this.name, a: { x: r(this.a.x), z: r(this.a.z) }, b: { x: r(this.b.x), z: r(this.b.z) }, open: this.open, color: this.color, openHour: this.openHour, closeHour: this.closeHour };
+    return { id: this.id, type: this.type.key, name: this.name, a: { x: r(this.a.x), z: r(this.a.z) }, b: { x: r(this.b.x), z: r(this.b.z) }, open: this.open, color: this.color, openHour: this.openHour, closeHour: this.closeHour, upgrades: [...this.upgrades] };
   }
 }

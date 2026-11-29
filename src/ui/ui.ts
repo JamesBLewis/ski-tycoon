@@ -1,10 +1,17 @@
+import { TOILET_FAIR, TOILET_MAX } from '../sim/buildings';
+import { MAX_GUESTS } from '../config';
+import { ROAD_COST_PER_UNIT } from '../sim/roads';
+import { BUS_COST_PER_DAY, GUESTS_PER_BUS } from '../sim/traffic';
 import { DIFF_NAMES, M_PER_UNIT, SKILL_NAMES } from '../config';
 import { BUILDING_ORDER, BUILDING_TYPES } from '../sim/buildings';
 import type { Game } from '../sim/game';
 import { GOALS } from '../sim/game';
-import { LIFT_ORDER, LIFT_TYPES } from '../sim/lifts';
+import { LIFT_ORDER, LIFT_TYPES, LIFT_UPGRADE_ORDER, LIFT_UPGRADES } from '../sim/lifts';
 import { runCost } from '../sim/runs';
 import { St, type Skier } from '../sim/skiers';
+import { STAFF_MAX, WAGES, type StaffRole } from '../sim/game';
+import type { RunUpgrade } from '../sim/runs';
+import { SKY_NAMES, THIN_COVER, type DayWeather, type Sky } from '../sim/weather';
 import { SLOPE_OVERLAY } from '../render/ground';
 import type { World } from '../render/world';
 import type { CameraRig } from '../input/camera';
@@ -35,12 +42,14 @@ const ICONS: Record<string, string> = {
   lift: '<path d="M3 6l18-3"/><path d="M12 4.5V10"/><path d="M7 10h10v6a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z"/><path d="M7 13h10"/>',
   run: '<path d="M7 3c6 3 8 5 3 9s-4 6 6 9"/><path d="M12 3c6 3 8 5 3 9s-4 6 6 9" opacity=".45"/>',
   build: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/>',
+  terrain: '<path d="M2 19c3 0 4-7 7-7s3 4 6 4 3-9 7-9"/><path d="M12 3v5M9.500 5.500L12 8l2.500-2.500"/>',
   bulldoze: '<path d="M4 20h16"/><path d="M6 16l9-11 4 3-9 11z"/><path d="M13 7l4 3"/>',
   slope: '<path d="M2 20l7-12 4 6 3-4 6 10z"/><path d="M7.5 11l1.5 1 1.5-1.4"/>',
   labels: '<path d="M3 5h9l8 7-8 7H3z"/><circle cx="8" cy="12" r="1.4"/>',
   guests: '<circle cx="9" cy="7" r="3"/><path d="M3 20c0-4 3-6 6-6s6 2 6 6"/><circle cx="17" cy="9" r="2.3"/><path d="M16 14c3 0 5 2 5 5"/>',
   money: '<circle cx="12" cy="12" r="9"/><path d="M15 9c-.6-1-1.7-1.5-3-1.5-1.8 0-3 .9-3 2.2 0 3 6 1.500 6 4.600 0 1.300-1.200 2.200-3 2.200-1.400 0-2.500-.600-3.100-1.600"/><path d="M12 5.500v13"/>',
   select: '<path d="M5 3l14 8-6 2-2 6z"/>',
+  ops: '<path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M5.600 18.400l2.100-2.100M16.300 7.700l2.100-2.100"/><circle cx="12" cy="12" r="3.500"/>',
 };
 const icon = (name: string) => {
   const s = h('span', { html: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>` });
@@ -54,9 +63,19 @@ const SKILL_COLORS = ['#2fa84f', '#2d7dd2', '#1c2230', '#c0392b'];
 export interface AppHooks {
   save(): void;
   newGame(kind: 'demo' | 'empty' | 'random'): void;
+  soundOn: () => boolean;
+  setSound: (on: boolean) => void;
 }
 
-type PanelKind = 'none' | 'inspect' | 'guests' | 'finance' | 'menu';
+type PanelKind = 'none' | 'inspect' | 'guests' | 'finance' | 'ops' | 'menu';
+const SKY_ICON: Record<Sky, string> = { clear: '☀', cloudy: '☁', snow: '❄', storm: '🌨' };
+const temp = (t: number) => `${t > 0 ? '+' : ''}${Math.round(t)}°`;
+const STAFF_INFO: Record<StaffRole, [string, string]> = {
+  groomers: ['Groomers', 'Each drives one snowcat through the night.'],
+  mechanics: ['Lift mechanics', 'Fewer breakdowns, and much faster repairs.'],
+  patrol: ['Ski patrol', 'Reach injured guests and sled them down.'],
+  operators: ['Operators', 'Run the lifts, ticket windows, lodges and huts. Each rides out by snowmobile to open up.'],
+};
 
 export class UI {
   private live: (() => void)[] = [];
@@ -70,7 +89,7 @@ export class UI {
   private labelEls = new Map<string, HTMLElement>();
   private slopeKey: HTMLElement | null = null;
   private showLabels = true;
-  private submenu: 'none' | 'lift' | 'building' = 'none';
+  private submenu: 'none' | 'lift' | 'building' | 'terrain' = 'none';
   private acc = 0;
   private lastGoal = -2;
   private lastIssues = '';
@@ -103,7 +122,7 @@ export class UI {
       });
       return h('div.stat', small, b);
     };
-    const today = () => g.ledger.tickets + g.ledger.food + g.ledger.lifts + g.ledger.upkeep + g.ledger.grooming;
+    const today = () => g.ledger.tickets + g.ledger.food + g.ledger.lifts + g.ledger.wages + g.ledger.energy + g.ledger.upkeep + g.ledger.grooming;
     const meter = h('i');
     this.live.push(() => {
       meter.style.width = `${Math.round(g.rating)}%`;
@@ -145,6 +164,11 @@ export class UI {
             return b;
           })(),
           h('div.meter.hide-s', meter))),
+      ),
+      h('div.pill.hide-s', { onclick: () => this.togglePanel('ops'), style: 'cursor:pointer', title: 'Weather, snow and staff' },
+        stat(() => `${SKY_ICON[g.weather.today.sky]} ${SKY_NAMES[g.weather.today.sky]}`, () => temp(g.weather.tempAt(g.hour))),
+        h('div.sep'),
+        stat('Snow base', () => `${Math.round(g.weather.base)} cm`, () => (g.weather.base < THIN_COVER + 10 ? 'neg' : '')),
       ),
       h('div.spacer'),
       h('div.pill.speed', ...speedBtns),
@@ -206,7 +230,24 @@ export class UI {
         const bt = BUILDING_TYPES[k];
         return h(`button.option${t.kind === 'building' && t.buildingType === k ? '.on' : ''}`, { onclick: () => this.pickType('building', k) },
           h('b', bt.name), h('em', $(bt.cost)), h('span', bt.blurb));
-      })));
+      }), h(`button.option${t.kind === 'road' ? '.on' : ''}`, { onclick: () => {
+        if (matchMedia('(max-width: 760px)').matches) this.submenu = 'none';
+        t.setTool('road');
+      } }, h('b', 'Road'), h('em', `${$(ROAD_COST_PER_UNIT * 50)}/100 m`), h('span', 'Branch off the valley road to reach new car parks and base areas.'))));
+    }
+
+    if (this.submenu === 'terrain') {
+      const modes: [string, string, string][] = [
+        ['level', 'Level', 'Pull the ground towards the height where you tap. Makes benches and gentle pitches.'],
+        ['smooth', 'Smooth', 'Round off lumps and gullies.'],
+        ['raise', 'Raise', 'Push the ground up into a mound or ramp.'],
+        ['lower', 'Lower', 'Dig the ground down into a cut or bowl.'],
+      ];
+      this.dock.append(h('div.submenu', ...modes.map(([k, name, blurb]) =>
+        h(`button.option${t.kind === 'terrain' && t.sculptMode === k ? '.on' : ''}`, { onclick: () => {
+          if (matchMedia('(max-width: 760px)').matches) this.submenu = 'none';
+          t.setTool('terrain', k);
+        } }, h('b', name), h('span', blurb)))));
     }
 
     const tool = (name: string, label: string, on: boolean, fn: () => void, cls = '') =>
@@ -221,10 +262,15 @@ export class UI {
         this.submenu = 'none';
         t.setTool('run');
       }),
-      tool('build', 'Build', t.kind === 'building', () => {
+      tool('build', 'Build', t.kind === 'building' || t.kind === 'road', () => {
         this.submenu = 'building';
-        if (t.kind === 'building') this.renderDock();
+        if (t.kind === 'building' || t.kind === 'road') this.renderDock();
         else t.setTool('building', t.buildingType);
+      }),
+      tool('terrain', 'Shape', t.kind === 'terrain', () => {
+        this.submenu = 'terrain';
+        if (t.kind === 'terrain') this.renderDock();
+        else t.setTool('terrain', t.sculptMode);
       }),
       tool('bulldoze', 'Demolish', t.kind === 'bulldoze', () => {
         this.submenu = 'none';
@@ -240,6 +286,7 @@ export class UI {
       h('div.sep.hide-s'),
       tool('guests', 'Guests', this.panel === 'guests', () => this.togglePanel('guests'), '.toggle.hide-s'),
       tool('money', 'Finance', this.panel === 'finance', () => this.togglePanel('finance'), '.toggle.hide-s'),
+      tool('ops', 'Mountain', this.panel === 'ops', () => this.togglePanel('ops'), '.toggle'),
     ));
     void g;
   }
@@ -323,7 +370,7 @@ export class UI {
         const toggle = h('button.btn.light.small', { onclick: () => g.setLiftOpen(l.id, !l.open) }, l.open ? 'Switch off' : 'Switch on');
         const status = h('span');
         this.panelLive.push(() => {
-          status.textContent = `${l.type.name} · ${!l.open ? 'Switched off' : l.accepting ? (l.closingSoon ? 'Last chair soon' : 'Running') : l.running ? 'Clearing the line' : `Closed until ${l.openHour}:00`}`;
+          status.textContent = `${l.type.name} · ${!l.open ? 'Switched off' : l.unstaffed ? (g.crew.working ? 'Waiting for its operator' : 'Operator off duty') : l.broken ? 'Broken down' : l.windHold ? 'On wind hold' : l.accepting ? (l.closingSoon ? 'Last chair soon' : 'Running') : l.running ? 'Clearing the line' : `Closed until ${l.openHour}:00`}`;
         });
         const stepper = (label: string, get: () => number, set: (v: number) => void) => {
           const val = h('b.num');
@@ -332,8 +379,34 @@ export class UI {
             h('button', { title: 'Earlier', onclick: () => set(get() - 1) }, '−'), val,
             h('button', { title: 'Later', onclick: () => set(get() + 1) }, '+'));
         };
+        const comfortBar = h('i'), comfortVal = h('span.num'), comfortText = h('div.hint');
+        this.panelLive.push(() => {
+          const c = g.liftComfort(l);
+          comfortBar.style.width = `${c}%`;
+          comfortBar.className = c > 60 ? '' : c > 35 ? 'mid' : 'low';
+          comfortVal.textContent = String(c);
+          const exposed = l.shelter < 0.5 && c < l.comfort() - 6;
+          comfortText.textContent = exposed ? 'Riders are out in the cold. Bubbles would shelter them.'
+            : c > 75 ? 'A ride guests look forward to.'
+              : c > 45 ? 'A decent ride up.'
+                : l.type.family === 'surface' ? 'Hard work: guests put up with it for a short hop.' : 'A long, bare ride. Upgrades would help.';
+        });
+        const upgrades = LIFT_UPGRADE_ORDER.filter((k) => LIFT_UPGRADES[k].fits(l.type)).map((k) => {
+          const def = LIFT_UPGRADES[k];
+          const btn = h('button.upgrade', { onclick: () => g.setLiftUpgrade(l.id, k) }) as HTMLButtonElement;
+          const tag = h('em');
+          btn.append(h('b', def.name(l.type)), tag, h('span', def.blurb));
+          this.panelLive.push(() => {
+            btn.classList.toggle('on', l.has(k));
+            tag.textContent = l.has(k) ? 'Fitted' : $(def.cost(l));
+          });
+          return btn;
+        });
         body.append(head(nameInput(l.name, (v) => (l.name = v)), status),
           ...issues('lift', l.id),
+          h('div.gauge', h('span', 'Comfort'), h('div.bar', comfortBar), comfortVal),
+          comfortText,
+          ...(upgrades.length ? [h('h3', 'Upgrades'), ...upgrades] : []),
           h('h3', 'Operating hours'),
           stepper('Opens', () => l.openHour, (v) => g.setLiftHours(l.id, v, l.closeHour)),
           stepper('Closes', () => l.closeHour, (v) => g.setLiftHours(l.id, l.openHour, v)),
@@ -351,7 +424,9 @@ export class UI {
             ['Length', () => metres(l.L)],
             ['Vertical rise', () => metres(l.plan.rise)],
             ['Ride time', () => `${Math.round(l.rideTime)} s`],
+            ['Seats per carrier', () => `${l.seats}`],
             ['Capacity', () => `${l.capacityPerHour} guests/hr`],
+            ['Stops for wind', () => (l.type.surface ? 'Never' : l.topAltitude > l.windLimit ? 'In any storm' : 'Rides storms out')],
           ]),
           h('div.rowbtns', toggle,
             h('button.btn.light.small', { onclick: () => this.rig.focusOn((l.a.x + l.b.x) / 2, (l.a.z + l.b.z) / 2, Math.max(260, l.L * 1.5)) }, 'Show'),
@@ -365,26 +440,49 @@ export class UI {
           snowBar.style.width = `${c}%`;
           snowBar.className = c > 60 ? '' : c > 30 ? 'mid' : 'low';
           snowVal.textContent = String(c);
-          snowText.textContent = r.catAt >= 0 ? 'A snowcat is grooming it now.'
-            : r.rough ? `Skied into moguls: it now skis like a ${DIFF_NAMES[r.rating]} run until it is groomed.`
-              : c > 85 ? 'Fresh corduroy. Guests love it.'
-                : c > 45 ? 'Skied in, still pleasant.'
-                  : 'Chopped up and icy. Less skilled guests are not enjoying it.';
+          snowText.textContent = r.closed === 'snow' ? 'Closed: there is not enough snow to ski on.'
+            : r.grooming ? 'A snowcat is grooming it now.'
+              : r.rough ? `Skied into moguls: it skis like a ${DIFF_NAMES[r.rating]} run until it is groomed.`
+                : r.depth < THIN_COVER ? 'Thin cover: rocks are showing and the snow wears fast.'
+                  : c > 85 ? 'Fresh corduroy. Guests love it.'
+                    : c > 45 ? 'Skied in, still pleasant.'
+                      : 'Chopped up and bumpy. Less skilled guests are not enjoying it.';
         });
         const nightly = h('button.btn.light.small', { onclick: () => g.setRunGroom(r.id, !r.groom) });
         const now = h('button.btn.light.small', { onclick: () => g.groomNow(r.id) });
+        const steep = h('div.hint');
         this.panelLive.push(() => {
-          nightly.textContent = r.groom ? `Groomed nightly (${$(r.groomCost)})` : 'Not groomed: turn on';
+          nightly.textContent = r.groom ? 'Groomed every night' : 'Left ungroomed: turn on';
           nightly.classList.toggle('active', r.groom);
-          now.textContent = `Groom now (${$(g.groomNowCost(r))})`;
-          (now as HTMLButtonElement).disabled = r.condition > 97;
+          now.textContent = `Send a snowcat now (${$(g.groomNowCost(r))})`;
+          (now as HTMLButtonElement).disabled = r.condition > 97 || r.grooming || (r.needsWinch && !r.winch);
+          steep.textContent = r.needsWinch && !r.winch ? `With pitches of ${Math.round(r.plan.maxSlope)}° this run is too steep for a snowcat. A winch anchor fixes that; otherwise it stays a bumps run.` : '';
+          steep.style.display = steep.textContent ? '' : 'none';
         });
+        const upgrade = (key: RunUpgrade, name: string, blurb: string, allowed = true) => {
+          const btn = h('button.upgrade', { onclick: () => g.setRunUpgrade(r.id, key, !r[key]) }) as HTMLButtonElement;
+          const tag = h('em');
+          btn.append(h('b', name), tag, h('span', blurb));
+          this.panelLive.push(() => {
+            btn.classList.toggle('on', r[key]);
+            tag.textContent = r[key] ? 'Installed' : allowed ? $(g.runUpgradeCost(r, key)) : 'Not possible here';
+            btn.disabled = !r[key] && !allowed;
+          });
+          return btn;
+        };
         body.append(head(nameInput(r.name, (v) => (r.name = v)), h('span', diffIcon(r.difficulty), ` ${DIFF_NAMES[r.difficulty]} run`)),
           ...issues('run', r.id),
           h('h3', 'Snow'),
-          h('div.gauge', h('span', 'Condition'), h('div.bar', snowBar), snowVal),
+          h('div.gauge', h('span', 'Surface'), h('div.bar', snowBar), snowVal),
           snowText,
+          kv([['Snow depth', () => `${Math.round(r.depth)} cm${r.madeSnow > 1 ? ` (${Math.round(r.madeSnow)} machine-made)` : ''}`]]),
           h('div.rowbtns', nightly, now),
+          steep,
+          h('h3', 'Upgrades'),
+          upgrade('snowmaking', 'Snowmaking', 'Snow guns build up cover on cold nights.'),
+          upgrade('lit', 'Floodlights', 'Stays open after dark for night skiing.'),
+          upgrade('winch', 'Winch anchor', 'Lets snowcats groom the steepest pitches.', r.needsWinch || r.winch),
+          upgrade('park', 'Terrain park', 'Jumps, rails and boxes. Boarders love it.', r.parkable || r.park),
           h('h3', 'The run'),
           kv([
             ['Length', () => metres(r.length)],
@@ -401,8 +499,17 @@ export class UI {
       } else if (sel.kind === 'building') {
         const b = g.buildingById(sel.id);
         if (!b) return;
-        body.append(head(nameInput(b.name, (v) => (b.name = v)), `${b.type.name} · ${b.open ? 'Open' : 'Closed'}`), h('div.hint', b.type.blurb));
-        if (b.type.price > 0) {
+        body.append(head(nameInput(b.name, (v) => (b.name = v)), `${b.type.name} · ${!b.open ? 'Closed' : b.staffed ? 'Open' : 'Waiting for staff'}`), h('div.hint', b.type.blurb));
+        if (b.type.toilet) {
+          const show = (v: number) => (v === 0 ? 'Free' : `$${v.toFixed(2)}`);
+          const val = h('b.num', show(b.price));
+          body.append(h('h3', 'Charge per visit'), h('div.slider',
+            h('input', { type: 'range', min: 0, max: TOILET_MAX, step: 0.5, value: b.price, oninput: (e: Event) => {
+              b.price = +(e.target as HTMLInputElement).value;
+              val.textContent = show(b.price);
+            } }), val),
+            h('div.hint', `Above $${TOILET_FAIR}.00 most guests would rather hold it, until they really cannot.`));
+        } else if (b.type.price > 0) {
           const val = h('b.num', $(b.price));
           body.append(h('h3', 'Price per visit'), h('div.slider',
             h('input', { type: 'range', min: 2, max: b.type.price * 3, step: 1, value: b.price, oninput: (e: Event) => {
@@ -411,7 +518,12 @@ export class UI {
             } }), val),
             h('div.hint', `Guests grumble above ${$(b.type.price * 1.6)}.`));
         }
-        body.append(h('h3', 'Today'), kv([
+        body.append(...issues('building', b.id), h('h3', 'Today'), kv(b.type.parking ? [
+          ['Room for', () => `${b.type.parking} guests`],
+          ['Cars parked', () => `${Math.min(18, Math.ceil(g.skiers.pool.reduce((n, s) => n + (s.alive && s.homeLot === b.id ? 1 : 0), 0) / 5))} / 18`],
+          ['Road', () => (g.nearRoad(b.x, b.z) ? 'Connected' : 'None: nobody can reach it')],
+          ['Upkeep', () => `${$(b.type.upkeep)}/hr`],
+        ] : [
           ['Guests inside', () => `${b.occupants} / ${b.type.capacity}`],
           ['Visits', () => `${b.visitsToday}`],
           ['Income', () => $(b.incomeToday)],
@@ -457,7 +569,7 @@ export class UI {
         this.panelLive.push(() => (follow.textContent = this.rig.follow === sk ? 'Stop following' : 'Follow'));
         body.append(head(h('h2', h('span.dot', { style: `background:#${sk.jacket.toString(16).padStart(6, '0')};width:14px;height:14px` }), sk.name),
           `${SKILL_NAMES[sk.skill]} ${sk.boarder ? 'snowboarder' : 'skier'}`), doing,
-          h('h3', 'Mood'), gauge('Happy', () => sk.happiness), gauge('Hunger', () => sk.hunger, true), gauge('Energy', () => sk.energy),
+          h('h3', 'Mood'), gauge('Happy', () => sk.happiness), gauge('Hunger', () => sk.hunger, true), gauge('Toilet', () => sk.bladder, true), gauge('Energy', () => sk.energy),
           kv([['Runs skied', () => `${sk.runCount}`], ['Lift rides', () => `${sk.rideCount}`], ['Spent', () => $(sk.spent)]]),
           h('h3', 'Thoughts'), list, h('div.rowbtns', follow));
       }
@@ -523,12 +635,85 @@ export class UI {
           ['Food and drink', () => $(g.ledger.food)],
           ['Goal rewards', () => $(g.ledger.rewards)],
           ['Running the lifts', () => $(g.ledger.lifts)],
+          ['Staff wages', () => $(g.ledger.wages)],
+          ['Power and snowmaking', () => $(g.ledger.energy)],
           ['Grooming', () => $(g.ledger.grooming)],
           ['Building upkeep', () => $(g.ledger.upkeep)],
           ['Construction', () => $(g.ledger.construction)],
           ['Cash', () => $(g.money)],
         ]),
         h('h3', 'Previous days'), days);
+    } else if (this.panel === 'ops') {
+      const now = h('div.sub');
+      const days = h('div.forecast');
+      let shownDay = -1;
+      const dayCard = (label: string, w: DayWeather) => h('div',
+        h('small', label), h('b', SKY_ICON[w.sky]), h('span', temp(w.temp)), h('em', w.overnight ? `+${w.overnight} cm` : SKY_NAMES[w.sky]));
+      this.panelLive.push(() => {
+        const w = g.weather;
+        now.textContent = `${SKY_NAMES[w.today.sky]}, ${temp(w.tempAt(g.hour))}C. ${w.rate(g.hour) > 0 ? 'Snow is falling. ' : ''}${w.storming(g.hour) ? 'Exposed lifts are on wind hold. ' : ''}${w.fresh >= 8 ? `${Math.round(w.fresh)} cm of fresh powder.` : ''}`;
+        if (shownDay !== w.dayIndex) {
+          shownDay = w.dayIndex;
+          days.innerHTML = '';
+          days.append(dayCard('Today', w.today), ...w.forecast.map((d, i) => dayCard(i === 0 ? 'Tomorrow' : `In ${i + 1} days`, d)));
+        }
+      });
+      const staffRow = (role: StaffRole) => {
+        const val = h('b.num');
+        this.panelLive.push(() => (val.textContent = String(g.staff[role])));
+        return h('div.staff', h('div', h('b', STAFF_INFO[role][0]), h('span', `${STAFF_INFO[role][1]} ${$(WAGES[role])}/day each.`)),
+          h('div.stepper.tight',
+            h('button', { title: 'Let one go', onclick: () => g.setStaff(role, g.staff[role] - 1) }, '−'), val,
+            h('button', { title: 'Hire one', onclick: () => g.setStaff(role, Math.min(role === 'operators' ? g.crew.beds : STAFF_MAX, g.staff[role] + 1)) }, '+')));
+      };
+      const groomNote = h('div.hint'), patrolNote = h('div.hint'), snowNote = h('div.hint');
+      this.panelLive.push(() => {
+        const load = g.groomingLoad();
+        const pct = load.available > 0 ? Math.round((load.needed / load.available) * 100) : load.needed > 0 ? 999 : 0;
+        groomNote.textContent = !g.staff.groomers ? 'Nobody to drive the snowcats: runs will turn to moguls.'
+          : `Tonight's grooming list needs about ${Math.min(pct, 999)}% of the night.${pct > 100 ? ' Not everything will get done: hire another groomer or groom fewer runs.' : ''}${load.tooSteep ? ` ${load.tooSteep} steep run${load.tooSteep > 1 ? 's need' : ' needs'} a winch anchor.` : ''}`;
+        patrolNote.textContent = `Today: ${g.patrol.rescuedToday} rescued, ${g.patrol.abandonedToday} left without help.`;
+        const guns = g.runs.filter((r) => r.snowmaking).length;
+        const thin = g.runs.filter((r) => r.depth < THIN_COVER).length;
+        snowNote.textContent = `Natural base ${Math.round(g.weather.base)} cm (lower runs hold less). ${thin ? `${thin} run${thin > 1 ? 's have' : ' has'} thin cover. ` : ''}${guns ? `Snow guns on ${guns} run${guns > 1 ? 's' : ''}${g.snowmakingOn ? ', running now.' : ', waiting for a cold night.'}` : 'No runs have snowmaking yet.'}`;
+      });
+      const busVal = h('b.num'), trafficNote = h('div.hint'), ticketNote = h('div.hint'), crewNote = h('div.hint');
+      this.panelLive.push(() => {
+        busVal.textContent = String(g.buses);
+        const t = g.traffic, delay = Math.round(t.delayAvg);
+        const moving = t.vehicles.length;
+        trafficNote.textContent = delay > 14 ? `The road is jammed: arrivals are losing about ${delay} s each. Spread car parks over more roads, or add buses.`
+          : delay > 5 ? `Traffic is slow (${delay} s lost per arrival). ${moving} vehicles on the road.`
+            : moving ? `Traffic is flowing. ${moving} vehicle${moving === 1 ? '' : 's'} on the road.` : 'The roads are quiet.';
+        const desks = g.tickets.desks, open = desks.filter((d) => d.staffed).length;
+        ticketNote.textContent = `${open} of ${desks.length} ticket office${desks.length === 1 ? '' : 's'} open, ${g.tickets.queued} in the queue${g.tickets.waitAvg > 12 ? `, waiting about ${Math.round(g.tickets.waitAvg)} s. Build a ticket kiosk where guests arrive.` : '.'}`;
+        const posts = g.crew.posts().length, out = g.crew.sleds.filter((s) => s.state === 'out').length;
+        crewNote.textContent = `${posts} post${posts === 1 ? '' : 's'} to open each morning, housing for ${g.crew.beds}.${g.staff.operators < posts ? ` ${posts - g.staff.operators} will stay shut: hire more.` : ''}${out ? ` ${out} riding out now.` : ''}${g.staff.operators >= g.crew.beds && g.staff.operators < posts ? ' Build a staff base for more beds.' : ''}`;
+      });
+      const arriveNote = h('div.hint');
+      this.panelLive.push(() => {
+        const spare = Math.min(g.arrivalCapacity, MAX_GUESTS) - g.guestDemand;
+        arriveNote.textContent = spare < 0 ? `${-spare} more guests would come if they could park. Build a car park beside a road.`
+          : g.arrivalCapacity >= MAX_GUESTS ? 'The valley road cannot bring any more guests than this.'
+            : 'There is room for everyone who wants to come.';
+      });
+      body.append(head('Mountain', now),
+        h('h3', 'Forecast'), days, snowNote,
+        h('h3', 'Getting here'),
+        kv([
+          ['By bus', () => `${g.buses * GUESTS_PER_BUS} guests`],
+          ['By car', () => `${g.carParks.length} car park${g.carParks.length === 1 ? '' : 's'} · ${g.carParks.length * 90} guests`],
+          ['Room for', () => `${Math.min(g.arrivalCapacity, MAX_GUESTS)} guests`],
+          ['Would like to come', () => `${g.guestDemand} guests`],
+        ]),
+        arriveNote,
+        h('div.staff', h('div', h('b', 'Shuttle buses'), h('span', `Each brings ${GUESTS_PER_BUS} guests a day and keeps their cars off the road. ${$(BUS_COST_PER_DAY)}/day each.`)),
+          h('div.stepper.tight',
+            h('button', { title: 'One fewer', onclick: () => g.setBuses(g.buses - 1) }, '−'), busVal,
+            h('button', { title: 'One more', onclick: () => g.setBuses(g.buses + 1) }, '+'))),
+        trafficNote,
+        h('h3', 'Tickets'), ticketNote,
+        h('h3', 'Staff'), staffRow('operators'), crewNote, staffRow('groomers'), groomNote, staffRow('mechanics'), staffRow('patrol'), patrolNote);
     } else if (this.panel === 'menu') {
       body.classList.add('menu');
       body.append(head('Menu'),
@@ -539,12 +724,19 @@ export class UI {
         h('button.btn.light.wide', { onclick: () => this.hooks.newGame('demo') }, 'Load the demo resort'),
         h('button.btn.light.wide', { onclick: () => this.hooks.newGame('empty') }, 'New empty mountain'),
         h('button.btn.light.wide', { onclick: () => this.hooks.newGame('random') }, 'New random mountain'),
-        h('h3', 'Display'),
+        h('h3', 'Display and sound'),
         (() => {
           const b = h('button.btn.light.wide', { onclick: () => {
             this.world.blur = !this.world.blur;
             b.textContent = `Miniature blur: ${this.world.blur ? 'on' : 'off'}`;
           } }, `Miniature blur: ${this.world.blur ? 'on' : 'off'}`);
+          return b;
+        })(),
+        (() => {
+          const b = h('button.btn.light.wide', { onclick: () => {
+            this.hooks.setSound(!this.hooks.soundOn());
+            b.textContent = `Sound: ${this.hooks.soundOn() ? 'on' : 'off'}`;
+          } }, `Sound: ${this.hooks.soundOn() ? 'on' : 'off'}`);
           return b;
         })(),
         h('h3', 'Controls'),
@@ -654,14 +846,14 @@ export class UI {
         if (l) {
           const s = l.plan.supports[l.plan.supports.length - 1];
           p = w.project(s.x, s.top + 9, s.z, W, H);
-          this.chip(el, l.queue.length > 5 ? `${l.queue.length} waiting` : !l.open ? 'off' : !l.accepting && g.isOpen ? 'closed' : '', l.queue.length > 5);
+          this.chip(el, l.unstaffed && g.isOpen ? 'no operator' : l.broken ? 'broken down' : l.windHold ? 'wind hold' : l.queue.length > 5 ? `${l.queue.length} waiting` : !l.open ? 'off' : !l.accepting && g.isOpen ? 'closed' : '', l.broken || l.windHold || l.queue.length > 5 || (l.unstaffed && g.isOpen));
         }
       } else if (kind === 'run') {
         const r = g.runById(id);
         if (r) {
           const i = Math.floor(r.plan.n * 0.45);
           p = w.project(r.plan.x[i], r.plan.y[i] + 5, r.plan.z[i], W, H);
-          this.chip(el, r.rough ? 'needs grooming' : '', true);
+          this.chip(el, r.closed === 'snow' ? 'closed: no snow' : r.rough ? 'needs grooming' : r.depth < THIN_COVER ? 'thin cover' : '', true);
         }
         hide = far;
       } else {

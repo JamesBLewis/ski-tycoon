@@ -16,6 +16,8 @@ export interface GEdge {
   cost: number;
   /** Run difficulty for ski edges, -1 otherwise. */
   diff: number;
+  /** An unlit run after dark: fine for getting home, not for another lap. */
+  dark: boolean;
 }
 
 export interface GNode {
@@ -30,7 +32,14 @@ export interface GNode {
   out: GEdge[];
   /** Ids of buildings a guest can walk to from here. */
   amenities: number[];
+  /** For a base node that is a car park: its building id. -1 for the village itself. */
+  lotId: number;
 }
+
+/** How far from a car park guests will walk to a lift, or ski in to reach their car. */
+export const LOT_RADIUS = 75;
+/** Car parks this close to the village (or each other) are joined by a footpath. */
+const LOT_WALK = 190;
 
 const TOLS = 4;
 
@@ -42,38 +51,60 @@ const TOLS = 4;
 export class ResortGraph {
   nodes: GNode[] = [];
   village!: GNode;
+  /** Everywhere a guest's day can start and end: the village and each car park. */
+  bases: GNode[] = [];
   /** home[tol][node] = seconds to reach the village using runs of difficulty <= tol. */
   home: Float32Array[] = [];
   /** Like `home`, but without any lift that is about to close: "can I still get home later?" */
   homeSafe: Float32Array[] = [];
   /** food[tol][node] = seconds to reach a node with an open food building nearby. */
   food: Float32Array[] = [];
+  /** loo[tol][node] = seconds to reach a node with open toilets nearby. */
+  loo: Float32Array[] = [];
   private liftBase = new Map<number, GNode>();
   private liftTop = new Map<number, GNode>();
   private runNodes = new Map<number, GNode[]>();
   /** Per lift and skill: how much the terrain reachable from the top suits that skill (0..1). */
   liftAppeal = new Map<number, number[]>();
 
-  build(lifts: Lift[], runs: Run[], buildings: Building[]) {
+  build(lifts: Lift[], allRuns: Run[], buildings: Building[]) {
+    // Runs shut for lack of snow are simply not part of the network. Unlit runs after dark stay
+    // in it, flagged, so that guests can still ski home down them.
+    const runs = allRuns.filter((r) => r.closed !== 'snow');
     this.nodes = [];
     this.liftBase.clear();
     this.liftTop.clear();
     this.runNodes.clear();
     const add = (kind: NodeKind, x: number, z: number, liftId = -1, runId = -1, s = 0): GNode => {
-      const n: GNode = { id: this.nodes.length, kind, x, z, liftId, runId, s, out: [], amenities: [] };
+      const n: GNode = { id: this.nodes.length, kind, x, z, liftId, runId, s, out: [], amenities: [], lotId: -1 };
       this.nodes.push(n);
       return n;
     };
     const link = (a: GNode, b: GNode, kind: EdgeKind, cost: number, liftId = -1, runId = -1, diff = -1) => {
       if (a === b) return;
       for (const e of a.out) if (e.to === b.id && e.kind === kind) return;
-      a.out.push({ from: a.id, to: b.id, kind, liftId, runId, cost, diff });
+      a.out.push({ from: a.id, to: b.id, kind, liftId, runId, cost, diff, dark: false });
     };
     const dist = (ax: number, az: number, bx: number, bz: number) => Math.hypot(ax - bx, az - bz);
     const walkCost = (a: GNode, b: GNode) => dist(a.x, a.z, b.x, b.z) / 5 + 2;
-    const inVillage = (x: number, z: number) => dist(x, z, VILLAGE.x, VILLAGE.z) < VILLAGE_RADIUS;
 
     this.village = add('village', VILLAGE.x, VILLAGE.z);
+    this.bases = [this.village];
+    for (const b of buildings) {
+      if (!b.type.parking || !b.open) continue;
+      const lot = add('village', b.x, b.z);
+      lot.lotId = b.id;
+      for (const o of this.bases) {
+        if (dist(o.x, o.z, lot.x, lot.z) < LOT_WALK) {
+          link(o, lot, 'walk', walkCost(o, lot));
+          link(lot, o, 'walk', walkCost(lot, o));
+        }
+      }
+      this.bases.push(lot);
+    }
+    const inVillage = (x: number, z: number) => dist(x, z, VILLAGE.x, VILLAGE.z) < VILLAGE_RADIUS;
+    const reachOf = (v: GNode) => (v.lotId < 0 ? VILLAGE_RADIUS : LOT_RADIUS);
+    const basesNear = (x: number, z: number) => this.bases.filter((v) => dist(x, z, v.x, v.z) < reachOf(v));
 
     for (const l of lifts) {
       const base = add('liftBase', l.a.x, l.a.z, l.id);
@@ -132,6 +163,7 @@ export class ResortGraph {
       }
       for (let i = 0; i < list.length - 1; i++) {
         link(list[i], list[i + 1], 'ski', (list[i + 1].s - list[i].s) / 14 + 1, -1, r.id, r.rating);
+        if (r.closed === 'dark') list[i].out[list[i].out.length - 1].dark = true;
       }
       this.runNodes.set(r.id, list);
     }
@@ -166,8 +198,10 @@ export class ResortGraph {
         const ob = this.liftBase.get(o.id)!;
         if (dist(top.x, top.z, ob.x, ob.z) < R) link(top, ob, 'walk', walkCost(top, ob));
       }
-      if (inVillage(base.x, base.z)) link(this.village, base, 'walk', walkCost(this.village, base));
-      if (inVillage(top.x, top.z)) link(top, this.village, 'walk', walkCost(top, this.village));
+      for (const v of basesNear(base.x, base.z)) link(v, base, 'walk', walkCost(v, base));
+      // From a car park, guests cut straight across to any lift within a reasonable walk.
+      for (const v of this.bases) if (v.lotId >= 0 && dist(base.x, base.z, v.x, v.z) < LOT_WALK) link(v, base, 'walk', walkCost(v, base));
+      for (const v of basesNear(top.x, top.z)) link(top, v, 'walk', walkCost(top, v));
     }
 
     for (const r of runs) {
@@ -183,11 +217,14 @@ export class ResortGraph {
         if (mg.d < R && mg.node.s < o.length - 12) link(end, mg.node, 'walk', walkCost(end, mg.node));
       }
       for (const n of list) {
-        if (!inVillage(n.x, n.z)) continue;
-        link(n, this.village, 'walk', walkCost(n, this.village));
-        for (const l of lifts) {
-          const base = this.liftBase.get(l.id)!;
-          if (inVillage(base.x, base.z)) link(n, base, 'walk', walkCost(n, base));
+        // Off the snow at the bottom, drivers head straight back to their car park.
+        if (inVillage(n.x, n.z)) for (const v of this.bases) if (v.lotId >= 0 && dist(n.x, n.z, v.x, v.z) < LOT_WALK) link(n, v, 'walk', walkCost(n, v));
+        for (const v of basesNear(n.x, n.z)) {
+          link(n, v, 'walk', walkCost(n, v));
+          for (const l of lifts) {
+            const base = this.liftBase.get(l.id)!;
+            if (dist(base.x, base.z, v.x, v.z) < reachOf(v)) link(n, base, 'walk', walkCost(n, base));
+          }
         }
       }
     }
@@ -201,32 +238,37 @@ export class ResortGraph {
 
     for (const n of this.nodes) {
       for (const b of buildings) {
-        if (b.open && dist(n.x, n.z, b.x, b.z) < AMENITY_RADIUS) n.amenities.push(b.id);
+        if (b.serving && b.type.visit && dist(n.x, n.z, b.x, b.z) < AMENITY_RADIUS) n.amenities.push(b.id);
       }
     }
 
-    this.computeFields(buildings, new Set(lifts.filter((l) => l.closingSoon).map((l) => l.id)));
+    this.computeFields(buildings, new Set(lifts.filter((l) => l.closingSoon).map((l) => l.id)), new Set(runs.filter((r) => r.closingSoon || r.closed === 'dark').map((r) => r.id)));
     this.computeAppeal(lifts);
   }
 
-  private computeFields(buildings: Building[], closingSoon: Set<number>) {
+  private computeFields(buildings: Building[], closingSoon: Set<number>, closingRuns: Set<number>) {
     const N = this.nodes.length;
     const rev: GEdge[][] = Array.from({ length: N }, () => []);
     for (const n of this.nodes) for (const e of n.out) rev[e.to].push(e);
-    const foodIds = new Set(buildings.filter((b) => b.open && b.type.food).map((b) => b.id));
+    const foodIds = new Set(buildings.filter((b) => b.serving && b.type.food).map((b) => b.id));
+    const looIds = new Set(buildings.filter((b) => b.serving && b.type.toilet).map((b) => b.id));
     const none = new Set<number>();
     this.home = [];
     this.homeSafe = [];
     this.food = [];
+    this.loo = [];
     for (let tol = 0; tol < TOLS; tol++) {
-      this.home.push(this.dijkstra(rev, [this.village.id], tol, none));
-      this.homeSafe.push(closingSoon.size ? this.dijkstra(rev, [this.village.id], tol, closingSoon) : this.home[tol]);
+      const homes = this.bases.map((v) => v.id);
+      this.home.push(this.dijkstra(rev, homes, tol, none, none));
+      this.homeSafe.push(closingSoon.size || closingRuns.size ? this.dijkstra(rev, homes, tol, closingSoon, closingRuns) : this.home[tol]);
       const sources = this.nodes.filter((n) => n.amenities.some((id) => foodIds.has(id))).map((n) => n.id);
-      this.food.push(this.dijkstra(rev, sources, tol, none));
+      this.food.push(this.dijkstra(rev, sources, tol, none, none));
+      const loos = this.nodes.filter((n) => n.amenities.some((id) => looIds.has(id))).map((n) => n.id);
+      this.loo.push(this.dijkstra(rev, loos, tol, none, none));
     }
   }
 
-  private dijkstra(rev: GEdge[][], sources: number[], tol: number, skipLifts: Set<number>): Float32Array {
+  private dijkstra(rev: GEdge[][], sources: number[], tol: number, skipLifts: Set<number>, skipRuns: Set<number>): Float32Array {
     const N = this.nodes.length;
     const d = new Float32Array(N).fill(Infinity);
     const done = new Uint8Array(N);
@@ -242,7 +284,7 @@ export class ResortGraph {
       if (u < 0) break;
       done[u] = 1;
       for (const e of rev[u]) {
-        if (e.diff > tol || (e.kind === 'lift' && skipLifts.has(e.liftId))) continue;
+        if (e.diff > tol || (e.kind === 'lift' && skipLifts.has(e.liftId)) || (e.kind === 'ski' && skipRuns.has(e.runId))) continue;
         const nd = d[u] + e.cost;
         if (nd < d[e.from]) d[e.from] = nd;
       }
@@ -271,6 +313,11 @@ export class ResortGraph {
       visit(top, 0);
       this.liftAppeal.set(l.id, best);
     }
+  }
+
+  /** The base node for a car park, or the village for -1 (or a car park that has gone). */
+  baseFor(lotId: number): GNode {
+    return this.bases.find((v) => v.lotId === lotId) ?? this.village;
   }
 
   baseOf(liftId: number): GNode | undefined { return this.liftBase.get(liftId); }

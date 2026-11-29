@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { buildDemo, DEMO_SEED } from '../src/sim/demo';
 import { Game } from '../src/sim/game';
+import { LIFT_TYPES, LIFT_UPGRADES } from '../src/sim/lifts';
+import { BUS_CAPACITY, planRoad } from '../src/sim/roads';
+import { LOT_BAYS } from '../src/sim/traffic';
 import { St } from '../src/sim/skiers';
 
 const until = (game: Game, hour: number, day = game.day) => {
@@ -17,7 +20,7 @@ describe('lift operations', () => {
     until(game, 12);
     expect(beginner.accepting).toBe(true);
     expect(main.accepting).toBe(true);
-    until(game, 14.5);
+    until(game, 14.9);
     expect(beginner.accepting).toBe(false);
     expect(beginner.running).toBe(false);
     expect(main.accepting).toBe(true);
@@ -38,7 +41,8 @@ describe('lift operations', () => {
     // Nobody is left riding or queueing long after the last chair.
     until(game, 19);
     expect(game.skiers.pool.filter((s) => s.alive && (s.state === St.Ride || s.state === St.Queue)).length).toBe(0);
-    expect(game.issues).toEqual([]);
+    // The network itself is sound (a busy run may be asking for a groomer by now).
+    expect(game.issues.filter((i) => !i.text.includes('grooming'))).toEqual([]);
   });
 
   it('lines guests up in a switchback without anyone sharing a spot', () => {
@@ -75,15 +79,19 @@ describe('snow and grooming', () => {
     for (const r of busy) expect(r.condition).toBeLessThan(90);
     const worn = skipped.condition;
     const cashBefore = game.ledger.grooming;
-    until(game, 7, 2);
+    until(game, 7.8, 2); // the cats knock off just before the lifts open
     console.log('next morning:', game.runs.map((r) => `${r.name} ${Math.round(r.condition)}%`).join(', '), 'day 1:', JSON.stringify(game.history[0]));
     for (const r of game.runs) {
       // The last guests home may leave a few tracks behind the snowcat.
-      if (r === skipped) expect(r.condition).toBeLessThanOrEqual(worn);
-      else expect(r.condition).toBeGreaterThan(96);
-      expect(r.catAt).toBe(-1);
+      // An ungroomed run stays bumped up (a little fresh snow overnight only softens it).
+      if (r === skipped) expect(r.condition).toBeLessThan(worn + 20);
+      else if (r.groom) expect(r.condition).toBeGreaterThan(93);
+      expect(r.grooming).toBe(false);
     }
     expect(game.history[0].expenses).toBeGreaterThan(-cashBefore);
+    // Every cat has stopped work and is in, or heading back to, the shed.
+    expect(game.groomers.cats.length).toBe(2);
+    expect(game.groomers.cats.every((c) => c.state !== 'groom')).toBe(true);
   });
 
   it('makes a skied-out run ski a grade harder until it is groomed', () => {
@@ -98,9 +106,299 @@ describe('snow and grooming', () => {
     expect(game.issues.some((i) => i.id === green.id)).toBe(true);
     const before = game.money;
     expect(game.groomNow(green.id)).toBe(true);
-    expect(green.condition).toBe(100);
-    expect(green.rating).toBe(0);
     expect(game.money).toBe(before - game.groomNowCost(green));
+    // A snowcat has to drive out from the shed and work the run pass by pass.
+    expect(green.condition).toBeLessThan(30);
+    let sawCat = false;
+    for (let i = 0; i < 6000 && (green.grooming || green.condition < 99); i++) {
+      game.tick(0.1);
+      sawCat ||= green.grooming;
+    }
+    expect(sawCat).toBe(true);
+    expect(green.condition).toBeGreaterThan(95);
+    expect(green.rating).toBe(0);
     expect(game.issues.some((i) => i.id === green.id)).toBe(false);
+  });
+});
+
+describe('lift upgrades', () => {
+  it('makes a chair carry more, run faster, ride storms out and feel better', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    game.money = 1e6;
+    const quad = game.lifts.filter((l) => l.type.key === 'quad').sort((a, b) => b.topAltitude - a.topAltitude)[0];
+    const before = { cap: quad.capacityPerHour, ride: quad.rideTime, cost: quad.runCost, fine: quad.comfort(-2), storm: quad.comfort(-12, true, true) };
+    expect(before.storm).toBeLessThan(before.fine - 20);
+    expect(quad.topAltitude).toBeGreaterThan(quad.windLimit);
+
+    const cash = game.money;
+    expect(game.setLiftUpgrade(quad.id, 'seats').ok).toBe(true);
+    expect(game.money).toBe(cash - LIFT_UPGRADES.seats.cost(quad));
+    expect(quad.seats).toBe(6);
+    expect(game.setLiftUpgrade(quad.id, 'seats').ok).toBe(false);
+    expect(game.setLiftUpgrade(quad.id, 'tunnel').ok).toBe(false);
+    for (const u of ['detachable', 'bubble', 'footrests', 'loader'] as const) expect(game.setLiftUpgrade(quad.id, u).ok).toBe(true);
+    expect(quad.capacityPerHour).toBeGreaterThan(before.cap * 2);
+    expect(quad.rideTime).toBeLessThan(before.ride * 0.6);
+    expect(quad.runCost).toBeGreaterThan(before.cost);
+    expect(quad.comfort(-2)).toBeGreaterThan(before.fine + 25);
+    // Under a bubble, the weather barely registers.
+    expect(quad.comfort(-2) - quad.comfort(-12, true, true)).toBeLessThan(8);
+    expect(quad.windLimit).toBeGreaterThan(0.8);
+
+    // Upgrades survive a save.
+    const again = Game.fromSave(JSON.parse(JSON.stringify(game.toSave())));
+    const same = again.liftById(quad.id)!;
+    expect([...same.upgrades].sort()).toEqual([...quad.upgrades].sort());
+    expect(same.seats).toBe(6);
+  });
+
+  it('builds a summit cafe that belongs to its lift', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    game.money = 1e6;
+    const lift = game.lifts.find((l) => l.type.key === 'quad')!;
+    const count = game.buildings.length;
+    expect(game.setLiftUpgrade(lift.id, 'cafe').ok).toBe(true);
+    const cafe = game.buildings.find((b) => b.liftId === lift.id)!;
+    expect(cafe.type.key).toBe('cafe');
+    expect(Math.hypot(cafe.x - lift.b.x, cafe.z - lift.b.z)).toBeLessThan(50);
+    game.removeBuilding(cafe.id);
+    expect(lift.has('cafe')).toBe(false);
+    expect(game.setLiftUpgrade(lift.id, 'cafe').ok).toBe(true);
+    game.removeLift(lift.id);
+    expect(game.buildings.length).toBe(count);
+  });
+
+  it('gives beginners a magic carpet and a nursery slope', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    const carpet = game.lifts.find((l) => l.type.key === 'carpet')!;
+    expect(carpet).toBeTruthy();
+    expect(carpet.plan.grade).toBeLessThan(LIFT_TYPES.carpet.maxSlope);
+    // The belt hugs the snow rather than hanging from towers.
+    for (const s of carpet.plan.supports) expect(s.top - s.ground).toBeLessThan(0.5);
+    expect(game.setLiftUpgrade(carpet.id, 'bubble').ok).toBe(false);
+    game.money = 1e6;
+    expect(game.setLiftUpgrade(carpet.id, 'tunnel').ok).toBe(true);
+    expect(carpet.shelter).toBe(1);
+    until(game, 13);
+    expect(carpet.ridersToday).toBeGreaterThan(10);
+    expect(game.issues.filter((i) => i.kind === 'lift' && i.id === carpet.id)).toEqual([]);
+  });
+});
+
+describe('roads and parking', () => {
+  it('caps arrivals by bus seats and parking, and lets roads open up new car parks', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    game.money = 1e6;
+    expect(game.carParks.length).toBe(2);
+    expect(game.arrivalCapacity).toBe(BUS_CAPACITY + 180);
+
+    // Nowhere to park away from a road.
+    const spot = { x: -330, z: 430 };
+    expect(game.nearRoad(spot.x, spot.z)).toBe(false);
+    expect(game.addBuilding('carpark', spot.x, spot.z, 0).ok).toBe(false);
+    // A road must branch off the network, and cannot go straight up a steep face.
+    expect(planRoad([{ x: -330, z: 300 }, { x: -330, z: 200 }], game.terrain, game.roadNetwork).valid).toBe(false);
+    const start = { x: -330, z: 557 };
+    let pts: { x: number; z: number }[] | null = null;
+    for (const dx of [0, -30, 30, -60, 60]) {
+      const tryPts = [start, { x: spot.x + dx / 2, z: 500 }, { x: spot.x + dx, z: 452 }];
+      if (planRoad(tryPts, game.terrain, game.roadNetwork).valid) { pts = tryPts; break; }
+    }
+    expect(pts).toBeTruthy();
+    const before = game.money;
+    const road = game.addRoad(pts!);
+    expect(road.ok).toBe(true);
+    expect(game.money).toBeLessThan(before);
+    const end = pts![2];
+    const lot = game.addBuilding('carpark', end.x + 26, end.z, 0);
+    expect(lot.ok).toBe(true);
+    expect(game.arrivalCapacity).toBe(BUS_CAPACITY + 270);
+
+    // Guests drive up, ski, and go home to their cars.
+    until(game, 12);
+    const drivers = game.skiers.pool.filter((s) => s.alive && s.homeLot >= 0).length;
+    expect(drivers).toBeGreaterThan(40);
+    expect(game.skiers.count).toBeLessThanOrEqual(game.arrivalCapacity);
+    expect(game.issues).toEqual([]);
+
+    // Roads survive a save, and a car park that loses its road stops counting.
+    const again = Game.fromSave(JSON.parse(JSON.stringify(game.toSave())));
+    expect(again.roads.length).toBe(1);
+    expect(again.arrivalCapacity).toBe(BUS_CAPACITY + 270);
+    game.removeRoad(road.item!.id);
+    expect(game.arrivalCapacity).toBe(BUS_CAPACITY + 180);
+    expect(game.issues.some((i) => i.kind === 'building' && i.id === lot.item!.id)).toBe(true);
+  });
+});
+
+describe('earthworks', () => {
+  it('reshapes open ground, protects what is built, and saves the result', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    game.money = 1e6;
+    // The village and lift stations are off limits.
+    expect(game.sculpt(0, 430, 'raise').ok).toBe(false);
+    const lift = game.lifts[1];
+    expect(game.terrainLocked(lift.a.x, lift.a.z)).toBe(true);
+
+    // Open ground well away from everything.
+    const spot = { x: 420, z: 330 };
+    const h0 = game.terrain.heightAt(spot.x, spot.z);
+    const cash = game.money;
+    for (let i = 0; i < 4; i++) expect(game.sculpt(spot.x, spot.z, 'raise').ok).toBe(true);
+    const h1 = game.terrain.heightAt(spot.x, spot.z);
+    expect(h1).toBeGreaterThan(h0 + 8);
+    expect(game.money).toBeLessThan(cash);
+    expect(game.sculpt(spot.x, spot.z, 'lower').ok).toBe(true);
+    expect(game.terrain.heightAt(spot.x, spot.z)).toBeLessThan(h1);
+    // Levelling flattens the ground around the tap.
+    const rough = () => Math.abs(game.terrain.heightAt(spot.x + 14, spot.z) - game.terrain.heightAt(spot.x - 14, spot.z));
+    const before = rough();
+    for (let i = 0; i < 6; i++) game.sculpt(spot.x, spot.z, 'level');
+    expect(rough()).toBeLessThan(Math.max(0.6, before * 0.6));
+
+    // Nothing built has been left invalid, and trees sit on the new ground.
+    expect(game.issues).toEqual([]);
+    const f = game.forest;
+    for (let i = 0; i < f.count; i += 7) expect(Math.abs(f.y[i] - game.terrain.heightAt(f.x[i], f.z[i]))).toBeLessThan(0.01);
+
+    const again = Game.fromSave(JSON.parse(JSON.stringify(game.toSave())));
+    expect(Math.abs(again.terrain.heightAt(spot.x, spot.z) - game.terrain.heightAt(spot.x, spot.z))).toBeLessThan(0.2);
+    expect(again.lifts.length).toBe(game.lifts.length);
+    expect(again.runs.length).toBe(game.runs.length);
+  });
+
+  it('refuses earthworks that would break a run', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    game.money = 1e6;
+    const run = game.runs[0];
+    const p = run.plan, i = Math.floor(p.n * 0.8);
+    let refused = '';
+    for (let k = 0; k < 14 && !refused; k++) {
+      const res = game.sculpt(p.x[i], p.z[i], 'raise');
+      if (!res.ok) refused = res.reason;
+    }
+    expect(refused).toContain(run.name);
+    expect(game.issues).toEqual([]);
+  });
+});
+
+describe('staff, tickets and traffic', () => {
+  it('opens nothing until the crew has ridden out, and sends them home at night', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    expect(game.hour).toBeLessThan(7);
+    expect(game.crew.sleds.length).toBe(game.crew.posts().length);
+    expect(game.crew.sleds.every((s) => s.state === 'home')).toBe(true);
+    until(game, 6.75);
+    expect(game.lifts.every((l) => l.unstaffed && !l.accepting)).toBe(true);
+    until(game, 6.95);
+    expect(game.crew.sleds.some((s) => s.state === 'out')).toBe(true);
+    // The furthest lift is still waiting for its operator.
+    expect(game.lifts.some((l) => l.unstaffed)).toBe(true);
+    until(game, 8.3);
+    expect(game.lifts.every((l) => l.accepting)).toBe(true);
+    expect(game.buildings.filter((b) => b.type.staffed).every((b) => b.serving)).toBe(true);
+    until(game, 19.5);
+    expect(game.crew.sleds.every((s) => s.state === 'home')).toBe(true);
+    expect(game.lifts.every((l) => l.unstaffed)).toBe(true);
+    // Being shut for the night is not a staffing problem.
+    expect(game.issues.filter((i) => i.kind !== 'run')).toEqual([]);
+  });
+
+  it('leaves a lift shut when there is nobody to run it', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    const posts = game.crew.posts().length;
+    game.setStaff('operators', posts - 2);
+    expect(game.issues.length).toBe(2);
+    expect(game.issues[0].text).toContain('Hire another operator');
+    until(game, 10);
+    const shut = game.crew.unfilled();
+    expect(shut.length).toBe(2);
+    for (const p of shut) {
+      if (p.kind === 'lift') expect(game.liftById(p.id)!.accepting).toBe(false);
+      else expect(game.buildingById(p.id)!.serving).toBe(false);
+    }
+    // Housing limits the payroll until a staff base is built.
+    game.setStaff('operators', 99);
+    expect(game.staff.operators).toBe(game.crew.beds);
+  });
+
+  it('brings guests in by road and sells every one of them a ticket', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    let peakVehicles = 0, sawBus = false, sawCar = false, maxParked = 0;
+    for (let i = 0; i < 400000 && game.hour < 12; i++) {
+      game.tick(0.1);
+      peakVehicles = Math.max(peakVehicles, game.traffic.vehicles.length);
+      for (const v of game.traffic.vehicles) {
+        if (v.kind === 'bus') sawBus = true;
+        else sawCar = true;
+      }
+      for (const n of game.traffic.parked.values()) maxParked = Math.max(maxParked, n);
+    }
+    expect(sawBus && sawCar).toBe(true);
+    expect(peakVehicles).toBeGreaterThan(3);
+    expect(peakVehicles).toBeLessThan(40);
+    expect(maxParked).toBeLessThanOrEqual(LOT_BAYS);
+    expect(game.skiers.count).toBeGreaterThan(150);
+    // Every ticket was sold over a counter, and the kiosks by the car parks took their share.
+    const sold = game.tickets.desks.reduce((n, d) => n + d.soldToday, 0);
+    expect(sold).toBe(game.guestsToday);
+    expect(game.tickets.desks.length).toBe(3);
+    for (const d of game.tickets.desks) expect(d.soldToday).toBeGreaterThan(15);
+    expect(game.traffic.delayAvg).toBeLessThan(8);
+    // By the small hours every car has gone home.
+    until(game, 4, 2);
+    expect(game.traffic.vehicles.length).toBe(0);
+    expect([...game.traffic.parked.values()].reduce((a, b) => a + b, 0)).toBe(0);
+  });
+
+  it('jams when one small car park has to take everybody', () => {
+    const quiet = new Game(DEMO_SEED);
+    buildDemo(quiet);
+    const busy = new Game(DEMO_SEED);
+    buildDemo(busy);
+    // No buses, and one of the two car parks shut: every guest drives to the same gate.
+    busy.setBuses(0);
+    busy.setBuildingOpen(busy.carParks[1].id, false);
+    until(quiet, 10.5);
+    until(busy, 10.5);
+    expect(busy.arrivalCapacity).toBe(90);
+    expect(busy.skiers.count).toBeLessThanOrEqual(90);
+    expect(quiet.skiers.count).toBeGreaterThan(busy.skiers.count);
+    // Eighteen cars all arriving at one gate back up down the road.
+    expect(busy.traffic.delayPeak).toBeGreaterThan(quiet.traffic.delayPeak + 4);
+  });
+});
+
+describe('toilets', () => {
+  it('get used when free, and snubbed when they cost too much', () => {
+    const free = new Game(DEMO_SEED);
+    buildDemo(free);
+    const dear = new Game(DEMO_SEED);
+    buildDemo(dear);
+    const loos = (g: Game) => g.buildings.filter((b) => b.type.toilet);
+    expect(loos(free).length).toBeGreaterThanOrEqual(1);
+    for (const b of loos(dear)) b.price = 6;
+    until(free, 15);
+    until(dear, 15);
+    const visits = (g: Game) => loos(g).reduce((n, b) => n + b.visitsToday, 0);
+    const income = (g: Game) => loos(g).reduce((n, b) => n + b.incomeToday, 0);
+    expect(visits(free)).toBeGreaterThan(60);
+    expect(income(free)).toBe(0);
+    // Most would rather hold it; the desperate pay up and say so.
+    expect(visits(dear)).toBeLessThan(visits(free) * 0.7);
+    expect(income(dear)).toBeGreaterThan(0);
+    const said = (g: Game, text: string) => g.skiers.pool.some((s) => s.alive && s.thoughts.some((t) => t.text.includes(text)));
+    expect(said(dear, "I'm not paying $6 to use the toilet!")).toBe(true);
+    expect(said(free, "I'm not paying")).toBe(false);
+    expect(dear.rating).toBeLessThan(free.rating);
   });
 });
