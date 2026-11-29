@@ -288,7 +288,9 @@ table.days th:first-child, table.days td:first-child { text-align: left; }
   .speed button { width: 27px; height: 32px; font-size: 10px; }
   .leftcol { width: min(240px, 62vw); top: calc(max(10px, env(safe-area-inset-top)) + 48px); }
   .goal p { font-size: 12.5px; }
-  .tool { min-width: 54px; height: 52px; font-size: 10.5px; padding: 3px 5px; flex: 1 1 auto; }
+  .tool { min-width: 0; height: 52px; font-size: 9.5px; padding: 3px 2px; flex: 1 1 0; letter-spacing: -0.01em; }
+  .toolbar { gap: 1px; padding: 5px; }
+  .toolbar .sep { margin: 0 1px; }
   .dock { padding: 0 6px; }
   .toolbar { width: 100%; }
   .panel {

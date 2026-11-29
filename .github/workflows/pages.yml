@@ -1,5 +1,5 @@
-# Builds the game and publishes it to GitHub Pages on every push to main.
-# One-time setup: Settings → Pages → Build and deployment → Source: "GitHub Actions".
+# Tests, builds and publishes the game to GitHub Pages on every push to main.
+# Served at https://ski.jameslewis.au/ (Settings → Pages: Source "GitHub Actions", custom domain ski.jameslewis.au).
 name: Deploy to GitHub Pages
 
 on:
