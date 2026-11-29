@@ -115,6 +115,7 @@ function start(kind: StartKind, resume?: SaveData) {
     },
   });
   game.on('structures', () => world.syncStructures());
+  game.on('terrain', () => world.refreshTerrain());
   game.on('dayEnd', () => writeSave(game));
   game.on('structures', () => writeSave(game));
   game.on('saveable', () => writeSave(game));

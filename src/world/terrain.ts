@@ -2,6 +2,18 @@ import { Noise } from '../core/noise';
 import { Rng, DEG, lerp, smoothstep } from '../core/rng';
 import { GRID, VILLAGE, WORLD_SIZE } from '../config';
 
+export type SculptMode = 'raise' | 'lower' | 'smooth' | 'level';
+/** How far any point can be pushed from where nature put it. */
+export const SCULPT_LIMIT = 45;
+
+export interface SculptResult {
+  /** Vertices that moved, and where they were before. */
+  index: number[];
+  before: number[];
+  /** Total height change across all of them. */
+  moved: number;
+}
+
 /**
  * The mountain. A coarse jittered grid of vertices (big low-poly facets) plus the queries
  * everything else is built on: height, slope angle and downhill direction at any point.
@@ -19,6 +31,10 @@ export class Terrain {
   readonly diag: Uint8Array;
   readonly maxHeight: number;
   readonly villageY: number;
+  /** Heights as generated, before any earthworks. */
+  readonly base: Float32Array;
+  /** Bumped whenever the surface is reshaped. */
+  version = 0;
   private noise: Noise;
   private peaks: { x: number; z: number; h: number; r: number }[];
 
@@ -58,6 +74,71 @@ export class Terrain {
     for (let k = 0; k < this.diag.length; k++) this.diag[k] = rng.next() < 0.5 ? 0 : 1;
     this.maxHeight = maxH;
     this.villageY = this.heightAt(VILLAGE.x, VILLAGE.z);
+    this.base = this.vy.slice();
+  }
+
+  /**
+   * Push the ground around (x, z) up or down, smooth it, or level it to the height at the centre.
+   * Vertices for which `locked` is true, and the rim of the map, never move.
+   */
+  sculpt(x: number, z: number, radius: number, mode: SculptMode, strength: number, locked: (x: number, z: number) => boolean): SculptResult {
+    const res: SculptResult = { index: [], before: [], moved: 0 };
+    const n1 = this.n + 1;
+    const target = this.heightAt(x, z);
+    const i0 = Math.max(1, Math.floor((x - radius + this.half) / this.cell) - 1), i1 = Math.min(this.n - 1, Math.ceil((x + radius + this.half) / this.cell) + 1);
+    const j0 = Math.max(1, Math.floor((z - radius + this.half) / this.cell) - 1), j1 = Math.min(this.n - 1, Math.ceil((z + radius + this.half) / this.cell) + 1);
+    const next: number[] = [];
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const k = j * n1 + i;
+        const d = Math.hypot(this.vx[k] - x, this.vz[k] - z);
+        if (d >= radius || locked(this.vx[k], this.vz[k])) continue;
+        const w = 0.5 + 0.5 * Math.cos((Math.PI * d) / radius);
+        let y = this.vy[k];
+        if (mode === 'raise') y += strength * w;
+        else if (mode === 'lower') y -= strength * w;
+        else if (mode === 'level') y += (target - y) * Math.min(1, w * 0.85);
+        else {
+          const avg = (this.vy[k - 1] + this.vy[k + 1] + this.vy[k - n1] + this.vy[k + n1]) / 4;
+          y += (avg - y) * Math.min(1, w * 0.8);
+        }
+        y = Math.max(0, Math.min(this.base[k] + SCULPT_LIMIT, Math.max(this.base[k] - SCULPT_LIMIT, y)));
+        if (Math.abs(y - this.vy[k]) < 0.02) continue;
+        res.index.push(k);
+        res.before.push(this.vy[k]);
+        next.push(y);
+      }
+    }
+    res.index.forEach((k, n) => {
+      res.moved += Math.abs(next[n] - this.vy[k]);
+      this.vy[k] = next[n];
+    });
+    if (res.index.length) this.version++;
+    return res;
+  }
+
+  /** Undo a sculpt. */
+  restore(res: SculptResult) {
+    res.index.forEach((k, n) => (this.vy[k] = res.before[n]));
+    this.version++;
+  }
+
+  /** Everything that has been reshaped, as a flat [vertex, change, vertex, change...] list for saving. */
+  edits(): number[] {
+    const out: number[] = [];
+    for (let k = 0; k < this.vy.length; k++) {
+      const d = Math.round((this.vy[k] - this.base[k]) * 10) / 10;
+      if (d !== 0) out.push(k, d);
+    }
+    return out;
+  }
+
+  applyEdits(list: number[]) {
+    for (let n = 0; n + 1 < list.length; n += 2) {
+      const k = list[n];
+      if (k >= 0 && k < this.vy.length) this.vy[k] = Math.max(0, this.base[k] + list[n + 1]);
+    }
+    this.version++;
   }
 
   /** The continuous height function the mesh is sampled from. */

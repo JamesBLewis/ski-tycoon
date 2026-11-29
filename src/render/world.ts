@@ -78,6 +78,7 @@ export class World {
   private structMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
   private glowMat = new THREE.MeshBasicMaterial({ color: 0x33415a });
   private cars: THREE.InstancedMesh | null = null;
+  private terrainMesh!: THREE.Mesh;
   private liftViews = new Map<number, { lift: Lift; group: THREE.Group; carriers: THREE.InstancedMesh; version: number }>();
   private structures = new THREE.Group();
   private treeMeshes: THREE.InstancedMesh[] = [];
@@ -196,7 +197,7 @@ export class World {
 
   // ---------------------------------------------------------------- static scenery
 
-  private buildTerrain() {
+  private terrainGeometry(): THREE.BufferGeometry {
     const t = this.terrain;
     const n = t.n, n1 = n + 1;
     const pos: number[] = [], col: number[] = [], uv: number[] = [];
@@ -234,11 +235,27 @@ export class World {
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.computeVertexNormals();
+    return geo;
+  }
+
+  /** The ground has been reshaped: rebuild its facets and sit the trees back on it. */
+  refreshTerrain() {
+    this.terrainMesh.geometry.dispose();
+    this.terrainMesh.geometry = this.terrainGeometry();
+    this.ground.terrainChanged();
+    this.placeTrees();
+  }
+
+  private buildTerrain() {
+    const t = this.terrain;
+    const n = t.n, n1 = n + 1;
+    const geo = this.terrainGeometry();
     this.terrainMat = new THREE.MeshLambertMaterial({
       vertexColors: true, flatShading: true, map: this.ground.texture,
       emissive: 0xffffff, emissiveMap: this.ground.lightTexture, emissiveIntensity: 0,
     });
     const mesh = new THREE.Mesh(geo, this.terrainMat);
+    this.terrainMesh = mesh;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     this.scene.add(mesh);
@@ -275,11 +292,16 @@ export class World {
     });
     this.treeSlot = new Int32Array(f.count);
     const next = [0, 0];
+    for (let i = 0; i < f.count; i++) this.treeSlot[i] = next[f.kind[i]]++;
+    this.placeTrees();
+  }
+
+  private placeTrees() {
+    const f = this.game.forest;
     const d = this.dummy;
     for (let i = 0; i < f.count; i++) {
       const kind = f.kind[i];
-      const slot = next[kind]++;
-      this.treeSlot[i] = slot;
+      const slot = this.treeSlot[i];
       d.position.set(f.x[i], f.y[i], f.z[i]);
       d.rotation.set(0, f.rot[i], 0);
       const s = f.scale[i];
@@ -292,6 +314,7 @@ export class World {
       m.computeBoundingSphere();
     }
     f.dirty.length = 0;
+    f.moved = false;
   }
 
   private addModel(parent: THREE.Object3D, model: Model): THREE.Group {
@@ -588,7 +611,8 @@ export class World {
     const game = this.game;
     // Felled trees.
     const f = game.forest;
-    if (f.dirty.length) {
+    if (f.moved) this.placeTrees();
+    else if (f.dirty.length) {
       for (const i of f.dirty) this.treeMeshes[f.kind[i]].setMatrixAt(this.treeSlot[i], this.zero);
       for (const m of this.treeMeshes) m.instanceMatrix.needsUpdate = true;
       f.dirty.length = 0;

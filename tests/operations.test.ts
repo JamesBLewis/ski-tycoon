@@ -233,3 +233,56 @@ describe('roads and parking', () => {
     expect(game.issues.some((i) => i.kind === 'building' && i.id === lot.item!.id)).toBe(true);
   });
 });
+
+describe('earthworks', () => {
+  it('reshapes open ground, protects what is built, and saves the result', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    game.money = 1e6;
+    // The village and lift stations are off limits.
+    expect(game.sculpt(0, 430, 'raise').ok).toBe(false);
+    const lift = game.lifts[1];
+    expect(game.terrainLocked(lift.a.x, lift.a.z)).toBe(true);
+
+    // Open ground well away from everything.
+    const spot = { x: 420, z: 330 };
+    const h0 = game.terrain.heightAt(spot.x, spot.z);
+    const cash = game.money;
+    for (let i = 0; i < 4; i++) expect(game.sculpt(spot.x, spot.z, 'raise').ok).toBe(true);
+    const h1 = game.terrain.heightAt(spot.x, spot.z);
+    expect(h1).toBeGreaterThan(h0 + 8);
+    expect(game.money).toBeLessThan(cash);
+    expect(game.sculpt(spot.x, spot.z, 'lower').ok).toBe(true);
+    expect(game.terrain.heightAt(spot.x, spot.z)).toBeLessThan(h1);
+    // Levelling flattens the ground around the tap.
+    const rough = () => Math.abs(game.terrain.heightAt(spot.x + 14, spot.z) - game.terrain.heightAt(spot.x - 14, spot.z));
+    const before = rough();
+    for (let i = 0; i < 6; i++) game.sculpt(spot.x, spot.z, 'level');
+    expect(rough()).toBeLessThan(Math.max(0.6, before * 0.6));
+
+    // Nothing built has been left invalid, and trees sit on the new ground.
+    expect(game.issues).toEqual([]);
+    const f = game.forest;
+    for (let i = 0; i < f.count; i += 7) expect(Math.abs(f.y[i] - game.terrain.heightAt(f.x[i], f.z[i]))).toBeLessThan(0.01);
+
+    const again = Game.fromSave(JSON.parse(JSON.stringify(game.toSave())));
+    expect(Math.abs(again.terrain.heightAt(spot.x, spot.z) - game.terrain.heightAt(spot.x, spot.z))).toBeLessThan(0.2);
+    expect(again.lifts.length).toBe(game.lifts.length);
+    expect(again.runs.length).toBe(game.runs.length);
+  });
+
+  it('refuses earthworks that would break a run', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    game.money = 1e6;
+    const run = game.runs[0];
+    const p = run.plan, i = Math.floor(p.n * 0.8);
+    let refused = '';
+    for (let k = 0; k < 14 && !refused; k++) {
+      const res = game.sculpt(p.x[i], p.z[i], 'raise');
+      if (!res.ok) refused = res.reason;
+    }
+    expect(refused).toContain(run.name);
+    expect(game.issues).toEqual([]);
+  });
+});

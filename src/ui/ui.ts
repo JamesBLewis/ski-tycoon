@@ -40,6 +40,7 @@ const ICONS: Record<string, string> = {
   lift: '<path d="M3 6l18-3"/><path d="M12 4.5V10"/><path d="M7 10h10v6a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z"/><path d="M7 13h10"/>',
   run: '<path d="M7 3c6 3 8 5 3 9s-4 6 6 9"/><path d="M12 3c6 3 8 5 3 9s-4 6 6 9" opacity=".45"/>',
   build: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/>',
+  terrain: '<path d="M2 19c3 0 4-7 7-7s3 4 6 4 3-9 7-9"/><path d="M12 3v5M9.500 5.500L12 8l2.500-2.500"/>',
   bulldoze: '<path d="M4 20h16"/><path d="M6 16l9-11 4 3-9 11z"/><path d="M13 7l4 3"/>',
   slope: '<path d="M2 20l7-12 4 6 3-4 6 10z"/><path d="M7.5 11l1.5 1 1.5-1.4"/>',
   labels: '<path d="M3 5h9l8 7-8 7H3z"/><circle cx="8" cy="12" r="1.4"/>',
@@ -83,7 +84,7 @@ export class UI {
   private labelEls = new Map<string, HTMLElement>();
   private slopeKey: HTMLElement | null = null;
   private showLabels = true;
-  private submenu: 'none' | 'lift' | 'building' = 'none';
+  private submenu: 'none' | 'lift' | 'building' | 'terrain' = 'none';
   private acc = 0;
   private lastGoal = -2;
   private lastIssues = '';
@@ -230,6 +231,20 @@ export class UI {
       } }, h('b', 'Road'), h('em', `${$(ROAD_COST_PER_UNIT * 50)}/100 m`), h('span', 'Branch off the valley road to reach new car parks and base areas.'))));
     }
 
+    if (this.submenu === 'terrain') {
+      const modes: [string, string, string][] = [
+        ['level', 'Level', 'Pull the ground towards the height where you tap. Makes benches and gentle pitches.'],
+        ['smooth', 'Smooth', 'Round off lumps and gullies.'],
+        ['raise', 'Raise', 'Push the ground up into a mound or ramp.'],
+        ['lower', 'Lower', 'Dig the ground down into a cut or bowl.'],
+      ];
+      this.dock.append(h('div.submenu', ...modes.map(([k, name, blurb]) =>
+        h(`button.option${t.kind === 'terrain' && t.sculptMode === k ? '.on' : ''}`, { onclick: () => {
+          if (matchMedia('(max-width: 760px)').matches) this.submenu = 'none';
+          t.setTool('terrain', k);
+        } }, h('b', name), h('span', blurb)))));
+    }
+
     const tool = (name: string, label: string, on: boolean, fn: () => void, cls = '') =>
       h(`button.tool${on ? '.on' : ''}${cls}`, { onclick: fn, title: label }, icon(name), label);
     this.dock.append(h('div.toolbar',
@@ -246,6 +261,11 @@ export class UI {
         this.submenu = 'building';
         if (t.kind === 'building' || t.kind === 'road') this.renderDock();
         else t.setTool('building', t.buildingType);
+      }),
+      tool('terrain', 'Shape', t.kind === 'terrain', () => {
+        this.submenu = 'terrain';
+        if (t.kind === 'terrain') this.renderDock();
+        else t.setTool('terrain', t.sculptMode);
       }),
       tool('bulldoze', 'Demolish', t.kind === 'bulldoze', () => {
         this.submenu = 'none';

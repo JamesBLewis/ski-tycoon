@@ -18,6 +18,8 @@ export class Forest {
   alive: Uint8Array;
   /** Indices changed since the view last synced. */
   dirty: number[] = [];
+  /** Set when the ground has moved under the trees and every one needs redrawing. */
+  moved = false;
   private buckets = new Map<number, number[]>();
   private stamp: Uint32Array;
   private stampGen = 1;
@@ -101,6 +103,12 @@ export class Forest {
       n++;
     });
     return n;
+  }
+
+  /** Sit every tree back on the ground after the terrain has been reshaped. */
+  reseat(terrain: Terrain) {
+    for (let i = 0; i < this.count; i++) this.y[i] = terrain.heightAt(this.x[i], this.z[i]);
+    this.moved = true;
   }
 
   /** Count standing trees along a set of circles, without double counting or felling. */

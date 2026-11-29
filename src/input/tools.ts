@@ -1,3 +1,5 @@
+import type { SculptMode } from '../world/terrain';
+import { SCULPT_RADIUS } from '../sim/game';
 import { DIFF_NAMES, LINK_RADIUS, M_PER_UNIT, type Vec2 } from '../config';
 import { BUILDING_TYPES, planBuilding, siteHeight } from '../sim/buildings';
 import type { Game } from '../sim/game';
@@ -7,7 +9,7 @@ import { newRunSample, planRun, runCost, RUN_DEFAULT_WIDTH, RUN_MAX_WIDTH, RUN_M
 import type { Ring, World } from '../render/world';
 import type { CameraRig } from './camera';
 
-export type ToolKind = 'select' | 'lift' | 'run' | 'road' | 'building' | 'bulldoze';
+export type ToolKind = 'select' | 'lift' | 'run' | 'road' | 'building' | 'bulldoze' | 'terrain';
 export interface Selection {
   kind: 'lift' | 'run' | 'building' | 'skier' | 'road';
   id: number;
@@ -36,6 +38,8 @@ export class Tools {
   canConfirm = false;
   confirmLabel = 'Build';
   runWidth = RUN_DEFAULT_WIDTH;
+  sculptMode: SculptMode = 'level';
+  private brush: Vec2 | null = null;
   onChange: () => void = () => {};
 
   private liftA: Vec2 | null = null;
@@ -65,6 +69,7 @@ export class Tools {
     this.kind = kind;
     if (kind === 'lift' && sub) this.liftType = sub;
     if (kind === 'building' && sub) this.buildingType = sub;
+    if (kind === 'terrain' && sub) this.sculptMode = sub as SculptMode;
     if (kind !== 'select') this.select(null);
     this.world.ground.setBuildZones(kind === 'lift' || kind === 'run');
     this.refresh();
@@ -79,6 +84,7 @@ export class Tools {
     this.bPos = null;
     this.bPinned = false;
     this.doomed = null;
+    this.brush = null;
     this.world.clearPreviews();
   }
 
@@ -147,6 +153,13 @@ export class Tools {
         this.runHover = null;
         break;
       }
+      case 'terrain': {
+        if (!p) break;
+        this.brush = { x: p.x, z: p.z };
+        const res = this.game.sculpt(p.x, p.z, this.sculptMode);
+        if (!res.ok) this.game.toast(res.reason, 'bad');
+        break;
+      }
       case 'road': {
         if (!p) break;
         this.runPts.push(this.snapRoadPoint({ x: p.x, z: p.z }, this.runPts.length === 0));
@@ -173,6 +186,8 @@ export class Tools {
     } else if (this.kind === 'run') {
       if (!this.runPts.length) return;
       this.runHover = this.snapRunPoint({ x: p.x, z: p.z }, false);
+    } else if (this.kind === 'terrain') {
+      this.brush = { x: p.x, z: p.z };
     } else if (this.kind === 'road') {
       if (!this.runPts.length) return;
       this.runHover = { x: p.x, z: p.z };
@@ -376,6 +391,12 @@ export class Tools {
     if (this.kind === 'lift') this.refreshLift();
     else if (this.kind === 'run') this.refreshRun();
     else if (this.kind === 'road') this.refreshRoad();
+    else if (this.kind === 'terrain') {
+      const verb = { raise: 'Raise', lower: 'Lower', smooth: 'Smooth', level: 'Level' }[this.sculptMode];
+      this.status = `${verb}: tap the ground, as often as it takes. Each pass is paid for by how much earth it moves.`;
+      const b = this.brush;
+      w.setRings(b ? [{ x: b.x, z: b.z, r: SCULPT_RADIUS, color: g.terrainLocked(b.x, b.z) ? 0xff5d5d : 0x3ddc84 }] : []);
+    }
     else if (this.kind === 'building') this.refreshBuilding();
     else if (this.kind === 'bulldoze') {
       const d = this.doomed;

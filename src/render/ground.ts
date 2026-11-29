@@ -356,6 +356,12 @@ export class GroundTexture {
     return false;
   }
 
+  /** The mountain has been reshaped: the slope map is stale. */
+  terrainChanged() {
+    this.slopeCanvas = null;
+    this.redraw();
+  }
+
   /** Rings marking everywhere a new lift or run could connect. */
   setBuildZones(on: boolean) {
     const zones: ZoneRing[] = [];

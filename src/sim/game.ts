@@ -4,13 +4,14 @@ import {
 } from '../config';
 import { Forest } from '../world/forest';
 import { Terrain } from '../world/terrain';
+import type { SculptMode } from '../world/terrain';
 import { Building, BUILDING_TYPES, planBuilding, type BuildingData } from './buildings';
 import { DEPOT, Groomers } from './groomers';
 import { ResortGraph } from './graph';
 import { Lift, LIFT_CLOSE_RANGE, LIFT_COLORS, LIFT_OPEN_RANGE, LIFT_TYPES, LIFT_UPGRADES, planLift, type LiftData, type LiftUpgrade } from './lifts';
 import { buildingName, liftName, runName } from './names';
 import { Patrol } from './patrol';
-import { BUS_CAPACITY, MAIN_ROAD, nearestOnNetwork, PARKING_REACH, planRoad, Road, ROAD_WIDTH, type RoadData } from './roads';
+import { BUS_CAPACITY, MAIN_ROAD, nearestOnNetwork, nearestOnPath, PARKING_REACH, planRoad, Road, ROAD_WIDTH, type RoadData } from './roads';
 import { MADE_SNOW_MAX, PARK_COST, Run, SNOWMAKING_RATE, WINCH_COST, planRun, runCost, type RunData, type RunUpgrade } from './runs';
 import { CLOSED_COVER, SKY_NAMES, Weather, type WeatherData } from './weather';
 import { SkierSystem, St, type Skier } from './skiers';
@@ -57,9 +58,15 @@ export interface SaveData {
   staff?: Staff;
   weather?: WeatherData;
   roads?: RoadData[];
+  /** Earthworks: [vertex, height change, ...]. */
+  terrain?: number[];
 }
 
 const TREE_COST = 12;
+/** Earthworks: brush size, height moved at the centre of one pass, and price per unit of height moved. */
+export const SCULPT_RADIUS = 42;
+const SCULPT_STRENGTH = 3.2;
+const SCULPT_COST = 9;
 const REFUND = 0.3;
 const emptyLedger = (): Ledger => ({ tickets: 0, food: 0, rewards: 0, lifts: 0, wages: 0, energy: 0, upkeep: 0, grooming: 0, construction: 0 });
 
@@ -478,6 +485,57 @@ export class Game {
     if (!run) return;
     run.groom = groom;
     this.emit('saveable');
+  }
+
+  // ---------------------------------------------------------------- earthworks
+
+  /** Ground that cannot be reshaped: the village, and anything standing on foundations. */
+  terrainLocked(x: number, z: number): boolean {
+    if (Math.hypot(x - VILLAGE.x, z - VILLAGE.z) < VILLAGE_RADIUS + 14) return true;
+    if (Math.hypot(x - DEPOT.x, z - DEPOT.z) < 34) return true;
+    for (const l of this.lifts) if (Math.hypot(l.a.x - x, l.a.z - z) < 20 || Math.hypot(l.b.x - x, l.b.z - z) < 20) return true;
+    for (const b of this.buildings) if (Math.hypot(b.x - x, b.z - z) < b.type.radius + 12) return true;
+    return false;
+  }
+
+  /**
+   * One pass of the bulldozer. Refused, and undone, if it would leave a lift, run or road
+   * that could no longer have been built.
+   */
+  sculpt(x: number, z: number, mode: SculptMode, radius = SCULPT_RADIUS): BuildResult<null> {
+    const t = this.terrain;
+    if (!t.inBounds(x, z, 20)) return { ok: false, reason: 'Too close to the edge of the map' };
+    const res = t.sculpt(x, z, radius, mode, SCULPT_STRENGTH, (vx, vz) => this.terrainLocked(vx, vz));
+    if (!res.index.length) return { ok: false, reason: this.terrainLocked(x, z) ? 'The ground here is built on' : 'Nothing to move here' };
+    const cost = Math.max(40, Math.round((res.moved * SCULPT_COST) / 10) * 10);
+    const reach = radius + 30;
+    let broken = '';
+    if (cost > this.money) broken = `Not enough money ($${cost.toLocaleString()} needed)`;
+    for (const l of this.lifts) {
+      if (broken || nearestOnPath([l.a, l.b], x, z).dist > reach) continue;
+      const plan = planLift(l.type, l.a, l.b, t);
+      if (!plan.valid) broken = `That would undermine ${l.name}: ${plan.reason.toLowerCase()}`;
+    }
+    for (const r of this.runs) {
+      if (broken || r.nearest(x, z).dist > reach + r.width * 0.5) continue;
+      const plan = planRun(r.pts, r.width, t);
+      if (!plan.valid) broken = `That would spoil ${r.name}: ${plan.reason.toLowerCase()}`;
+    }
+    for (const r of this.roads) {
+      if (broken || nearestOnPath(r.samples, x, z).dist > reach) continue;
+      if (!planRoad(r.pts, t, this.roadNetwork).valid) broken = 'That would make the road too steep to drive';
+    }
+    if (broken) {
+      t.restore(res);
+      return { ok: false, reason: broken };
+    }
+    this.spend(cost, 'construction');
+    for (const l of this.lifts) if (nearestOnPath([l.a, l.b], x, z).dist <= reach) l.rebuild(t);
+    for (const r of this.runs) if (r.nearest(x, z).dist <= reach + r.width * 0.5) r.rebuild(t);
+    this.forest.reseat(t);
+    this.changed();
+    this.emit('terrain');
+    return { ok: true, reason: '', item: null };
   }
 
   // ---------------------------------------------------------------- roads and parking
@@ -931,12 +989,16 @@ export class Game {
       ratingEma: Math.round(this.ratingEma), guestsTotal: this.guestsTotal, peakGuests: this.peakGuests, goalIndex: this.goalIndex,
       nextId: this.nextId, history: this.history,
       lifts: this.lifts.map((l) => l.toData()), runs: this.runs.map((r) => r.toData()), buildings: this.buildings.map((b) => b.toData()),
-      staff: { ...this.staff }, weather: this.weather.toData(), roads: this.roads.map((r) => r.toData()),
+      staff: { ...this.staff }, weather: this.weather.toData(), roads: this.roads.map((r) => r.toData()), terrain: this.terrain.edits(),
     };
   }
 
   static fromSave(data: SaveData): Game {
     const g = new Game(data.seed);
+    if (data.terrain?.length) {
+      g.terrain.applyEdits(data.terrain);
+      g.forest.reseat(g.terrain);
+    }
     for (const r of data.roads ?? []) g.addRoad(r.pts, { free: true, data: r });
     for (const l of data.lifts) g.addLift(l.type, l.a, l.b, { free: true, data: l });
     for (const r of data.runs) g.addRun(r.pts, r.width, { free: true, data: r });
