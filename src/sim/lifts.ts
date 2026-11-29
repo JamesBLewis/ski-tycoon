@@ -1,0 +1,277 @@
+import { DEG } from '../core/rng';
+import { GAME_MIN_PER_SEC, type Vec2 } from '../config';
+import type { Terrain } from '../world/terrain';
+
+export interface LiftType {
+  key: string;
+  name: string;
+  blurb: string;
+  seats: number;
+  /** Line speed in units per second. */
+  speed: number;
+  /** Distance between carriers along the cable. */
+  spacing: number;
+  /** Cable height above the ground at each support. */
+  cableH: number;
+  minClear: number;
+  maxSpan: number;
+  minLen: number;
+  maxLen: number;
+  /** Steepest average grade the lift can climb, in degrees. */
+  maxSlope: number;
+  baseCost: number;
+  costPerUnit: number;
+  /** Upkeep per game hour. */
+  upkeep: number;
+  /** Surface lifts drag riders along the snow. */
+  surface: boolean;
+  hang: number;
+}
+
+export const LIFT_TYPES: Record<string, LiftType> = {
+  tbar: {
+    key: 'tbar', name: 'T-Bar', blurb: 'Cheap and short. Great for a beginner area.',
+    seats: 2, speed: 6.5, spacing: 15, cableH: 5, minClear: 3.2, maxSpan: 45, minLen: 40, maxLen: 260, maxSlope: 20,
+    baseCost: 3500, costPerUnit: 14, upkeep: 14, surface: true, hang: 3.6,
+  },
+  double: {
+    key: 'double', name: 'Double Chair', blurb: 'A slow, affordable workhorse.',
+    seats: 2, speed: 8.5, spacing: 15, cableH: 11, minClear: 6, maxSpan: 75, minLen: 60, maxLen: 520, maxSlope: 38,
+    baseCost: 9000, costPerUnit: 26, upkeep: 30, surface: false, hang: 4.2,
+  },
+  quad: {
+    key: 'quad', name: 'Quad Chair', blurb: 'Fast, with double the seats. Clears big queues.',
+    seats: 4, speed: 11.5, spacing: 20, cableH: 12, minClear: 6.5, maxSpan: 85, minLen: 80, maxLen: 700, maxSlope: 40,
+    baseCost: 22000, costPerUnit: 48, upkeep: 62, surface: false, hang: 4.4,
+  },
+  gondola: {
+    key: 'gondola', name: 'Gondola', blurb: 'Long, high and fast. Reaches the summits.',
+    seats: 8, speed: 15, spacing: 46, cableH: 17, minClear: 9, maxSpan: 130, minLen: 150, maxLen: 1100, maxSlope: 46,
+    baseCost: 48000, costPerUnit: 82, upkeep: 125, surface: false, hang: 5.2,
+  },
+};
+export const LIFT_ORDER = ['tbar', 'double', 'quad', 'gondola'];
+
+export const LIFT_COLORS = [0xd94a3d, 0xf2a03d, 0x2f9c95, 0x7a5cc9, 0xe06c9f, 0x3d7dd9, 0x6aa84f, 0xf2c94c];
+
+export interface LiftData {
+  id: number;
+  type: string;
+  name: string;
+  a: Vec2;
+  b: Vec2;
+  open: boolean;
+  color: number;
+}
+
+export interface Support {
+  /** Horizontal distance from the base station. */
+  d: number;
+  x: number;
+  z: number;
+  ground: number;
+  top: number;
+}
+
+export interface LiftPlan {
+  valid: boolean;
+  reason: string;
+  supports: Support[];
+  /** Horizontal length. */
+  dist: number;
+  /** Length along the cable. */
+  length: number;
+  rise: number;
+  grade: number;
+  cost: number;
+}
+
+/** Work out towers and cable for a proposed lift line and check it can be built. */
+export function planLift(type: LiftType, a: Vec2, b: Vec2, terrain: Terrain): LiftPlan {
+  const dx = b.x - a.x, dz = b.z - a.z;
+  const dist = Math.hypot(dx, dz);
+  const plan: LiftPlan = { valid: false, reason: '', supports: [], dist, length: dist, rise: 0, grade: 0, cost: 0 };
+  if (dist < 1) {
+    plan.reason = 'Pick the top station';
+    return plan;
+  }
+  const ux = dx / dist, uz = dz / dist;
+  const ground = (d: number) => terrain.heightAt(a.x + ux * d, a.z + uz * d);
+  const mk = (d: number): Support => {
+    const g = ground(d);
+    return { d, x: a.x + ux * d, z: a.z + uz * d, ground: g, top: g + type.cableH };
+  };
+
+  // Regular spacing first, then add a tower wherever the cable gets too close to the snow
+  // (this is what puts a tower on the lip of every ridge).
+  const segs = Math.max(1, Math.ceil(dist / type.maxSpan));
+  let sup: Support[] = [];
+  for (let i = 0; i <= segs; i++) sup.push(mk((dist * i) / segs));
+  for (let iter = 0; iter < 60; iter++) {
+    let worst = type.minClear, worstD = -1, worstSeg = -1;
+    for (let i = 0; i < sup.length - 1; i++) {
+      const s0 = sup[i], s1 = sup[i + 1];
+      const span = s1.d - s0.d;
+      for (let d = s0.d + 4; d < s1.d - 3.9; d += 4) {
+        const cy = s0.top + ((s1.top - s0.top) * (d - s0.d)) / span;
+        const clear = cy - ground(d);
+        if (clear < worst) {
+          worst = clear;
+          worstD = d;
+          worstSeg = i;
+        }
+      }
+    }
+    if (worstSeg < 0) break;
+    const s0 = sup[worstSeg], s1 = sup[worstSeg + 1];
+    if (worstD - s0.d < 9 || s1.d - worstD < 9) {
+      // No room for another tower: raise the nearer one instead.
+      const near = worstD - s0.d < s1.d - worstD ? s0 : s1;
+      near.top += 2.5;
+      if (near.top - near.ground > 60) break;
+    } else {
+      sup.splice(worstSeg + 1, 0, mk(worstD));
+    }
+  }
+  plan.supports = sup;
+  let length = 0;
+  for (let i = 0; i < sup.length - 1; i++) {
+    length += Math.hypot(sup[i + 1].d - sup[i].d, sup[i + 1].top - sup[i].top);
+  }
+  plan.length = length;
+  plan.rise = sup[sup.length - 1].ground - sup[0].ground;
+  plan.grade = Math.atan2(plan.rise, dist) * DEG;
+  plan.cost = Math.round((type.baseCost + type.costPerUnit * length) / 100) * 100;
+
+  let steepest = 0;
+  if (type.surface) {
+    for (let d = 0; d < dist - 8; d += 8) steepest = Math.max(steepest, Math.atan2(ground(d + 8) - ground(d), 8) * DEG);
+  }
+
+  if (!terrain.inBounds(a.x, a.z, 24) || !terrain.inBounds(b.x, b.z, 24)) plan.reason = 'Too close to the edge of the map';
+  else if (dist < type.minLen) plan.reason = `Too short (min ${Math.round(type.minLen * 2)} m)`;
+  else if (dist > type.maxLen) plan.reason = `Too long for a ${type.name} (max ${Math.round(type.maxLen * 2)} m)`;
+  else if (plan.rise < 8) plan.reason = 'The top station must be higher than the base';
+  else if (plan.grade > type.maxSlope) plan.reason = `Too steep for a ${type.name}`;
+  else if (type.surface && steepest > type.maxSlope + 9) plan.reason = 'A T-Bar needs a smooth, gentle slope';
+  else if (terrain.slopeAt(a.x, a.z) > 30 || terrain.slopeAt(b.x, b.z) > 34) plan.reason = 'Stations need flatter ground';
+  else plan.valid = true;
+  return plan;
+}
+
+export interface Carrier {
+  /** Position on the loop: 0..L going up, L..2L coming back down. */
+  u: number;
+  riders: number[];
+}
+
+/** A built lift: geometry, moving carriers, and the queue at the base. */
+export class Lift {
+  id: number;
+  type: LiftType;
+  name: string;
+  a: Vec2;
+  b: Vec2;
+  open: boolean;
+  color: number;
+  plan!: LiftPlan;
+  dirX = 0;
+  dirZ = 1;
+  /** Cable polyline: cumulative length and points. */
+  private cum: number[] = [];
+  L = 1;
+  carriers: Carrier[] = [];
+  queue: number[] = [];
+  ridersToday = 0;
+  ridersTotal = 0;
+  /** Smoothed queue wait in seconds. */
+  waitAvg = 0;
+
+  constructor(data: LiftData, type: LiftType, terrain: Terrain) {
+    this.id = data.id;
+    this.type = type;
+    this.name = data.name;
+    this.a = { ...data.a };
+    this.b = { ...data.b };
+    this.open = data.open;
+    this.color = data.color;
+    this.rebuild(terrain);
+  }
+
+  rebuild(terrain: Terrain) {
+    this.plan = planLift(this.type, this.a, this.b, terrain);
+    const s = this.plan.supports;
+    this.dirX = (this.b.x - this.a.x) / this.plan.dist;
+    this.dirZ = (this.b.z - this.a.z) / this.plan.dist;
+    this.cum = [0];
+    for (let i = 0; i < s.length - 1; i++) {
+      this.cum.push(this.cum[i] + Math.hypot(s[i + 1].d - s[i].d, s[i + 1].top - s[i].top));
+    }
+    this.L = this.cum[this.cum.length - 1];
+    const count = Math.max(2, Math.floor((2 * this.L) / this.type.spacing));
+    this.carriers = [];
+    for (let i = 0; i < count; i++) this.carriers.push({ u: (i / count) * 2 * this.L, riders: [] });
+  }
+
+  /** Gap between the up and down cables. */
+  get gauge(): number {
+    return this.type.key === 'gondola' ? 5 : this.type.key === 'tbar' ? 2.6 : 3.8;
+  }
+
+  /** Riders per second when every seat is full. */
+  get capacityPerSec(): number {
+    return (this.type.seats * this.type.speed) / ((2 * this.L) / this.carriers.length);
+  }
+
+  /** Riders per game hour. */
+  get capacityPerHour(): number {
+    return Math.round((this.capacityPerSec * 60) / GAME_MIN_PER_SEC);
+  }
+
+  get rideTime(): number {
+    return this.L / this.type.speed;
+  }
+
+  get estWait(): number {
+    return this.queue.length / this.capacityPerSec;
+  }
+
+  /** Point on the cable loop at u (with the sideways offset for up/down lines). */
+  cablePoint(u: number, out: { x: number; y: number; z: number }) {
+    const up = u <= this.L;
+    const d = up ? u : 2 * this.L - u;
+    const s = this.plan.supports;
+    let i = 0;
+    while (i < this.cum.length - 2 && this.cum[i + 1] < d) i++;
+    const t = (d - this.cum[i]) / (this.cum[i + 1] - this.cum[i] || 1);
+    const hd = s[i].d + (s[i + 1].d - s[i].d) * t;
+    const side = (up ? 1 : -1) * this.gauge * 0.5;
+    out.x = this.a.x + this.dirX * hd - this.dirZ * side;
+    out.z = this.a.z + this.dirZ * hd + this.dirX * side;
+    out.y = s[i].top + (s[i + 1].top - s[i].top) * t;
+    return out;
+  }
+
+  /** Where the i-th person in the queue stands. */
+  queueSlot(i: number, out: Vec2): Vec2 {
+    const w = Math.max(2, this.type.seats > 4 ? 4 : this.type.seats);
+    const row = Math.floor(i / w), col = i % w;
+    const back = 8 + row * 2.5;
+    const side = (col - (w - 1) / 2) * 2.1 + this.gauge * 0.5;
+    out.x = this.a.x - this.dirX * back - this.dirZ * side;
+    out.z = this.a.z - this.dirZ * back + this.dirX * side;
+    return out;
+  }
+
+  /** Where riders step off at the top. */
+  exitPoint(out: Vec2): Vec2 {
+    out.x = this.b.x + this.dirX * 7;
+    out.z = this.b.z + this.dirZ * 7;
+    return out;
+  }
+
+  toData(): LiftData {
+    const r = (v: number) => Math.round(v * 10) / 10;
+    return { id: this.id, type: this.type.key, name: this.name, a: { x: r(this.a.x), z: r(this.a.z) }, b: { x: r(this.b.x), z: r(this.b.z) }, open: this.open, color: this.color };
+  }
+}

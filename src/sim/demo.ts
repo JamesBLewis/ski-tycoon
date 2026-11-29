@@ -1,0 +1,116 @@
+import { VILLAGE, type Vec2 } from '../config';
+import type { Game } from './game';
+import { LIFT_TYPES, planLift } from './lifts';
+import { planRun, sampleSpline } from './runs';
+
+/** Seed of the hand-checked demo mountain. */
+export const DEMO_SEED = 7;
+
+/** Nudge a wanted top station around until the lift is buildable. */
+function liftTo(game: Game, type: string, base: Vec2, top: Vec2): Vec2 | null {
+  for (let r = 0; r <= 60; r += 12) {
+    for (let a = 0; a < 8; a++) {
+      const p = { x: top.x + Math.cos(a * 0.785) * r, z: top.z + Math.sin(a * 0.785) * r };
+      if (planLift(LIFT_TYPES[type], base, p, game.terrain).valid) return p;
+      if (r === 0) break;
+    }
+  }
+  return null;
+}
+
+/** Look around the village for the tallest lift line whose way back down is a green run. */
+function findBeginnerLift(game: Game): { a: Vec2; b: Vec2 } | null {
+  let best: { a: Vec2; b: Vec2 } | null = null, bestRise = 0;
+  for (let x = -320; x <= -90; x += 20) {
+    for (let z = 150; z <= 330; z += 18) {
+      const d = Math.hypot(x - VILLAGE.x, z - VILLAGE.z);
+      const a = { x: VILLAGE.x + ((x - VILLAGE.x) / d) * 88, z: VILLAGE.z + ((z - VILLAGE.z) / d) * 88 };
+      const b = { x, z };
+      const lift = planLift(LIFT_TYPES.double, a, b, game.terrain);
+      if (!lift.valid || lift.dist < 170 || lift.rise <= bestRise) continue;
+      const run = planRun(sweep([b, { x: a.x + 10, z: a.z + 16 }], 14, 2), 30, game.terrain);
+      if (run.valid && run.difficulty === 0) {
+        best = { a, b };
+        bestRise = lift.rise;
+      }
+    }
+  }
+  return best;
+}
+
+/** Control points for a run that sweeps through `stops` in gentle S-turns. */
+export function sweep(stops: Vec2[], amp: number, waves: number): Vec2[] {
+  const base = sampleSpline(stops, 62);
+  return base.map((p, i) => {
+    if (i === 0 || i === base.length - 1) return p;
+    const a = base[i - 1], b = base[i + 1];
+    const d = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+    const off = amp * Math.sin((Math.PI * waves * i) / (base.length - 1));
+    return { x: p.x - ((b.z - a.z) / d) * off, z: p.z + ((b.x - a.x) / d) * off };
+  });
+}
+
+/** Lay a run through the stops, trying a few shapes until one is skiable (ideally of the wanted grade). */
+export function layRun(game: Game, stops: Vec2[], width: number, want = -1): boolean {
+  let fallback: Vec2[] | null = null;
+  for (const amp of [22, -22, 12, -12, 34, -34, 0]) {
+    for (const waves of [2, 3, 1]) {
+      const pts = sweep(stops, amp, waves);
+      const plan = planRun(pts, width, game.terrain);
+      if (!plan.valid) continue;
+      if (want < 0 || plan.difficulty === want) return game.addRun(pts, width, { free: true }).ok;
+      fallback ??= pts;
+    }
+  }
+  return fallback ? game.addRun(fallback, width, { free: true }).ok : false;
+}
+
+/**
+ * A small working resort for the demo: a beginner chair, a main quad, an upper lift,
+ * runs of several grades, a lodge, a hut and a lookout. Everything is placed for free.
+ */
+export function buildDemo(game: Game) {
+  const exit = (i: number): Vec2 => {
+    const l = game.lifts[i];
+    return { x: l.b.x + l.dirX * 12, z: l.b.z + l.dirZ * 12 };
+  };
+  const behind = (i: number): Vec2 => ({ x: game.lifts[i].a.x - game.lifts[i].dirX * 14, z: game.lifts[i].a.z - game.lifts[i].dirZ * 14 });
+
+  // Beginner double chair on the gentle apron west of the village.
+  const beginner = findBeginnerLift(game) ?? { a: { x: -62, z: 362 }, b: { x: -232, z: 208 } };
+  game.addLift('double', beginner.a, beginner.b, { free: true });
+  // Main quad up the middle.
+  const a1 = { x: 44, z: 348 };
+  const b1 = liftTo(game, 'quad', a1, { x: 110, z: -40 });
+  if (b1) game.addLift('quad', a1, b1, { free: true });
+
+  if (game.lifts.length === 2) {
+    // Two greens fanning out either side of the beginner chair.
+    const l0 = game.lifts[0];
+    const mid = { x: (l0.a.x + l0.b.x) / 2, z: (l0.a.z + l0.b.z) / 2 };
+    const side = (k: number): Vec2 => ({ x: mid.x - l0.dirZ * k, z: mid.z + l0.dirX * k });
+    layRun(game, [exit(0), side(-58), { x: l0.a.x + 26, z: l0.a.z + 14 }], 32, 0);
+    layRun(game, [exit(0), side(62), { x: l0.a.x - 30, z: l0.a.z + 26 }], 28, 0);
+    layRun(game, [exit(1), { x: 160, z: 150 }, { x: 70, z: 372 }], 30, 1);
+    layRun(game, [exit(1), { x: 0, z: 40 }, { x: -130, z: 140 }, exit(0)], 24, -1);
+    layRun(game, [exit(1), { x: 270, z: 60 }, { x: 250, z: 250 }, { x: 104, z: 384 }], 24, 2);
+
+    // Upper lift from beside the quad's top station towards the summit ridge.
+    const a2 = { x: game.lifts[1].b.x - 34, z: game.lifts[1].b.z + 4 };
+    const b2 = liftTo(game, 'quad', a2, { x: -40, z: -270 });
+    if (b2) {
+      game.addLift('quad', a2, b2, { free: true });
+      layRun(game, [exit(2), behind(2)], 28, 2);
+      layRun(game, [exit(2), { x: 90, z: -200 }, behind(2)], 24, 3);
+      layRun(game, [exit(2), { x: -130, z: -150 }, { x: -40, z: -40 }, behind(2)], 26, 1);
+      for (const [dx, dz] of [[30, -6], [-30, 10], [10, -34], [34, 24]]) {
+        if (game.addBuilding('lookout', game.lifts[2].b.x + dx, game.lifts[2].b.z + dz, 0.4, { free: true }).ok) break;
+      }
+    }
+    for (const [dx, dz] of [[36, 20], [40, -10], [-40, -20]]) {
+      if (game.addBuilding('hut', game.lifts[1].b.x + dx, game.lifts[1].b.z + dz, 2.4, { free: true }).ok) break;
+    }
+  }
+  game.addBuilding('lodge', -34, 398, 0.5, { free: true });
+  game.money = 60000;
+}

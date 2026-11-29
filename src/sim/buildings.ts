@@ -1,0 +1,119 @@
+import type { Vec2 } from '../config';
+import type { Terrain } from '../world/terrain';
+
+export interface BuildingType {
+  key: string;
+  name: string;
+  blurb: string;
+  cost: number;
+  /** Upkeep per game hour. */
+  upkeep: number;
+  capacity: number;
+  /** Seconds a guest spends inside. */
+  stay: number;
+  /** Default price charged per visit. */
+  price: number;
+  food: boolean;
+  /** Fraction of hunger removed by a visit. */
+  relief: number;
+  energy: number;
+  joy: number;
+  /** Footprint radius, for placement and tree clearing. */
+  radius: number;
+}
+
+export const BUILDING_TYPES: Record<string, BuildingType> = {
+  lodge: {
+    key: 'lodge', name: 'Lodge', blurb: 'A big restaurant. Hungry guests eat, rest and warm up.',
+    cost: 16000, upkeep: 38, capacity: 26, stay: 9, price: 16, food: true, relief: 1, energy: 22, joy: 6, radius: 17,
+  },
+  hut: {
+    key: 'hut', name: 'Cocoa Hut', blurb: 'A small snack stop. Put one up the mountain.',
+    cost: 4500, upkeep: 10, capacity: 7, stay: 4.5, price: 7, food: true, relief: 0.65, energy: 8, joy: 4, radius: 8,
+  },
+  lookout: {
+    key: 'lookout', name: 'Lookout', blurb: 'A viewing deck. The higher it sits, the happier it makes guests.',
+    cost: 3000, upkeep: 4, capacity: 10, stay: 3.5, price: 0, food: false, relief: 0, energy: 0, joy: 5, radius: 8,
+  },
+};
+export const BUILDING_ORDER = ['lodge', 'hut', 'lookout'];
+
+export interface BuildingData {
+  id: number;
+  type: string;
+  name: string;
+  x: number;
+  z: number;
+  rot: number;
+  price: number;
+  open: boolean;
+}
+
+export class Building {
+  id: number;
+  type: BuildingType;
+  name: string;
+  x: number;
+  z: number;
+  y = 0;
+  rot: number;
+  price: number;
+  open: boolean;
+  occupants = 0;
+  visitsToday = 0;
+  visitsTotal = 0;
+  incomeToday = 0;
+
+  constructor(data: BuildingData, type: BuildingType, terrain: Terrain) {
+    this.id = data.id;
+    this.type = type;
+    this.name = data.name;
+    this.x = data.x;
+    this.z = data.z;
+    this.rot = data.rot;
+    this.price = data.price;
+    this.open = data.open;
+    this.y = siteHeight(terrain, this.x, this.z, type.radius);
+  }
+
+  /** Where guests walk to (just in front of the door). */
+  door(out: Vec2): Vec2 {
+    const r = this.type.radius * 0.8;
+    out.x = this.x + Math.sin(this.rot) * r;
+    out.z = this.z + Math.cos(this.rot) * r;
+    return out;
+  }
+
+  toData(): BuildingData {
+    const r = (v: number) => Math.round(v * 10) / 10;
+    return { id: this.id, type: this.type.key, name: this.name, x: r(this.x), z: r(this.z), rot: this.rot, price: this.price, open: this.open };
+  }
+}
+
+/** Floor height for a building: the highest ground under its footprint. */
+export function siteHeight(terrain: Terrain, x: number, z: number, radius: number): number {
+  let y = terrain.heightAt(x, z);
+  for (let k = 0; k < 8; k++) {
+    const a = (k / 8) * Math.PI * 2;
+    y = Math.max(y, terrain.heightAt(x + Math.cos(a) * radius * 0.8, z + Math.sin(a) * radius * 0.8));
+  }
+  return y;
+}
+
+export interface SitePlan {
+  valid: boolean;
+  reason: string;
+}
+
+export function planBuilding(type: BuildingType, x: number, z: number, terrain: Terrain): SitePlan {
+  if (!terrain.inBounds(x, z, type.radius + 10)) return { valid: false, reason: 'Too close to the edge of the map' };
+  let lo = Infinity, hi = -Infinity;
+  for (let k = 0; k < 8; k++) {
+    const a = (k / 8) * Math.PI * 2;
+    const h = terrain.heightAt(x + Math.cos(a) * type.radius * 0.8, z + Math.sin(a) * type.radius * 0.8);
+    lo = Math.min(lo, h);
+    hi = Math.max(hi, h);
+  }
+  if (hi - lo > type.radius * 0.75) return { valid: false, reason: 'Too steep to build here' };
+  return { valid: true, reason: '' };
+}

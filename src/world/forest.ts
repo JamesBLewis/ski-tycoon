@@ -1,0 +1,126 @@
+import { Noise } from '../core/noise';
+import { Rng, smoothstep } from '../core/rng';
+import { VILLAGE } from '../config';
+import type { Terrain } from './terrain';
+
+const HASH = 30;
+
+/** Tree positions and which ones are still standing. Rendering reads this; building clears it. */
+export class Forest {
+  count = 0;
+  x: Float32Array;
+  y: Float32Array;
+  z: Float32Array;
+  scale: Float32Array;
+  rot: Float32Array;
+  /** 0 = snowy pine, 1 = golden larch. */
+  kind: Uint8Array;
+  alive: Uint8Array;
+  /** Indices changed since the view last synced. */
+  dirty: number[] = [];
+  private buckets = new Map<number, number[]>();
+  private stamp: Uint32Array;
+  private stampGen = 1;
+
+  constructor(terrain: Terrain, seed: number) {
+    const rng = new Rng(seed * 31 + 5);
+    const noise = new Noise(seed + 1001);
+    const xs: number[] = [], ys: number[] = [], zs: number[] = [], sc: number[] = [], ro: number[] = [], ki: number[] = [];
+    const step = 9.5;
+    const treeline = terrain.maxHeight * 0.74;
+    for (let gz = -terrain.half + 8; gz < terrain.half - 8; gz += step) {
+      for (let gx = -terrain.half + 8; gx < terrain.half - 8; gx += step) {
+        const x = gx + (rng.next() - 0.5) * step * 0.9;
+        const z = gz + (rng.next() - 0.5) * step * 0.9;
+        const roll = rng.next(), sRoll = rng.next(), rRoll = rng.next(), kRoll = rng.next();
+        const y = terrain.heightAt(x, z);
+        const clump = noise.fbm(x * 0.0052, z * 0.0052, 3) * 0.5 + 0.5;
+        let density = smoothstep(0.46, 0.58, clump);
+        density *= 1 - smoothstep(treeline * 0.78, treeline, y);
+        const slope = terrain.slopeAt(x, z);
+        density *= 1 - smoothstep(30, 40, slope);
+        // Keep the village plaza and its approach clear, with a ring of trees framing it.
+        const dv = Math.hypot(x - VILLAGE.x, z - VILLAGE.z);
+        density *= smoothstep(70, 125, dv);
+        // Scattered loners above and between the forests.
+        density = Math.max(density * 0.82, y < treeline && slope < 34 && dv > 100 ? 0.012 : 0);
+        if (roll > density) continue;
+        xs.push(x);
+        ys.push(y);
+        zs.push(z);
+        sc.push(0.95 + sRoll * 0.85);
+        ro.push(rRoll * Math.PI * 2);
+        const golden = noise.noise(x * 0.008 + 50, z * 0.008 - 50) > 0.33 && y < treeline * 0.7;
+        ki.push(golden && kRoll < 0.75 ? 1 : 0);
+      }
+    }
+    this.count = xs.length;
+    this.x = Float32Array.from(xs);
+    this.y = Float32Array.from(ys);
+    this.z = Float32Array.from(zs);
+    this.scale = Float32Array.from(sc);
+    this.rot = Float32Array.from(ro);
+    this.kind = Uint8Array.from(ki);
+    this.alive = new Uint8Array(this.count).fill(1);
+    this.stamp = new Uint32Array(this.count);
+    for (let i = 0; i < this.count; i++) {
+      const k = this.key(this.x[i], this.z[i]);
+      let b = this.buckets.get(k);
+      if (!b) this.buckets.set(k, (b = []));
+      b.push(i);
+    }
+  }
+
+  private key(x: number, z: number): number {
+    return Math.floor(x / HASH + 512) * 1024 + Math.floor(z / HASH + 512);
+  }
+
+  private each(x: number, z: number, r: number, fn: (i: number) => void) {
+    const x0 = Math.floor((x - r) / HASH + 512), x1 = Math.floor((x + r) / HASH + 512);
+    const z0 = Math.floor((z - r) / HASH + 512), z1 = Math.floor((z + r) / HASH + 512);
+    const r2 = r * r;
+    for (let bx = x0; bx <= x1; bx++) {
+      for (let bz = z0; bz <= z1; bz++) {
+        const b = this.buckets.get(bx * 1024 + bz);
+        if (!b) continue;
+        for (const i of b) {
+          if (!this.alive[i]) continue;
+          const dx = this.x[i] - x, dz = this.z[i] - z;
+          if (dx * dx + dz * dz <= r2) fn(i);
+        }
+      }
+    }
+  }
+
+  /** Fell every tree within r of (x,z). Returns how many came down. */
+  clearCircle(x: number, z: number, r: number): number {
+    let n = 0;
+    this.each(x, z, r, (i) => {
+      this.alive[i] = 0;
+      this.dirty.push(i);
+      n++;
+    });
+    return n;
+  }
+
+  /** Count standing trees along a set of circles, without double counting or felling. */
+  countAlong(points: { x: number; z: number }[], r: number): number {
+    const gen = ++this.stampGen;
+    let n = 0;
+    for (const p of points) {
+      this.each(p.x, p.z, r, (i) => {
+        if (this.stamp[i] !== gen) {
+          this.stamp[i] = gen;
+          n++;
+        }
+      });
+    }
+    return n;
+  }
+
+  clearAlong(points: { x: number; z: number }[], r: number): number {
+    let n = 0;
+    for (const p of points) n += this.clearCircle(p.x, p.z, r);
+    return n;
+  }
+}
