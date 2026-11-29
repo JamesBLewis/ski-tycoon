@@ -322,13 +322,14 @@ function station(m: Model, lift: Lift, top: boolean) {
     return;
   }
   const detach = lift.has('detachable');
-  const wide = g + (key === 'gondola' ? 9 : 5.5);
-  const long = key === 'gondola' ? 20 : key === 'tbar' || key === 'rope' ? 7 : detach ? 19 : 13;
+  const wide = g + (key === 'gondola' ? 10 : 7);
+  const long = key === 'gondola' ? 22 : key === 'tbar' || key === 'rope' ? 8 : detach ? 23 : 16;
   b.box(0, -10, long * 0.18, wide + 1, 10.4, long + 2, PAL.concrete, PAL.snow);
   if (!top && lift.has('loader')) {
     // Loading conveyor under the uphill line.
-    b.box(-g / 2, 0.4, -3.5, 3.4, 0.16, 9, PAL.steelDark);
-    for (const sx of [-1, 1]) b.box(-g / 2 + sx * 1.8, 0.4, -3.5, 0.2, 0.3, 9, 0xf2c94c);
+    b.box(g / 2, 0.4, 2.5, 3.6, 0.2, 9, 0x2b3038);
+    for (const sx of [-1, 1]) b.box(g / 2 + sx * 1.9, 0.4, 2.5, 0.2, 0.34, 9, 0xf2c94c);
+    for (let i = 0; i < 6; i++) b.box(g / 2, 0.6, -1.2 + i * 1.5, 3.4, 0.03, 0.2, 0x59616e);
   }
   if (key === 'gondola') {
     for (const sx of [-1, 1]) {
@@ -344,8 +345,22 @@ function station(m: Model, lift: Lift, top: boolean) {
     b.box(-(g / 2 + 2.6), 0.4, 0.5, 2.8, 2.9, 2.8, PAL.wood, PAL.snow);
     w.box(-(g / 2 + 2.6), 1.9, -0.95, 1.4, 1, 0.14, 0xffffff);
   } else {
-    b.cyl(0, 0, 3.4, 0.85, h + 0.8, 6, PAL.steel);
-    b.cyl(0, 0, -3.2, 0.5, h + 0.8, 6, PAL.steel);
+    // A portal frame carries the terminal: two heavy legs behind the bullwheel, a lighter pair in front.
+    for (const sx of [-1, 1]) {
+      b.cyl(sx * (g / 2 + 1.6), 0, long * 0.42, 0.7, h + 0.8, 6, PAL.steel);
+      b.cyl(sx * (g / 2 + 1.6), 0, -long * 0.22, 0.45, h + 0.8, 6, PAL.steel);
+      b.beam([sx * (g / 2 + 1.6), 1.2, long * 0.42], [sx * (g / 2 + 1.6), h - 0.4, -long * 0.22], 0.24, PAL.steelDark);
+      // Service catwalk with a handrail down each flank of the terminal.
+      b.box(sx * (g / 2 + 3), h + 0.2, 1.2, 1.1, 0.14, long - 2, PAL.steelDark);
+      b.box(sx * (g / 2 + 3.5), h + 1.25, 1.2, 0.1, 0.1, long - 2, PAL.steel);
+      for (let i = 0; i <= 5; i++) b.box(sx * (g / 2 + 3.5), h + 0.3, 1.2 - (long - 2) / 2 + (i * (long - 2)) / 5, 0.1, 1, 0.1, PAL.steel);
+    }
+    b.cyl(0, 0.4, 2.2, 0.55, h - 0.2, 8, PAL.steelDark);
+    // Ladder up to the catwalk, and louvred vents over the drive.
+    for (const sx of [-0.35, 0.35]) b.box(-(g / 2 + 2.4) + sx, 0.4, long * 0.42 + 0.9, 0.08, h, 0.08, PAL.steel);
+    for (let y = 1; y < h; y += 0.8) b.box(-(g / 2 + 2.4), y, long * 0.42 + 0.9, 0.7, 0.07, 0.07, PAL.steel);
+    for (let i = 0; i < 4; i++) b.box(0, h + (detach ? 3.3 : 2.2), 4.5 - i * 1.6, g + 1.5, 0.12, 0.9, PAL.steelDark);
+    b.box(0, h + 0.7, -long / 2 + 1.4, g + 2.6, 0.9, 1.4, PAL.steelDark);
     b.box(0, h + 0.7, 1.2, g + 4.6, detach ? 2.6 : 1.5, long - 1, lift.color, PAL.snow);
     b.box(0, h + 0.35, 1.2, g + 3.8, 0.4, long - 2, PAL.steelDark);
     if (detach) {
@@ -359,7 +374,74 @@ function station(m: Model, lift: Lift, top: boolean) {
     b.box(-(g / 2 + 3.4), 0.4, 1, 3.4, 3.3, 3.4, PAL.wood, PAL.snow);
     w.box(-(g / 2 + 3.4), 2.1, -0.75, 1.8, 1.2, 0.14, 0xffffff);
   }
-  b.disc(0, h, 2.2, g / 2, 0.35, 10, PAL.steelDark);
+  b.disc(0, h, 2.2, g / 2, 0.35, 12, PAL.steelDark);
+  b.disc(0, h + 0.35, 2.2, g / 2 - 0.5, 0.2, 12, lift.color);
+  if (top) unloadArea(m, lift, wide, long);
+  else {
+    scanGates(m, lift);
+    loadArea(m, lift);
+  }
+}
+
+/** Ticket-scan turnstiles between the queue maze and the loading point (base-station frame: +Z is back). */
+function scanGates(m: Model, lift: Lift) {
+  const { body: b, glow: w } = m;
+  const g = lift.gauge;
+  const z = QUEUE_START - 2.7;
+  const right = g / 2 + QUEUE_LANE_GAP * 0.5, lanes = 4, pitch = (QUEUE_LANE_GAP * 2) / lanes;
+  for (let i = 0; i <= lanes; i++) {
+    const x = right - i * pitch;
+    // Scanner pedestal with a reader light; a paddle swings across each lane.
+    b.box(x, 0.4, z, 0.36, 1.35, 1.2, PAL.steelDark, lift.color);
+    w.box(x, 1.5, z + 0.5, 0.2, 0.2, 0.14, 0x9dffc0);
+    if (i < lanes) b.box(x - pitch * 0.5, 1.15, z - 0.2, pitch - 0.5, 0.12, 0.1, 0xf2c94c);
+  }
+  // Gantry over the gates carrying the lift's colours.
+  for (const x of [right + 0.3, right - lanes * pitch - 0.3]) b.cyl(x, 0.4, z, 0.16, 3.7, 5, PAL.steelDark);
+  b.box(right - (lanes * pitch) / 2, 3.6, z, lanes * pitch + 1.4, 0.9, 0.3, lift.color, PAL.snow);
+  for (let i = 0; i < lanes; i++) w.box(right - (i + 0.5) * pitch, 3.9, z + 0.18, 0.5, 0.3, 0.08, 0xffffff);
+}
+
+/** The loading zone under the uphill line: mat, wait and load lines, side boards and a signal. */
+function loadArea(m: Model, lift: Lift) {
+  const { body: b, glow: w } = m;
+  const x = lift.gauge / 2;
+  if (lift.type.key === 'gondola') return;
+  b.box(x, 0.4, 3.2, 4.4, 0.1, 5.4, 0x39414f);
+  b.box(x, 0.5, 5.6, 4.4, 0.04, 0.4, 0xf2c94c);
+  b.box(x, 0.5, 2, 4.4, 0.04, 0.4, 0xd94a3d);
+  for (const sx of [-1, 1]) {
+    for (const sz of [0.6, 3.2, 5.8]) b.box(x + sx * 2.5, 0.4, sz, 0.16, 1.1, 0.16, PAL.steelDark);
+    b.beam([x + sx * 2.5, 1.3, 0.6], [x + sx * 2.5, 1.3, 5.8], 0.12, 0xf2a03d);
+  }
+  b.cyl(x + 3, 0.4, 5.8, 0.12, 3, 5, PAL.steelDark);
+  b.box(x + 3, 3.2, 5.8, 0.5, 0.9, 0.3, PAL.steelDark);
+  w.box(x + 3, 3.5, 5.62, 0.3, 0.3, 0.08, 0x9dffc0);
+}
+
+/** Where riders get off (top-station frame: +Z carries on past the top): a ramp down and away, nets and a sign. */
+function unloadArea(m: Model, lift: Lift, wide: number, long: number) {
+  const { body: b, glow: w } = m;
+  const key = lift.type.key;
+  const half = wide / 2 + 0.5;
+  const z0 = long * 0.18 + long / 2 + 0.8, z1 = z0 + (lift.type.surface ? 6 : 11), drop = lift.type.surface ? 0.5 : 2.1;
+  // Packed-snow ramp falling away from the platform.
+  b.quad([-half, 0.4, z0], [half, 0.4, z0], [half + 1.5, 0.4 - drop, z1], [-half - 1.5, 0.4 - drop, z1], PAL.snow);
+  b.quad([-half, 0.4, z0], [-half - 1.5, 0.4 - drop, z1], [-half - 1.5, -8, z1], [-half, -8, z0], 0xdfe6f0);
+  b.quad([half + 1.5, 0.4 - drop, z1], [half, 0.4, z0], [half, -8, z0], [half + 1.5, -8, z1], 0xdfe6f0);
+  b.quad([-half - 1.5, 0.4 - drop, z1], [half + 1.5, 0.4 - drop, z1], [half + 1.5, -8, z1], [-half - 1.5, -8, z1], 0xdfe6f0);
+  if (key !== 'gondola') {
+    // Catch nets either side of the unload line, and the "unload here" board over it.
+    for (const sx of [-1, 1]) {
+      for (const sz of [-2, 2, 6]) b.box(sx * half, 0.4, sz, 0.18, 1.6, 0.18, 0xf2a03d);
+      b.beam([sx * half, 1.9, -2], [sx * half, 1.9, 6], 0.1, 0xf2a03d);
+      b.beam([sx * half, 1.2, -2], [sx * half, 1.2, 6], 0.1, 0xf2a03d);
+    }
+    b.box(-lift.gauge / 2, 0.42, 4.5, 4, 0.06, 0.45, 0xd94a3d);
+  }
+  for (const sx of [-1, 1]) b.cyl(sx * (half + 0.4), 0.4, z0 - 0.6, 0.14, 4.2, 5, PAL.steelDark);
+  b.box(0, 4.1, z0 - 0.6, half * 2 + 1.2, 0.9, 0.26, lift.color, PAL.snow);
+  w.box(0, 4.4, z0 - 0.42, half * 1.2, 0.3, 0.08, 0xffffff);
 }
 
 /** Rope-and-post fences marking the switchback lanes of the lift queue. */
@@ -410,8 +492,22 @@ export function liftStructure(lift: Lift, height: (x: number, z: number) => numb
     const r = (heavy ? 0.85 : lift.type.surface ? 0.32 : 0.55) * (h > 24 ? 1.35 : 1);
     b.cyl(0, -6, 0, r * 1.25, h + 6.3, 6, PAL.steel, r * 0.8);
     b.box(0, h - 0.1, 0, g + 1.8, 0.5, 0.75, PAL.steelDark);
-    for (const sx of [-1, 1]) b.box((sx * g) / 2, h - 0.45, 0, 0.4, 0.35, heavy ? 4 : 2.6, PAL.steelDark);
-    b.box(0, h + 0.4, 0, 1, 0.5, 1, lift.color, PAL.snow);
+    for (const sx of [-1, 1]) {
+      // Sheave train: a rocker beam with a row of wheels the cable rides over.
+      const len = heavy ? 4.4 : lift.type.surface ? 1.6 : 3;
+      b.box((sx * g) / 2, h - 0.5, 0, 0.3, 0.3, len, PAL.steelDark);
+      const wheels = heavy ? 4 : lift.type.surface ? 2 : 3;
+      for (let k = 0; k < wheels; k++) b.box((sx * g) / 2, h - 0.34, -len / 2 + ((k + 0.5) * len) / wheels, 0.5, 0.42, 0.42, 0x2a2e36);
+      b.beam([(sx * g) / 2, h - 0.2, 0], [sx * 0.3, h + 0.9, 0], 0.14, PAL.steelDark);
+    }
+    b.box(0, h + 0.4, 0, 1, 0.9, 1, lift.color, PAL.snow);
+    if (!lift.type.surface) {
+      // Work platform, ladder and a number board.
+      b.box(0, h - 1.5, 0.9, g * 0.5, 0.12, 1.1, PAL.steelDark);
+      b.box(0, h - 0.7, 1.45, g * 0.5, 0.08, 0.08, PAL.steel);
+      for (let y = 2.5; y < h - 1.6; y += 1.1) b.box(0, y, r * 1.25 + 0.2, 0.7, 0.08, 0.08, PAL.steel);
+      b.box(0, 2.6, r * 1.3 + 0.1, 1.1, 1.1, 0.1, lift.color);
+    }
   }
   queueFences(b, lift, height);
   b.at(0, 0, 0);
@@ -493,6 +589,9 @@ export function carrierGeometry(lift: Lift): THREE.BufferGeometry {
     for (const sx of [-1, 1]) b.beam([(sx * width) / 2, -hang + 2.8, -0.2], [(sx * width) / 2, -hang + 0.4, -0.5], 0.16, PAL.steelDark);
     b.box(0, -hang + 0.3, 0, width, 0.22, 1.2, lift.color);
     b.box(0, -hang + 0.5, -0.6, width, 1.3, 0.2, lift.color);
+    for (let k = 1; k < lift.seats; k++) b.box(-width / 2 + (k * width) / lift.seats, -hang + 0.56, -0.47, 0.06, 1.15, 0.06, PAL.steelDark);
+    for (const sx of [-1, 1]) b.box((sx * width) / 2, -hang + 0.5, 0, 0.12, 0.5, 1.1, PAL.steelDark);
+    b.box(0, -0.2, 0, 0.36, 0.4, 0.9, PAL.steelDark);
   }
   return b.build();
 }
