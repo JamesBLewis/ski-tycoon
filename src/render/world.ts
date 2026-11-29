@@ -473,7 +473,7 @@ export class World {
     }
     for (const lift of game.lifts) {
       if (this.liftViews.has(lift.id)) continue;
-      const group = this.addModel(this.scene, liftStructure(lift, (x, z) => this.terrain.heightAt(x, z)));
+      const group = this.addModel(this.scene, liftStructure(lift, (x, z) => Math.max(this.terrain.heightAt(x, z), lift.deckAt(x, z))));
       const carriers = new THREE.InstancedMesh(carrierGeometry(lift), this.structMat, lift.carriers.length);
       carriers.frustumCulled = false;
       carriers.castShadow = true;
@@ -1072,6 +1072,8 @@ export class World {
     const b = new MeshBuilder();
     const s = plan.supports;
     for (let i = 0; i < s.length; i++) {
+      // The mouth of a terminal is part of the station, not a tower of its own.
+      if (s[i].role === 'mouth') continue;
       const end = i === 0 || i === s.length - 1;
       b.cyl(s[i].x, s[i].ground - 1, s[i].z, end ? 2.6 : 0.8, s[i].top - s[i].ground + 1, 6, color);
       if (end) b.box(s[i].x, s[i].top, s[i].z, gauge + 5, 1.5, gauge + 5, color);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildDemo, DEMO_SEED } from '../src/sim/demo';
 import { Game } from '../src/sim/game';
-import { LIFT_TYPES, LIFT_UPGRADES, LOAD_AT, stationHeight, UNLOAD_AT } from '../src/sim/lifts';
+import { LIFT_TYPES, LIFT_UPGRADES, LOAD_AT, NOSE, stationHeight, TERMINAL, UNLOAD_AT } from '../src/sim/lifts';
 import { BUS_CAPACITY, planRoad } from '../src/sim/roads';
 import { CAR_SEATS } from '../src/sim/traffic';
 import { lotFromRoad } from '../src/sim/snap';
@@ -544,8 +544,13 @@ describe('lift stations', () => {
     // Low at both ends, line height from the first tower on.
     expect(sup[0].top - sup[0].ground).toBeCloseTo(stationHeight(lift.type));
     expect(sup[sup.length - 1].top - sup[sup.length - 1].ground).toBeCloseTo(stationHeight(lift.type));
-    expect(sup[1].top - sup[1].ground).toBeGreaterThanOrEqual(lift.type.cableH);
-    expect(sup[1].d).toBeLessThan(20);
+    // The rope runs level out to the nose of the terminal, and only then climbs to the first tower.
+    expect(sup.map((x) => x.role).slice(0, 3)).toEqual(['station', 'mouth', 'tower']);
+    expect(sup.map((x) => x.role).slice(-3)).toEqual(['tower', 'mouth', 'station']);
+    expect(sup[1].top).toBeCloseTo(sup[0].top);
+    expect(sup[1].d).toBeCloseTo(NOSE);
+    expect(sup[2].top - sup[2].ground).toBeGreaterThanOrEqual(lift.type.cableH);
+    expect(sup[2].d).toBeLessThan(25);
     // The loop is continuous: no jumps anywhere, including round both bullwheels.
     const p = { x: 0, y: 0, z: 0 }, q = { x: 0, y: 0, z: 0 };
     for (let u = 0; u < lift.loop; u += 0.5) {
@@ -583,6 +588,35 @@ describe('lift stations', () => {
     // Nobody rides round a bullwheel: on at the board, off before the top.
     expect(lowest).toBeGreaterThanOrEqual(LOAD_AT);
     expect(highest).toBeLessThan(lift.L - UNLOAD_AT + 2);
+  });
+
+  it('keeps the rope level through a detachable terminal and climbs from its mouth', () => {
+    const game = new Game(DEMO_SEED);
+    buildDemo(game);
+    game.money = 1e6;
+    const lift = game.lifts.find((l) => l.type.key === 'quad')!;
+    expect(lift.plan.terminal).toBeCloseTo(NOSE);
+    expect(game.setLiftUpgrade(lift.id, 'detachable').ok).toBe(true);
+    // The upgrade re-plans the line: the terminal is now long, and the rope stays under its roof.
+    expect(lift.plan.terminal).toBe(TERMINAL);
+    const sup = lift.plan.supports;
+    expect(sup[1].role).toBe('mouth');
+    expect(sup[1].d).toBe(TERMINAL);
+    const p = { x: 0, y: 0, z: 0 };
+    const base = sup[0].top, top = sup[sup.length - 1].top;
+    for (let u = 0; u <= TERMINAL; u += 1) expect(lift.cablePoint(u, p).y).toBeCloseTo(base, 5);
+    for (let u = lift.L - TERMINAL; u <= lift.L; u += 1) expect(lift.cablePoint(u, p).y).toBeCloseTo(top, 5);
+    expect(lift.cablePoint(TERMINAL + 6, p).y).toBeGreaterThan(base + 1);
+    // The deck is level and never below the ground, so the level rope clears everything under it.
+    for (let d = 0; d <= TERMINAL; d += 2) {
+      const x = lift.a.x + lift.dirX * d, z = lift.a.z + lift.dirZ * d;
+      expect(sup[0].ground).toBeGreaterThanOrEqual(game.terrain.heightAt(x, z) - 1e-6);
+      expect(game.surfaceAt(x, z)).toBeCloseTo(sup[0].ground + 0.4, 5);
+    }
+    // Guests still load and ride, standing on the deck.
+    until(game, 10);
+    expect(lift.ridersToday).toBeGreaterThan(15);
+    expect(game.issues.filter((i) => i.kind === 'lift')).toEqual([]);
   });
 
   it('slows detachable carriers through the terminals so they bunch there', () => {

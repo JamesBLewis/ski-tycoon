@@ -575,11 +575,22 @@ export class Game {
 
   // ---------------------------------------------------------------- earthworks
 
+  /** What a guest stands on at (x, z): the snow, or a station deck or ramp built up over it. */
+  surfaceAt(x: number, z: number): number {
+    let y = this.terrain.heightAt(x, z);
+    for (const l of this.lifts) {
+      if (Math.abs(x - l.a.x) + Math.abs(z - l.a.z) > 110 && Math.abs(x - l.b.x) + Math.abs(z - l.b.z) > 60) continue;
+      const deck = l.deckAt(x, z);
+      if (deck > y) y = deck;
+    }
+    return y;
+  }
+
   /** Ground that cannot be reshaped: the village, and anything standing on foundations. */
   terrainLocked(x: number, z: number): boolean {
     if (Math.hypot(x - VILLAGE.x, z - VILLAGE.z) < VILLAGE_RADIUS + 14) return true;
     if (Math.hypot(x - DEPOT.x, z - DEPOT.z) < 34) return true;
-    for (const l of this.lifts) if (Math.hypot(l.a.x - x, l.a.z - z) < 20 || Math.hypot(l.b.x - x, l.b.z - z) < 20) return true;
+    for (const l of this.lifts) if (Math.hypot(l.a.x - x, l.a.z - z) < 20 || Math.hypot(l.b.x - x, l.b.z - z) < 20 || l.deckAt(x, z) > -Infinity) return true;
     for (const b of this.buildings) if (Math.hypot(b.x - x, b.z - z) < b.type.radius + 12) return true;
     for (const l of this.lots) if (insideLot(l, x, z, 8)) return true;
     return false;
@@ -600,7 +611,7 @@ export class Game {
     if (cost > this.money) broken = `Not enough money ($${cost.toLocaleString()} needed)`;
     for (const l of this.lifts) {
       if (broken || nearestOnPath([l.a, l.b], x, z).dist > reach) continue;
-      const plan = planLift(l.type, l.a, l.b, t);
+      const plan = planLift(l.type, l.a, l.b, t, l.has('detachable'));
       if (!plan.valid) broken = `That would undermine ${l.name}: ${plan.reason.toLowerCase()}`;
     }
     for (const r of this.runs) {
@@ -1012,6 +1023,10 @@ export class Game {
     if (!def.fits(lift.type)) return { ok: false, reason: `Not available on a ${lift.type.name}` };
     const first = def.needs?.(lift);
     if (first) return this.refuse(`${lift.name} needs ${LIFT_UPGRADES[first].name(lift.type).toLowerCase()} first`);
+    if (key === 'detachable') {
+      const plan = planLift(lift.type, lift.a, lift.b, this.terrain, true);
+      if (!plan.valid) return this.refuse(`${lift.name} has no room for a detachable terminal: ${plan.reason.toLowerCase()}`);
+    }
     const cost = def.cost(lift);
     if (cost > this.money) return this.refuse(`Not enough money ($${cost.toLocaleString()} needed)`);
     if (key === 'cafe') {
@@ -1034,8 +1049,8 @@ export class Game {
     }
     this.spend(cost, 'construction');
     lift.upgrades.add(key);
-    lift.version++;
-    lift.respace();
+    // A wider chair or a longer terminal changes the shape of the line itself.
+    lift.rebuild(this.terrain);
     this.toast(`${lift.name}: ${def.name(lift.type).toLowerCase()} fitted`, 'good');
     this.changed();
     return { ok: true, reason: '', item: lift };
