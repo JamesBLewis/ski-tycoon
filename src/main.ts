@@ -51,7 +51,12 @@ function makeGame(kind: StartKind, resume?: SaveData): Game {
   }
   if (kind === 'random') return new Game(1 + Math.floor(Math.random() * 99999));
   const game = new Game(DEMO_SEED);
-  if (kind === 'demo') buildDemo(game);
+  if (kind === 'demo') {
+    buildDemo(game);
+    // Open on a busy mid-morning rather than an empty mountain at dawn.
+    for (let i = 0; i < 1100; i++) game.tick(0.1);
+    game.money = 60000;
+  }
   return game;
 }
 
@@ -83,6 +88,8 @@ function start(kind: StartKind, resume?: SaveData) {
   session = { game, world, rig, tools, ui, canvas };
   (window as any).app = session;
   resize();
+  if (kind === 'demo' && !resume) rig.frame(30, 170, 950, 0.5, 0.58);
+  else rig.frame(0, 100, 1500, 0.3, 0.6);
 }
 
 function resize() {
@@ -114,6 +121,7 @@ function frame(now: number) {
     const { game, world, rig, ui } = session;
     try {
       game.tick(dt);
+      if (!playing) rig.drift(dt * 0.035);
       rig.update(dt);
       world.focus.copy(rig.target);
       world.focusDist = rig.dist;

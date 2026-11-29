@@ -41,7 +41,7 @@ export interface Ring {
 /** Everything drawn in 3D: the mountain, structures, guests, lighting and build previews. */
 export class World {
   readonly scene = new THREE.Scene();
-  readonly camera = new THREE.PerspectiveCamera(32, 1, 4, 6000);
+  readonly camera = new THREE.PerspectiveCamera(32, 1, 4, 14000);
   readonly renderer: THREE.WebGLRenderer;
   readonly ground: GroundTexture;
   /** 0 by day, 1 at night: drives window glow. */
@@ -104,7 +104,7 @@ export class World {
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 1.2;
     this.sun.shadow.camera.near = 100;
-    this.sun.shadow.camera.far = 3600;
+    this.sun.shadow.camera.far = 4200;
     this.scene.add(this.sun, this.sun.target, this.hemi);
 
     this.ground = new GroundTexture(game, this.mobile ? 1536 : 2048);
@@ -402,6 +402,10 @@ export class World {
     }
 
     if (Math.abs(game.hour - this.lastHour) > 0.02) this.setDaylight(game.hour);
+    // Haze starts behind whatever the camera is looking at, however far out it is zoomed.
+    const fog = this.scene.fog as THREE.Fog;
+    fog.near = this.focusDist * 1.15 + 500;
+    fog.far = this.focusDist * 3 + 3200;
     this.fitShadows();
   }
 

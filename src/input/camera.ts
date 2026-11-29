@@ -4,6 +4,7 @@ import { VILLAGE } from '../config';
 import type { Terrain } from '../world/terrain';
 
 const TAP_SLOP = 9;
+const MIN_DIST = 70;
 
 /**
  * Orbit camera for a diorama: drag to pan, right-drag or two-finger twist to rotate,
@@ -35,7 +36,7 @@ export class CameraRig {
     on(dom, 'pointercancel', (e: PointerEvent) => this.pointers.delete(e.pointerId));
     on(dom, 'wheel', (e: WheelEvent) => {
       e.preventDefault();
-      this.goal.dist = clamp(this.goal.dist * Math.exp(e.deltaY * 0.0011), 70, 1900);
+      this.goal.dist = clamp(this.goal.dist * Math.exp(e.deltaY * 0.0011), MIN_DIST, this.maxDist);
     }, { passive: false });
     on(dom, 'contextmenu', (e: Event) => e.preventDefault());
     on(window, 'keydown', (e: KeyboardEvent) => {
@@ -50,6 +51,23 @@ export class CameraRig {
 
   dispose() {
     for (const fn of this.cleanup) fn();
+  }
+
+  /** How much further back a tall, narrow screen has to sit to see the same width of mountain. */
+  get portrait(): number {
+    const aspect = (this.dom.clientWidth || innerWidth) / (this.dom.clientHeight || innerHeight);
+    return clamp(1 / (aspect * 1.1), 1, 2.1);
+  }
+  get maxDist(): number { return 1900 * this.portrait; }
+
+  /** Frame a spot from a given distance, pulling back on portrait screens. */
+  frame(x: number, z: number, dist: number, yaw: number, pitch: number) {
+    this.setView(x, z, Math.min(this.maxDist, dist * this.portrait), yaw, pitch);
+  }
+
+  /** Slow turntable drift, used behind the title card. */
+  drift(dyaw: number) {
+    this.goal.yaw += dyaw;
   }
 
   private down(e: PointerEvent) {
@@ -82,7 +100,7 @@ export class CameraRig {
       const angle = Math.atan2(b.y - a.y, b.x - a.x);
       const cy = (a.y + b.y) / 2;
       if (this.pinch.dist > 0) {
-        this.goal.dist = clamp((this.goal.dist * this.pinch.dist) / Math.max(20, dist), 70, 1900);
+        this.goal.dist = clamp((this.goal.dist * this.pinch.dist) / Math.max(20, dist), MIN_DIST, this.maxDist);
         let da = angle - this.pinch.angle;
         if (da > Math.PI) da -= Math.PI * 2;
         if (da < -Math.PI) da += Math.PI * 2;
@@ -164,8 +182,8 @@ export class CameraRig {
     }
     if (k.has('q')) this.goal.yaw += dt * 1.4;
     if (k.has('e')) this.goal.yaw -= dt * 1.4;
-    if (k.has('=') || k.has('+')) this.goal.dist = clamp(this.goal.dist * (1 - dt * 1.5), 70, 1900);
-    if (k.has('-')) this.goal.dist = clamp(this.goal.dist * (1 + dt * 1.5), 70, 1900);
+    if (k.has('=') || k.has('+')) this.goal.dist = clamp(this.goal.dist * (1 - dt * 1.5), MIN_DIST, this.maxDist);
+    if (k.has('-')) this.goal.dist = clamp(this.goal.dist * (1 + dt * 1.5), MIN_DIST, this.maxDist);
     if (this.follow) {
       this.goal.x = this.follow.x;
       this.goal.z = this.follow.z;
