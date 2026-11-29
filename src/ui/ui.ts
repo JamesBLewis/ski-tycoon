@@ -63,6 +63,8 @@ const SKILL_COLORS = ['#2fa84f', '#2d7dd2', '#1c2230', '#c0392b'];
 export interface AppHooks {
   save(): void;
   newGame(kind: 'demo' | 'empty' | 'random'): void;
+  soundOn: () => boolean;
+  setSound: (on: boolean) => void;
 }
 
 type PanelKind = 'none' | 'inspect' | 'guests' | 'finance' | 'ops' | 'menu';
@@ -722,12 +724,19 @@ export class UI {
         h('button.btn.light.wide', { onclick: () => this.hooks.newGame('demo') }, 'Load the demo resort'),
         h('button.btn.light.wide', { onclick: () => this.hooks.newGame('empty') }, 'New empty mountain'),
         h('button.btn.light.wide', { onclick: () => this.hooks.newGame('random') }, 'New random mountain'),
-        h('h3', 'Display'),
+        h('h3', 'Display and sound'),
         (() => {
           const b = h('button.btn.light.wide', { onclick: () => {
             this.world.blur = !this.world.blur;
             b.textContent = `Miniature blur: ${this.world.blur ? 'on' : 'off'}`;
           } }, `Miniature blur: ${this.world.blur ? 'on' : 'off'}`);
+          return b;
+        })(),
+        (() => {
+          const b = h('button.btn.light.wide', { onclick: () => {
+            this.hooks.setSound(!this.hooks.soundOn());
+            b.textContent = `Sound: ${this.hooks.soundOn() ? 'on' : 'off'}`;
+          } }, `Sound: ${this.hooks.soundOn() ? 'on' : 'off'}`);
           return b;
         })(),
         h('h3', 'Controls'),
