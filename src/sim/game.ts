@@ -103,6 +103,13 @@ export const RED_DAYS = 3;
 /** Day tickets sold from this hour on are afternoon tickets. */
 export const AFTERNOON = 12.5;
 
+/** Why a guest was hurt. `conditions` is the one the resort could have prevented by looking after the snow. */
+export type InjuryCause = 'collision' | 'conditions' | 'terrain' | 'weather' | 'park';
+export const INJURY_CAUSES: InjuryCause[] = ['conditions', 'collision', 'terrain', 'weather', 'park'];
+const noInjuries = (): Record<InjuryCause, number> => ({ collision: 0, conditions: 0, terrain: 0, weather: 0, park: 0 });
+/** Injuries per hundred guests that people shrug off as part of skiing; above it, word gets round. */
+export const SAFE_RATE = 1;
+
 export interface Issue {
   kind: 'run' | 'lift' | 'building' | 'lot';
   id: number;
@@ -152,6 +159,7 @@ export interface SaveData {
   afternoonPct?: number;
   stayPct?: number;
   campaign?: { key: string; daysLeft: number } | null;
+  injuryRate?: number;
 }
 
 const TREE_COST = 12;
@@ -275,6 +283,9 @@ export class Game {
   afternoonPct = 70;
   stayPct = 85;
   campaign: { key: string; daysLeft: number } | null = null;
+  /** Guests hurt today, by cause, and the resort's running record in injuries per hundred guests. */
+  injuries: Record<InjuryCause, number> = noInjuries();
+  injuryRate = 0;
 
   constructor(readonly seed: number) {
     this.terrain = new Terrain(seed);
@@ -460,7 +471,7 @@ export class Game {
       r.depth = this.weather.base * (0.72 + 0.56 * r.altitude) + r.madeSnow;
       // A little hysteresis so a run on the edge does not flicker open and shut.
       const noSnow = r.closed === 'snow' ? r.depth < CLOSED_COVER + 3 : r.depth < CLOSED_COVER;
-      const closed = noSnow ? 'snow' : dark && !r.lit ? 'dark' : '';
+      const closed = noSnow ? 'snow' : r.shut ? 'shut' : dark && !r.lit ? 'dark' : '';
       const soon = !r.lit && !dark && h >= DUSK - 0.75;
       if (closed !== r.closed) {
         if (closed === 'snow') this.toast(`${r.name} has closed: only ${Math.round(r.depth)} cm of snow left`, 'bad');
@@ -837,6 +848,49 @@ export class Game {
     return true;
   }
 
+  /** Rope a run off (or take the rope down). Guests on it ski it out; nobody else starts down. */
+  setRunShut(id: number, shut: boolean) {
+    const run = this.runById(id);
+    if (!run || run.shut === shut) return;
+    run.shut = shut;
+    this.toast(shut ? `${run.name} is closed until you reopen it` : `${run.name} is open again`, 'info');
+    this.changed();
+  }
+
+  /** How hard a run skis right now, weather included, on the grade scale (see `Run.challenge`). */
+  challenge(run: Run): number {
+    return run.challenge + this.weatherGrades;
+  }
+
+  /** What the weather adds to every run: flat light and wind in a storm, heavy slush in the rain. */
+  get weatherGrades(): number {
+    return this.weather.storming(this.hour) ? 0.35 : this.weather.raining ? 0.2 : 0;
+  }
+
+  /** A guest has been hurt. It goes on the resort's record, and on its conscience if the snow was to blame. */
+  injured(run: Run, cause: InjuryCause) {
+    this.injuries[cause]++;
+    run.injuriesToday++;
+    if (cause === 'conditions') this.ratingEma = Math.max(0, this.ratingEma - 0.2);
+    if (run.injuriesToday === 3) {
+      const h = run.hazards();
+      const why = h.moguls + h.ice > 0.5 ? 'It is skied out: send a snowcat, or close it.'
+        : h.thin > 0.15 ? 'The cover is too thin: close it, or make snow.'
+          : h.crowd > 0.15 ? 'It is too crowded: guests need more runs like it.' : 'Ski patrol is stretched.';
+      this.toast(`Three guests have been hurt on ${run.name} today. ${why}`, 'bad');
+      this.findIssues();
+    }
+  }
+
+  get injuriesToday(): number {
+    return INJURY_CAUSES.reduce((n, c) => n + this.injuries[c], 0);
+  }
+
+  /** How the safety record colours demand: a resort where people keep getting hurt loses its day-trippers. */
+  get safetyFactor(): number {
+    return clamp(1.03 - 0.035 * Math.max(0, this.injuryRate - SAFE_RATE), 0.75, 1.03);
+  }
+
   setRunGroom(id: number, groom: boolean) {
     const run = this.runById(id);
     if (!run) return;
@@ -1098,7 +1152,7 @@ export class Game {
   get guestDemand(): number {
     const openLifts = this.lifts.filter((l) => l.open).length;
     if (!openLifts) return 0;
-    const open = this.runs.filter((r) => r.closed !== 'snow');
+    const open = this.runs.filter((r) => !r.out);
     // Somewhere to stay turns a day trip into a holiday, and a ski school brings the beginners.
     const school = this.buildings.some((b) => b.open && b.type.school), hire = this.buildings.some((b) => b.open && b.type.hire);
     const size = 22 + 17 * open.length + 10 * open.filter((r) => r.park).length + 15 * openLifts + 6 * this.buildings.filter((b) => b.type.visit).length + 0.8 * this.beds + (school ? 8 : 0);
@@ -1108,7 +1162,7 @@ export class Game {
     // After dark only the floodlit part of the mountain counts.
     const night = this.dark ? open.filter((r) => r.lit).length / Math.max(1, open.length) : 1;
     const ads = this.campaign ? CAMPAIGNS[this.campaign.key]?.boost ?? 0 : 0;
-    return Math.round(size * popularity * price * this.weather.demand * this.weather.crowds * (1 + ads) * (hire ? 1.03 : 1) * night);
+    return Math.round(size * popularity * price * this.weather.demand * this.weather.crowds * (1 + ads) * (hire ? 1.03 : 1) * this.safetyFactor * night);
   }
 
   private spawnGuests(dt: number) {
@@ -1174,6 +1228,10 @@ export class Game {
     this.history.push({ day: this.day, guests: this.guestsToday, income, expenses, rating: Math.round(this.rating) });
     if (this.history.length > 14) this.history.shift();
     const profit = earned + running;
+    // The safety record: mostly the last few days, so one bad day is forgiven and a habit is not.
+    const hurt = this.injuriesToday;
+    if (this.guestsToday >= 20 || hurt) this.injuryRate += ((hurt / Math.max(40, this.guestsToday)) * 100 - this.injuryRate) * 0.4;
+    this.injuries = noInjuries();
     this.season.guests += this.guestsToday;
     this.season.profit += profit;
     this.season.ratingSum += this.rating;
@@ -1187,7 +1245,7 @@ export class Game {
       lift.ridersToday = 0;
       lift.costToday = 0;
     }
-    for (const r of this.runs) r.visitsToday = 0;
+    for (const r of this.runs) r.visitsToday = r.fallsToday = r.injuriesToday = 0;
     this.patrol.rescuedToday = 0;
     this.patrol.abandonedToday = 0;
     for (const b of this.buildings) {
@@ -1454,7 +1512,7 @@ export class Game {
       l.closingSoon = false;
     }
     for (const r of this.runs) {
-      r.closed = '';
+      r.closed = r.shut ? 'shut' : '';
       r.closingSoon = false;
     }
     const g = new ResortGraph();
@@ -1496,6 +1554,7 @@ export class Game {
       if (l.open && !l.connected) issues.push({ kind: 'lot', id: l.id, text: `${l.name}: no road reaches its driveways, so nobody can park here` });
     }
     for (const r of this.runs) {
+      if (r.shut) continue;
       const nodes = g.nodesOfRun(r.id)!;
       const start = nodes[0], end = nodes[nodes.length - 1];
       if (g.home[3][end.id] === Infinity) issues.push({ kind: 'run', id: r.id, text: `${r.name}: a dead end. Finish it at a lift, another run or the village` });
@@ -1506,6 +1565,9 @@ export class Game {
     }
     for (const r of this.runs) {
       if (r.closed === 'snow') issues.push({ kind: 'run', id: r.id, text: `${r.name}: closed, not enough snow. ${r.snowmaking ? 'Its snow guns need a cold night' : 'Snowmaking would rebuild the cover'}` });
+    }
+    for (const r of this.runs) {
+      if (r.injuriesToday >= 3) issues.push({ kind: 'run', id: r.id, text: `${r.name}: ${r.injuriesToday} guests hurt here today. Groom it, thin the crowd, or close it` });
     }
     for (const r of this.runs) {
       if (r.rough) issues.push({ kind: 'run', id: r.id, text: `${r.name}: chopped up and skiing like a ${DIFF_NAMES[r.rating]}. It needs grooming` });
@@ -1525,6 +1587,7 @@ export class Game {
       staff: { ...this.staff }, roster: this.roster, weather: this.weather.toData(), roads: this.roads.map((r) => r.toData()), terrain: this.terrain.edits(), buses: this.buses,
       lots: this.lots.map((l) => l.toData()),
       loan: this.loan, inRed: this.inRed, bailouts: this.bailouts, season: { ...this.season, profit: Math.round(this.season.profit), ratingSum: Math.round(this.season.ratingSum) },
+      injuryRate: Math.round(this.injuryRate * 100) / 100,
       targets: this.targets, seasonNo: this.seasonNo, stars: this.stars, reports: this.reports, afternoonPct: this.afternoonPct, stayPct: this.stayPct, campaign: this.campaign,
     };
   }
@@ -1561,6 +1624,7 @@ export class Game {
     g.targets = data.targets ?? seasonTargets(g.seasonNo);
     g.stars = data.stars ?? 0;
     g.reports = data.reports ?? [];
+    g.injuryRate = data.injuryRate ?? 0;
     g.afternoonPct = data.afternoonPct ?? 70;
     g.stayPct = data.stayPct ?? 85;
     g.campaign = data.campaign && CAMPAIGNS[data.campaign.key] ? { ...data.campaign } : null;

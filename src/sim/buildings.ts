@@ -94,8 +94,8 @@ BUILDING_TYPES.hotel = {
 export const HIRE_SHARE = [0.6, 0.35, 0.15, 0.05];
 /** Share of each skill level that wants a lesson, given the chance. */
 export const LESSON_SHARE = [0.32, 0.1, 0, 0];
-/** A lesson makes this share of pupils a grade better. */
-export const LESSON_WORKS = 0.7;
+/** What a lesson adds to a pupil's ability, in grades: enough to lift about seven in ten up a level. */
+export const LESSON_GAIN = [0.45, 1.0] as const;
 /** How far a guest will walk from where they arrived to the hire shop or the ski school. */
 export const SERVICE_REACH = 240;
 export const BUILDING_ORDER = ['lodge', 'cafe', 'hut', 'toilet', 'lookout', 'hire', 'school', 'chalet', 'hotel', 'kiosk', 'staffbase'];

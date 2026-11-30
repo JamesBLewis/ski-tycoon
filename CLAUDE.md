@@ -130,6 +130,27 @@ form where people ski. Snowcats flatten the sites they pass over, including on a
 the lopsided bump shape, shared by the mesh and by `heightAt`, which guests ride over. In a field, guests ski by skill
 (`bumpMode` in `sim/skiers.ts`): experts follow the troughs, intermediates turn on the tops, beginners traverse.
 
+### Skill, challenge and injuries
+
+Ability and difficulty share one scale: 0 to 1 green, 1 to 2 blue, 2 to 3 black, 3 up double black (`slopeGrade`
+in `config.ts`; `Math.floor` of it is the old integer class). `Skier.ability` is continuous and `Skier.skill` is
+always its floor; `RunPlan.grade` is the continuous version of `difficulty`. `Run.hazards()` is what the state of
+the run adds (moguls, ice, thin cover, crowding, minus a little for corduroy), `Run.challenge` is grade plus those,
+and `game.challenge(run)` adds the weather. `skiers.margin(sk, run)` is challenge minus ability minus `COMFORT`:
+positive means out of their depth, and `fallRate`, `injuryChance`, `crashRate` and `practiceGain` (pure functions at
+the top of `sim/skiers.ts`) all take it. `improve` is the only place ability changes (lessons, clean descents).
+
+The graph routes on `plan.difficulty`, not on the state of the snow: guests go by the trail map. That is the point
+of the system. A neglected blue still attracts intermediates, and the consequence is falls and injuries rather than
+the run quietly dropping out of their network. `Skier.wary` is the only feedback: one frightening descent and they
+avoid that run for the day. `Run.rating` (difficulty plus one when `rough`) still drives how they ski and feel.
+
+Every injury goes through `fall(sk, run, chance, cause)` and `game.injured(run, cause)`. `blame` decides the cause:
+`conditions` means the run would have been within them had it been looked after, and is the one that costs
+reputation directly. `closeDay` folds the day into `game.injuryRate` (per 100 guests), which scales demand through
+`safetyFactor`. `Run.shut` is the player's rope: `closed` becomes `'shut'`, and `Run.out` (no snow, or shut) is what
+"not part of the mountain" means everywhere (the graph, demand, the ground paint).
+
 ### Opening up each morning
 
 A lift is `accepting` only if it is switched on, inside its hours, not broken, not on wind hold, and staffed. Staffing
@@ -199,6 +220,9 @@ taps into previews and then `Game` calls.
   `sim/skiers.ts`, `sim/weather.ts`), not only in `config.ts`. Balance was last checked by simulating whole seasons of
   the demo (about 4,500 guests and $190k operating profit a winter, left alone) and of one beginner chair with one
   green run (about 900 guests and a loss of $600 a day: enough pressure to build, not enough to sink a new player).
+  Injuries: the demo as built hurts under 1 guest in 100; with grooming switched off that reaches 3 to 9 within
+  three days, the rating drops about fifteen points and patrol cannot keep up. On the game's clock a guest fits in
+  about two descents a day, which is why a single descent teaches (and risks) as much as it does.
   Do the same after changing costs or guest behaviour, since the tests assert relative outcomes (for example "an
   overpriced toilet gets fewer visits") rather than exact figures.
 - The sim's `rng` is only drawn for hotels, hire and lessons when such a building exists, so a resort without them
