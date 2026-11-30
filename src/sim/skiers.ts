@@ -1127,6 +1127,11 @@ export class SkierSystem {
       // Ease across rather than jump when they pick a different line.
       off = sk.off + (off - sk.off) * Math.min(1, dt * 6);
     }
+    if (run.trees.length) {
+      // In a glade: swing round any tree in the line, passing it on whichever side they are already on.
+      const s = Math.min(sk.s, run.length);
+      off = sk.off + (clamp(run.dodgeTrees(s, off, sk.off), -half - 2, half + 2) - sk.off) * Math.min(1, dt * 10);
+    }
     const nx = -tmpSample.tz, nz = tmpSample.tx;
     const x = tmpSample.x + nx * off, z = tmpSample.z + nz * off;
     const dx = x - sk.x, dz = z - sk.z;
@@ -1474,6 +1479,12 @@ export class SkierSystem {
         if (times === 0) this.think(sk, `Too many jumps on ${run.name} for me`, 0);
       }
     }
+    if (run.kind === 'glade' && sk.skill >= 2 && gap >= 0) {
+      // Good skiers come for the trees, and for the powder that lies in them after a storm.
+      const powder = game.weather.fresh >= 8;
+      this.joy(sk, (powder ? 5 : 2.5) * fresh);
+      if (times === 0 || game.rng.chance(0.25)) this.think(sk, powder ? `Deep powder in the trees on ${run.name}!` : `Loved picking a line through ${run.name}`, 1);
+    }
     if (run.depth < THIN_COVER) {
       this.joy(sk, -3.5);
       this.think(sk, `Rocks are poking through on ${run.name}`, -1);
@@ -1494,7 +1505,7 @@ export class SkierSystem {
       this.joy(sk, 1.2);
       // Only a run a snowcat has been over has corduroy; a new one is just smooth snow.
       const cord = run.groomed >= run.groomLanes * 0.5;
-      if (game.rng.chance(0.12)) this.think(sk, cord ? `Fresh corduroy on ${run.name}!` : `Lovely smooth snow on ${run.name}`, 1);
+      if (game.rng.chance(0.12)) this.think(sk, cord ? `Fresh corduroy on ${run.name}!` : run.kind === 'glade' ? `Barely a track in ${run.name}` : `Lovely smooth snow on ${run.name}`, 1);
     } else if (run.condition < 45 || bumpMode(run.bumpiness) > 0.5) {
       const worn = Math.max(0, 1 - run.condition / 45);
       if (sk.skill === 3 || (sk.skill === 2 && run.difficulty >= 2)) {

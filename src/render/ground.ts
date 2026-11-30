@@ -174,48 +174,102 @@ export class GroundTexture {
       ctx.moveTo(this.px(p.x[0]), this.px(p.z[0]));
       for (let i = 1; i < p.n; i++) ctx.lineTo(this.px(p.x[i]), this.px(p.z[i]));
     };
+    // Both edges of a run as two lines `out` beyond its half-width (for glades, which have no fill).
+    const edges = (run: Run, out: number) => {
+      const p = run.plan;
+      for (const side of [-1, 1]) {
+        const off = side * (run.width * 0.5 + out);
+        ctx.beginPath();
+        for (let i = 0; i < p.n; i++) {
+          const x = this.px(p.x[i] - p.tz[i] * off), z = this.px(p.z[i] + p.tx[i] * off);
+          if (i) ctx.lineTo(x, z);
+          else ctx.moveTo(x, z);
+        }
+        ctx.stroke();
+      }
+    };
+    const groomed = runs.filter((r) => r.kind !== 'glade');
+    const glades = runs.filter((r) => r.kind === 'glade');
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     for (const run of runs) {
       if (run.id !== this.selectedRun) continue;
       ctx.strokeStyle = '#ffcf3f';
-      ctx.lineWidth = (run.width + 9) * k;
-      trace(run);
-      ctx.stroke();
-    }
-    // A soft shadow line gives the piste an edge; the grade colour is a thin line on top of it
-    // (bolder while building or looking at the slope overlay, when telling runs apart matters most).
-    const bold = this.zones.length > 0 || this.showSlope;
-    for (const run of runs) {
-      ctx.strokeStyle = 'rgba(120,146,188,0.55)';
-      ctx.lineWidth = (run.width + 2.6) * k;
-      trace(run);
-      ctx.stroke();
-    }
-    for (const run of runs) {
-      ctx.strokeStyle = EDGE[run.difficulty];
-      ctx.globalAlpha = bold ? 1 : 0.8;
-      ctx.lineWidth = (run.width + (bold ? 3.4 : 1.5)) * k;
-      trace(run);
-      ctx.stroke();
-      if (run.difficulty === 3) {
-        ctx.strokeStyle = '#d6404f';
-        ctx.lineWidth = (run.width + (bold ? 1.4 : 0.6)) * k;
+      if (run.kind === 'glade') {
+        ctx.lineWidth = 3 * k;
+        ctx.setLineDash([6 * k, 4 * k]);
+        edges(run, 2);
+        ctx.setLineDash([]);
+      } else {
+        ctx.lineWidth = (run.width + 9) * k;
         trace(run);
         ctx.stroke();
       }
-      ctx.globalAlpha = 1;
     }
-    for (const run of runs) {
-      const p = run.plan;
+    // Once built, a piste is just smoother, slightly bluer snow with a soft shoulder where the
+    // groomed edge meets the untouched snow. The grade colour only outlines it while building or
+    // looking at the slope overlay, when telling runs apart matters most; otherwise the piste
+    // markers and labels say what it is.
+    const bold = this.zones.length > 0 || this.showSlope;
+    if (bold) {
+      for (const run of groomed) {
+        ctx.strokeStyle = 'rgba(120,146,188,0.55)';
+        ctx.lineWidth = (run.width + 2.6) * k;
+        trace(run);
+        ctx.stroke();
+      }
+      for (const run of groomed) {
+        ctx.strokeStyle = EDGE[run.difficulty];
+        ctx.lineWidth = (run.width + 3.4) * k;
+        trace(run);
+        ctx.stroke();
+        if (run.difficulty === 3) {
+          ctx.strokeStyle = '#d6404f';
+          ctx.lineWidth = (run.width + 1.4) * k;
+          trace(run);
+          ctx.stroke();
+        }
+      }
+    } else {
+      for (const [extra, alpha] of [[7, 0.05], [4, 0.07], [1.6, 0.09]] as const) {
+        for (const run of groomed) {
+          ctx.strokeStyle = `rgba(126,150,190,${alpha})`;
+          ctx.lineWidth = (run.width + extra) * k;
+          trace(run);
+          ctx.stroke();
+        }
+      }
+    }
+    for (const run of groomed) {
       const wear = 1 - wearLevel(run) / WEAR_LEVELS; // 0 = fresh corduroy, 1 = skied out
       this.drawnWear.set(run.id, surfaceKey(run));
-      // Fresh snow is bright; skied-off snow goes grey-blue and icy.
-      const tone = (fresh: number, worn: number) => Math.round(fresh + (worn - fresh) * wear);
-      ctx.strokeStyle = this.showSlope ? 'rgba(240,245,252,0.85)' : `rgb(${tone(243, 208)},${tone(247, 219)},${tone(253, 234)})`;
+      // Fresh snow is bright; skied-off snow goes grey-blue and icy. Cat tracks are packed a shade greyer.
+      const track = run.kind === 'track' ? 5 : 0;
+      const tone = (fresh: number, worn: number) => Math.round(fresh - track + (worn - fresh) * wear);
+      ctx.strokeStyle = this.showSlope ? 'rgba(240,245,252,0.85)' : `rgb(${tone(245, 214)},${tone(248, 224)},${tone(253, 237)})`;
       ctx.lineWidth = run.width * k;
       trace(run);
       ctx.stroke();
+    }
+    // A glade is not cut: only skiers' tracks show it, a faint wash that deepens as it gets skied
+    // out and fades towards the trees. While building, a dashed grade-coloured edge marks it.
+    for (const run of glades) {
+      const wear = 1 - wearLevel(run) / WEAR_LEVELS;
+      this.drawnWear.set(run.id, surfaceKey(run));
+      const tracked = (0.25 + 0.75 * wear) * (1 - 0.8 * run.buried);
+      for (const [frac, alpha] of [[1, 0.05], [0.75, 0.06], [0.45, 0.07]] as const) {
+        ctx.strokeStyle = `rgba(132,154,196,${(alpha * tracked).toFixed(3)})`;
+        ctx.lineWidth = run.width * frac * k;
+        trace(run);
+        ctx.stroke();
+      }
+      if (bold) {
+        ctx.strokeStyle = EDGE[run.difficulty];
+        ctx.lineWidth = 1.8 * k;
+        ctx.setLineDash([5 * k, 5 * k]);
+        edges(run, 0.5);
+        ctx.setLineDash([]);
+      }
     }
     // Everything a snowcat or a skier has done to the snow goes on after every run's base fill,
     // so where runs meet or cross, one run's snow never paints over the other's lines.
@@ -363,11 +417,11 @@ export class GroundTexture {
         line((lo + hi) * 0.5, i0, i1);
       }
       if (lane % 2) {
-        ctx.strokeStyle = `rgba(150,172,208,${(0.1 * strength).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(150,172,208,${(0.07 * strength).toFixed(3)})`;
         ctx.lineWidth = (hi - lo) * k;
         line((lo + hi) * 0.5, i0, i1);
       }
-      ctx.strokeStyle = `rgba(140,165,204,${(0.42 * strength).toFixed(3)})`;
+      ctx.strokeStyle = `rgba(140,165,204,${(0.3 * strength).toFixed(3)})`;
       ctx.lineWidth = Math.max(1, 0.55 * k);
       for (let rib = -1.5; rib <= 1.5; rib++) {
         const off = mid + rib * CORD_RIB;

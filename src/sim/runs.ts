@@ -1,13 +1,56 @@
 import { DEG } from '../core/rng';
-import { slopeClass, type Vec2 } from '../config';
+import { SLOPE_CLASSES, slopeClass, type Vec2 } from '../config';
 import type { Terrain } from '../world/terrain';
 import { MogulField } from './moguls';
 
 export const RUN_STEP = 3;
 export const RUN_MIN_WIDTH = 16;
-export const RUN_MAX_WIDTH = 46;
+export const RUN_MAX_WIDTH = 64;
 export const RUN_DEFAULT_WIDTH = 26;
 const RUN_MIN_LENGTH = 50;
+
+/**
+ * What sort of run it is. A `piste` is the ordinary groomed trail cut through the trees. A `track`
+ * is a cat track: a narrow, gentle road across the hill that links runs together and gets
+ * beginners home. A `glade` is wide, ungroomed off-piste where the trees are thinned rather than
+ * cleared; it skis a grade harder than its pitch and is at its best after a snowfall.
+ */
+export type RunKind = 'piste' | 'track' | 'glade';
+
+export interface RunKindDef {
+  name: string;
+  blurb: string;
+  minWidth: number;
+  maxWidth: number;
+  defaultWidth: number;
+  /** Price per unit of run relative to a piste of the same width. */
+  costScale: number;
+  /** Can a snowcat groom it? */
+  groomable: boolean;
+}
+
+export const RUN_KINDS: Record<RunKind, RunKindDef> = {
+  piste: {
+    name: 'Piste', blurb: 'A groomed trail cut through the trees. Make it wide for a cruising boulevard.',
+    minWidth: RUN_MIN_WIDTH, maxWidth: RUN_MAX_WIDTH, defaultWidth: RUN_DEFAULT_WIDTH, costScale: 1, groomable: true,
+  },
+  track: {
+    name: 'Cat Track', blurb: 'A narrow, gentle road across the hill. Links runs together and gets beginners home.',
+    minWidth: 8, maxWidth: 14, defaultWidth: 10, costScale: 0.7, groomable: true,
+  },
+  glade: {
+    name: 'Glade', blurb: 'Wide, ungroomed off-piste between thinned trees. Skis a grade harder; experts love it after a snowfall.',
+    minWidth: 30, maxWidth: 90, defaultWidth: 50, costScale: 0.3, groomable: false,
+  },
+};
+export const RUN_KIND_ORDER: RunKind[] = ['piste', 'track', 'glade'];
+/** A cat track this steep (sustained pitch, degrees) is too steep to be one. */
+export const TRACK_MAX_SLOPE = SLOPE_CLASSES[0];
+/** In a glade, roughly this share of the trees is left standing, never closer together than `GLADE_TREE_GAP`. */
+export const GLADE_KEEP = 0.6;
+export const GLADE_TREE_GAP = 8;
+/** How close a guest in a glade will pass a tree trunk, in world units. */
+const TREE_BERTH = 2.6;
 /** How far a run may climb back above its lowest point before it counts as "uphill". */
 const UPHILL_TOLERANCE = 3;
 
@@ -36,6 +79,8 @@ export interface RunData {
   dusting?: number;
   /** How far the moguls have crept uphill, in world units. */
   mogulDrift?: number;
+  /** Piste, cat track or glade. Older saves only had pistes. */
+  kind?: RunKind;
 }
 
 export type RunUpgrade = 'park' | 'lit' | 'snowmaking' | 'winch';
@@ -134,7 +179,7 @@ export function sampleSpline(pts: Vec2[], step = RUN_STEP): Vec2[] {
 }
 
 /** Sample a proposed run over the terrain, rate it and check it can be skied. */
-export function planRun(pts: Vec2[], width: number, terrain: Terrain): RunPlan {
+export function planRun(pts: Vec2[], width: number, terrain: Terrain, kind: RunKind = 'piste'): RunPlan {
   const samples = sampleSpline(pts);
   const n = samples.length;
   const plan: RunPlan = {
@@ -191,7 +236,10 @@ export function planRun(pts: Vec2[], width: number, terrain: Terrain): RunPlan {
   plan.maxSlope = max;
   plan.drop = plan.y[0] - plan.y[n - 1];
   // Rated by its steepest sustained pitch (80th percentile), like a real trail map.
-  plan.difficulty = slopeClass(sorted[Math.floor((n - 1) * 0.8)]);
+  const pitch = sorted[Math.floor((n - 1) * 0.8)];
+  plan.difficulty = slopeClass(pitch);
+  // Picking a line between trees in deep snow is a grade harder than the pitch alone.
+  if (kind === 'glade') plan.difficulty = Math.min(3, plan.difficulty + 1);
 
   // Downhill check.
   let lowest = plan.y[0];
@@ -206,9 +254,17 @@ export function planRun(pts: Vec2[], width: number, terrain: Terrain): RunPlan {
   if (!inBounds) plan.reason = 'Too close to the edge of the map';
   else if (plan.badFrom >= 0) plan.reason = 'Runs must go downhill';
   else if (length < RUN_MIN_LENGTH) plan.reason = 'Too short';
-  else if (plan.drop < 6) plan.reason = 'Not enough vertical drop';
+  else if (kind === 'track' && pitch > TRACK_MAX_SLOPE) plan.reason = `Too steep for a cat track (${Math.round(pitch)}°): run it across the slope`;
+  // A cat track only has to keep rolling; anything else needs a proper fall line.
+  else if (plan.drop < (kind === 'track' ? 2 : 6)) plan.reason = 'Not enough vertical drop';
   else plan.valid = true;
   return plan;
+}
+
+/** A tree left standing in a glade, in the run's own frame: `s` down it, `off` to the side. */
+export interface GladeTree {
+  s: number;
+  off: number;
 }
 
 /** A built ski run: a spline with a width, sampled over the terrain. */
@@ -217,7 +273,10 @@ export class Run {
   name: string;
   pts: Vec2[];
   width: number;
+  kind: RunKind;
   plan!: RunPlan;
+  /** Trees still standing inside a glade, sorted by `s`. Guests weave round them. */
+  trees: GladeTree[] = [];
   /** Live count of skiers on the run, maintained by the skier system. */
   /** Snow condition, 0..100. Skiers wear it down; grooming restores it. */
   condition = 100;
@@ -271,7 +330,8 @@ export class Run {
     this.name = data.name;
     this.pts = data.pts.map((p) => ({ x: p.x, z: p.z }));
     this.width = data.width;
-    this.groom = data.groom ?? true;
+    this.kind = data.kind ?? 'piste';
+    this.groom = this.groomable && (data.groom ?? true);
     this.condition = data.condition ?? 100;
     this.rough = this.condition < ROUGH_BELOW;
     this.park = data.park ?? false;
@@ -286,7 +346,7 @@ export class Run {
   }
 
   rebuild(terrain: Terrain) {
-    this.plan = planRun(this.pts, this.width, terrain);
+    this.plan = planRun(this.pts, this.width, terrain, this.kind);
     let sum = 0;
     for (let i = 0; i < this.plan.n; i++) sum += this.plan.y[i];
     this.altitude = Math.min(1, Math.max(0, sum / this.plan.n / terrain.maxHeight));
@@ -313,13 +373,55 @@ export class Run {
     }
   }
 
+  get def(): RunKindDef { return RUN_KINDS[this.kind]; }
+  /** Snowcats can work it (glades are left as nature made them). */
+  get groomable(): boolean { return this.def.groomable; }
   /** Whether a terrain park can go on this run. */
-  get parkable(): boolean { return this.plan.difficulty <= 2 && this.length >= 150; }
+  get parkable(): boolean { return this.kind === 'piste' && this.plan.difficulty <= 2 && this.length >= 150; }
+
+  /** Note which trees are still standing in a glade, in the run's own frame. */
+  setTrees(points: { x: number; z: number }[]) {
+    const p = this.plan;
+    this.trees = [];
+    if (this.kind !== 'glade') return;
+    for (const t of points) {
+      const near = this.nearest(t.x, t.z);
+      const i = Math.min(p.n - 1, Math.round((near.s / p.length) * (p.n - 1)));
+      // Which side of the centreline (the run's +off side is (-tz, tx)).
+      const off = (t.x - p.x[i]) * -p.tz[i] + (t.z - p.z[i]) * p.tx[i];
+      if (Math.abs(off) < this.width * 0.5 + 1) this.trees.push({ s: near.s, off });
+    }
+    this.trees.sort((a, b) => a.s - b.s);
+  }
+
+  /**
+   * Steer a line at sideways offset `off`, distance `s` down the run, round any tree in the way.
+   * Returns the offset to ski at (unchanged on open snow).
+   */
+  dodgeTrees(s: number, off: number, from = off): number {
+    const t = this.trees;
+    if (!t.length) return off;
+    // Binary search for the first tree a few units above.
+    let lo = 0, hi = t.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (t[mid].s < s - 7) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = lo; i < t.length && t[i].s < s + 7; i++) {
+      const d = off - t[i].off;
+      // A smooth bulge round the trunk: full berth level with it, easing off above and below.
+      const along = 1 - Math.abs(t[i].s - s) / 7;
+      const berth = TREE_BERTH * Math.sqrt(Math.max(0, along));
+      if (Math.abs(d) < berth) off = t[i].off + (from - t[i].off >= 0 ? berth : -berth);
+    }
+    return off;
+  }
   get lightCost(): number { return Math.round((this.length * LIGHT_COST) / 100) * 100; }
   /** Electricity per game hour while the floodlights are on. */
   get lightRunCost(): number { return this.length * LIGHT_RUN_COST; }
   /** Too steep for a snowcat to hold on without a winch cable. */
-  get needsWinch(): boolean { return this.plan.maxSlope > WINCH_ABOVE; }
+  get needsWinch(): boolean { return this.groomable && this.plan.maxSlope > WINCH_ABOVE; }
   get snowmakingCost(): number { return Math.round((this.length * 14) / 100) * 100; }
   /** Power and water per game hour while the guns are blowing. */
   get snowmakingRunCost(): number { return this.length * 0.07; }
@@ -488,7 +590,7 @@ export class Run {
   }
 
   toData(): RunData {
-    return { id: this.id, name: this.name, pts: this.pts.map((p) => ({ x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 })), width: this.width, groom: this.groom, condition: Math.round(this.condition), park: this.park, lit: this.lit, madeSnow: Math.round(this.madeSnow), snowmaking: this.snowmaking, winch: this.winch, groomed: Math.round(this.groomed * 100) / 100, dusting: Math.round(this.dusting * 10) / 10, mogulDrift: Math.round(this.moguls.drift * 1000) / 1000 };
+    return { id: this.id, name: this.name, pts: this.pts.map((p) => ({ x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 })), width: this.width, groom: this.groom, condition: Math.round(this.condition), park: this.park, lit: this.lit, madeSnow: Math.round(this.madeSnow), snowmaking: this.snowmaking, winch: this.winch, groomed: Math.round(this.groomed * 100) / 100, dusting: Math.round(this.dusting * 10) / 10, mogulDrift: Math.round(this.moguls.drift * 1000) / 1000, kind: this.kind };
   }
 }
 
@@ -534,6 +636,6 @@ export interface RunSample {
 }
 export const newRunSample = (): RunSample => ({ x: 0, z: 0, tx: 0, tz: 1, slope: 0 });
 
-export function runCost(plan: RunPlan, width: number): number {
-  return Math.round((plan.length * 5 * (0.5 + width / RUN_DEFAULT_WIDTH / 2)) / 10) * 10;
+export function runCost(plan: RunPlan, width: number, kind: RunKind = 'piste'): number {
+  return Math.round((plan.length * 5 * (0.5 + width / RUN_DEFAULT_WIDTH / 2) * RUN_KINDS[kind].costScale) / 10) * 10;
 }

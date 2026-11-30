@@ -13,6 +13,7 @@ import { DIFF_HEX, MAX_GUESTS, VILLAGE, WORLD_SIZE, type Vec2 } from '../config'
 import { BUILDING_TYPES } from '../sim/buildings';
 import type { Game } from '../sim/game';
 import type { Lift, LiftPlan } from '../sim/lifts';
+import { ROCK_SHAPES } from '../world/rocks';
 import { MADE_SNOW_MAX, mogulSpots, newRunSample, type RunPlan } from '../sim/runs';
 import { MOGUL_MAX_H, mogulProfile } from '../sim/moguls';
 import { St } from '../sim/skiers';
@@ -20,7 +21,7 @@ import type { Terrain } from '../world/terrain';
 import { GroundTexture } from './ground';
 import { MeshBuilder } from './meshkit';
 import {
-  anchorGeometry, birdGeometry, operatorGeometry, riderGeometry, gatePaddles, paddleGeometry, trackGeometry, type GatePaddle, HOOD_HINGE, hoodGeometry, lotProps, boxGeometry, buildingModel, busGeometry, emuGeometry, kangarooGeometry, wombatGeometry, carGeometry, carrierGeometry, snowmobileGeometry, floodlightGeometry, kickerGeometry, liftStructure, markerGeometry, PAL,
+  anchorGeometry, birdGeometry, operatorGeometry, riderGeometry, gatePaddles, paddleGeometry, trackGeometry, type GatePaddle, HOOD_HINGE, hoodGeometry, lotProps, boxGeometry, buildingModel, busGeometry, emuGeometry, kangarooGeometry, wombatGeometry, carGeometry, carrierGeometry, snowmobileGeometry, floodlightGeometry, kickerGeometry, liftStructure, markerGeometry, PAL, rockGeometry,
   patrolGeometry, railGeometry, skierParts, snowcatModel, snowGunGeometry, treeGeometry, villageModel, type Model,
 } from './models';
 import type { PatrolSprite } from '../sim/patrol';
@@ -103,6 +104,8 @@ export class World {
   private liftViews = new Map<number, { lift: Lift; group: THREE.Group; carriers: THREE.InstancedMesh; hoods: THREE.InstancedMesh | null; version: number }>();
   private structures = new THREE.Group();
   private treeMeshes: THREE.InstancedMesh[] = [];
+  private rockMeshes: THREE.InstancedMesh[] = [];
+  private rockSlot = new Int32Array(0);
   private treeSlot!: Int32Array;
   private markers: THREE.InstancedMesh | null = null;
   private jacketMesh!: THREE.InstancedMesh;
@@ -327,6 +330,20 @@ export class World {
     this.treeSlot = new Int32Array(f.count);
     const next = [0, 0];
     for (let i = 0; i < f.count; i++) this.treeSlot[i] = next[f.kind[i]]++;
+    // Boulders: one instanced mesh per shape.
+    const rocks = f.rocks;
+    const rockCounts = new Array(ROCK_SHAPES).fill(0);
+    for (let i = 0; i < rocks.count; i++) rockCounts[rocks.shape[i]]++;
+    this.rockMeshes = rockCounts.map((n, shape) => {
+      const m = new THREE.InstancedMesh(rockGeometry(shape), mat, Math.max(1, n));
+      m.castShadow = true;
+      m.receiveShadow = true;
+      this.scene.add(m);
+      return m;
+    });
+    this.rockSlot = new Int32Array(rocks.count);
+    const nextRock = new Array(ROCK_SHAPES).fill(0);
+    for (let i = 0; i < rocks.count; i++) this.rockSlot[i] = nextRock[rocks.shape[i]]++;
     this.placeTrees();
   }
 
@@ -349,6 +366,25 @@ export class World {
     }
     f.dirty.length = 0;
     f.moved = false;
+    this.placeRocks();
+  }
+
+  private placeRocks() {
+    const r = this.game.forest.rocks;
+    const d = this.dummy;
+    for (let i = 0; i < r.count; i++) {
+      d.position.set(r.x[i], r.y[i], r.z[i]);
+      d.rotation.set(0, r.rot[i], 0);
+      d.scale.set(r.sx[i], r.sy[i], r.sz[i]);
+      d.updateMatrix();
+      this.rockMeshes[r.shape[i]].setMatrixAt(this.rockSlot[i], r.alive[i] ? d.matrix : this.zero);
+    }
+    for (const m of this.rockMeshes) {
+      m.instanceMatrix.needsUpdate = true;
+      m.computeBoundingSphere();
+    }
+    r.dirty.length = 0;
+    r.moved = false;
   }
 
   /** Two headlamps on the cab nose, a pool of light on the snow ahead and a faint beam. */
@@ -571,9 +607,12 @@ export class World {
     const spots: { x: number; z: number; c: number }[] = [];
     for (const run of game.runs) {
       const p = run.plan;
-      const every = Math.max(4, Math.round(26 / (p.length / (p.n - 1))));
+      // A glade has no edges to mark, just a pair of poles at the way in; a cat track has poles
+      // down one side, further apart.
+      const step = p.length / (p.n - 1);
+      const every = run.kind === 'glade' ? p.n : Math.max(4, Math.round((run.kind === 'track' ? 40 : 26) / step));
       for (let i = 2; i < p.n - 1; i += every) {
-        for (const side of [-1, 1]) {
+        for (const side of run.kind === 'track' ? [1] : [-1, 1]) {
           const off = side * (run.width * 0.5 + 1.2);
           const x = p.x[i] - p.tz[i] * off, z = p.z[i] + p.tx[i] * off;
           // No pole where this edge opens onto another run: the pistes merge there.
@@ -713,6 +752,14 @@ export class World {
       for (const i of f.dirty) this.treeMeshes[f.kind[i]].setMatrixAt(this.treeSlot[i], this.zero);
       for (const m of this.treeMeshes) m.instanceMatrix.needsUpdate = true;
       f.dirty.length = 0;
+    }
+    // Cleared rocks.
+    const rocks = f.rocks;
+    if (rocks.moved) this.placeRocks();
+    else if (rocks.dirty.length) {
+      for (const i of rocks.dirty) this.rockMeshes[rocks.shape[i]].setMatrixAt(this.rockSlot[i], this.zero);
+      for (const m of this.rockMeshes) m.instanceMatrix.needsUpdate = true;
+      rocks.dirty.length = 0;
     }
 
     if (this.cars) {

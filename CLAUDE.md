@@ -120,6 +120,15 @@ before mid-afternoon it is only a rest (`napping`) and nothing is charged. `wake
 `skiers.awake` (not `count`) decides whether the night can fast-forward, and the end-of-day sweep puts booked guests
 to bed rather than removing them. Guests who are at a junction before the lifts open wait there (`early`).
 
+### Run kinds
+
+`Run.kind` (`RunKind`, `RUN_KINDS` in `sim/runs.ts`) is `piste`, `track` or `glade`, and `planRun` takes it: a cat track
+must be green (`TRACK_MAX_SLOPE`) but needs almost no drop; a glade grades one harder than its pitch, is never groomed
+(`run.groomable`), and thins the forest (`Forest.thinAlong`) instead of clearing it. `Game.changed` refreshes each
+glade's `run.trees` (standing trees in the run's own `s`/`off` frame), which `Run.dodgeTrees` steers guests round.
+On the ground texture, pistes have a soft shoulder and only get grade-coloured edges while building or on the slope overlay;
+glades get no fill at all, just a faint wash as they are skied out.
+
 ### Snow: corduroy and moguls
 
 `Run.condition` (0..100) is the run's overall snow quality and drives balance. Two records sit beside it.
@@ -170,6 +179,9 @@ turn taps into a `LotSpec`. Building overlap uses rotated footprints (`BuildingT
 `Terrain` is a jittered grid heightfield. `heightAt` matches the rendered facets exactly, so simulation and picture agree.
 `sculpt` edits vertex heights; `Game.sculpt` re-validates nearby lifts, runs and roads and reverts the edit if any would
 no longer be buildable.
+
+Boulders (`world/rocks.ts`) belong to the forest (`forest.rocks`): seeded on their own, bunched into crags on steep
+faces and tors on the tops, and cleared by every `Forest` clearing call, so build code never has to think about them.
 
 `render/world.ts` builds the scene from simulation state. Guests, trees, carriers, vehicles, moguls and props are
 `InstancedMesh`; lifts are rebuilt when `lift.version` changes. Each car park is its own draped mesh with a canvas

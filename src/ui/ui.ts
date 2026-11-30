@@ -8,7 +8,7 @@ import { BUILDING_ORDER, BUILDING_TYPES } from '../sim/buildings';
 import type { Game } from '../sim/game';
 import { AFTERNOON, CAMPAIGN_ORDER, CAMPAIGNS, GOALS, LOAN_RATE, LOAN_STEP, RED_DAYS, type SeasonReport } from '../sim/game';
 import { LIFT_ORDER, LIFT_TYPES, LIFT_UPGRADE_ORDER, LIFT_UPGRADES } from '../sim/lifts';
-import { runCost } from '../sim/runs';
+import { runCost, RUN_KIND_ORDER, RUN_KINDS } from '../sim/runs';
 import { St, type Skier } from '../sim/skiers';
 import { STAFF_MAX, WAGES, type StaffRole } from '../sim/game';
 import type { RunUpgrade } from '../sim/runs';
@@ -90,7 +90,7 @@ export class UI {
   private labelEls = new Map<string, HTMLElement>();
   private slopeKey: HTMLElement | null = null;
   private showLabels = true;
-  private submenu: 'none' | 'lift' | 'building' | 'terrain' = 'none';
+  private submenu: 'none' | 'lift' | 'run' | 'building' | 'terrain' = 'none';
   private acc = 0;
   private lastGoal = -2;
   private lastIssues = '';
@@ -286,10 +286,11 @@ export class UI {
       if (t.problem) msg.append(h('span.bad', t.problem));
       const btns = h('div.btns');
       if (t.kind === 'run') {
+        const widthStep = t.runKind === 'track' ? 2 : t.runKind === 'glade' ? 6 : 4;
         btns.append(h('div.widthctl',
-          h('button', { title: 'Narrower', onclick: () => t.setRunWidth(t.runWidth - 4) }, '−'),
+          h('button', { title: 'Narrower', onclick: () => t.setRunWidth(t.runWidth - widthStep) }, '−'),
           h('span', `${Math.round(t.runWidth * M_PER_UNIT)} m wide`),
-          h('button', { title: 'Wider', onclick: () => t.setRunWidth(t.runWidth + 4) }, '+')));
+          h('button', { title: 'Wider', onclick: () => t.setRunWidth(t.runWidth + widthStep) }, '+')));
         if (t.canUndo) btns.append(h('button.btn', { onclick: () => t.undo() }, 'Undo'));
       }
       if (t.kind === 'building') {
@@ -307,8 +308,14 @@ export class UI {
       this.dock.append(bar);
     }
 
-    // Type picker for lifts and buildings.
-    if (this.submenu === 'lift') {
+    // Type picker for lifts, runs and buildings.
+    if (this.submenu === 'run') {
+      this.dock.append(h('div.submenu', ...RUN_KIND_ORDER.map((k) => {
+        const def = RUN_KINDS[k];
+        return h(`button.option${t.kind === 'run' && t.runKind === k ? '.on' : ''}`, { onclick: () => this.pickType('run', k) },
+          h('b', def.name), h('em', `${def.minWidth * M_PER_UNIT}–${def.maxWidth * M_PER_UNIT} m wide`), h('span', def.blurb));
+      })));
+    } else if (this.submenu === 'lift') {
       this.dock.append(h('div.submenu', ...LIFT_ORDER.map((k) => {
         const lt = LIFT_TYPES[k];
         return h(`button.option${t.kind === 'lift' && t.liftType === k ? '.on' : ''}`, { onclick: () => this.pickType('lift', k) },
@@ -352,8 +359,9 @@ export class UI {
         else t.setTool('lift', t.liftType);
       }),
       tool('run', 'Runs', t.kind === 'run', () => {
-        this.submenu = 'none';
-        t.setTool('run');
+        this.submenu = 'run';
+        if (t.kind === 'run') this.renderDock();
+        else t.setTool('run', t.runKind);
       }),
       tool('build', 'Build', t.kind === 'building' || t.kind === 'road' || t.kind === 'lot', () => {
         this.submenu = 'building';
@@ -385,7 +393,7 @@ export class UI {
   }
 
   /** Choose a lift or building type. On phones the picker then folds away to free up the screen. */
-  private pickType(kind: 'lift' | 'building', key: string) {
+  private pickType(kind: 'lift' | 'run' | 'building', key: string) {
     if (matchMedia('(max-width: 760px)').matches) this.submenu = 'none';
     this.tools.setTool(kind, key);
   }
@@ -537,9 +545,9 @@ export class UI {
           snowVal.textContent = String(c);
           snowText.textContent = r.closed === 'snow' ? 'Closed: there is not enough snow to ski on.'
             : r.grooming ? 'A snowcat is grooming it now.'
-              : r.rough ? `Skied into moguls: it skis like a ${DIFF_NAMES[r.rating]} run until it is groomed.`
+              : r.rough ? (r.groomable ? `Skied into moguls: it skis like a ${DIFF_NAMES[r.rating]} run until it is groomed.` : 'Skied into moguls. The next good snowfall will fill them in.')
                 : r.depth < THIN_COVER ? 'Thin cover: rocks are showing and the snow wears fast.'
-                  : c > 85 ? 'Fresh corduroy. Guests love it.'
+                  : c > 85 ? (r.groomable ? 'Fresh corduroy. Guests love it.' : 'Soft and barely tracked. Good skiers love it.')
                     : c > 45 ? 'Skied in, still pleasant.'
                       : 'Chopped up and bumpy. Less skilled guests are not enjoying it.';
         });
@@ -565,19 +573,21 @@ export class UI {
           });
           return btn;
         };
-        body.append(head(nameInput(r.name, (v) => (r.name = v)), h('span', diffIcon(r.difficulty), ` ${DIFF_NAMES[r.difficulty]} run`)),
+        const kindName = r.kind === 'piste' ? 'run' : r.def.name.toLowerCase();
+        body.append(head(nameInput(r.name, (v) => (r.name = v)), h('span', diffIcon(r.difficulty), ` ${DIFF_NAMES[r.difficulty]} ${kindName}`)),
           ...issues('run', r.id),
           h('h3', 'Snow'),
           h('div.gauge', h('span', 'Surface'), h('div.bar', snowBar), snowVal),
           snowText,
           kv([['Snow depth', () => `${Math.round(r.depth)} cm${r.madeSnow > 1 ? ` (${Math.round(r.madeSnow)} machine-made)` : ''}`]]),
-          h('div.rowbtns', nightly, now),
-          steep,
-          h('h3', 'Upgrades'),
-          upgrade('snowmaking', 'Snowmaking', 'Snow guns build up cover on cold nights.'),
-          upgrade('lit', 'Floodlights', 'Stays open after dark for night skiing.'),
-          upgrade('winch', 'Winch anchor', 'Lets snowcats groom the steepest pitches.', r.needsWinch || r.winch),
-          upgrade('park', 'Terrain park', 'Jumps, rails and boxes. Boarders love it.', r.parkable || r.park),
+          ...(r.groomable ? [h('div.rowbtns', nightly, now), steep,
+            h('h3', 'Upgrades'),
+            upgrade('snowmaking', 'Snowmaking', 'Snow guns build up cover on cold nights.'),
+            upgrade('lit', 'Floodlights', 'Stays open after dark for night skiing.'),
+            ...(r.kind === 'piste' ? [
+              upgrade('winch', 'Winch anchor', 'Lets snowcats groom the steepest pitches.', r.needsWinch || r.winch),
+              upgrade('park', 'Terrain park', 'Jumps, rails and boxes. Boarders love it.', r.parkable || r.park)] : [])]
+            : [h('div.hint', 'A glade is left as nature made it: no snowcats, no snow guns. Snowfalls fill it back in, and it skis a grade harder than its pitch.')]),
           h('h3', 'The run'),
           kv([
             ['Length', () => metres(r.length)],
@@ -590,7 +600,7 @@ export class UI {
           ]),
           h('div.rowbtns',
             h('button.btn.light.small', { onclick: () => this.rig.focusOn(r.plan.x[r.plan.n >> 1], r.plan.z[r.plan.n >> 1], Math.max(260, r.length * 1.4)) }, 'Show'),
-            h('button.btn.danger.small', { onclick: () => this.tools.demolish(sel) }, `Remove (+${$(runCost(r.plan, r.width) * 0.3)})`)));
+            h('button.btn.danger.small', { onclick: () => this.tools.demolish(sel) }, `Remove (+${$(runCost(r.plan, r.width, r.kind) * 0.3)})`)));
       } else if (sel.kind === 'building') {
         const b = g.buildingById(sel.id);
         if (!b) return;
