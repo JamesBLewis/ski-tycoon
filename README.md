@@ -49,8 +49,14 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
 7. Tap a lift for its hours, comfort score and **upgrades**. Tap a run for its snow, grooming and upgrades
    (snowmaking, floodlights, winch anchor, terrain park).
 8. Tap a guest to read their thoughts. The **Guests** panel shows the most common ones, which tell you what to fix.
-9. The ticket price is in **Finance**. A bigger, better resort supports a higher price.
+9. The ticket price is in **Finance**, with a cheaper afternoon ticket and the pass hotel guests get. A bigger,
+   better resort supports a higher price. The bank and the marketing department are there too.
 10. **Shape** moves earth: level a bench for a building, soften a pitch, or build a ramp.
+11. A winter is 14 days, June to October. The card under the goal shows the board's three targets for it: guests,
+    operating profit and average rating. Each one met by the last day is a star and a cash bonus, and next winter
+    they ask for more. Stay overdrawn with no credit left for three days and the bank forecloses.
+12. **Build → Ski Hire** and **Ski School** near where guests arrive; **Chalet** and **Hotel** anywhere a lift, a run
+    or the village is a short walk away, including half way up the mountain.
 
 ![The slope overlay](docs/slopes.jpg)
 
@@ -84,8 +90,12 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
   altitude and weather, thin cover wears fast, and runs close when the snow runs out.
 - **Grooming**: snowcats leave the shed after closing, drive up the pistes and groom each booked run lane by lane.
   Too many runs for the fleet and some are not finished by morning.
-- **Weather**: a rolling forecast of clear, cloudy, snowy and stormy days. Fresh snow is a powder day; storms put
-  exposed lifts on wind hold and keep guests away.
+- **Seasons**: each winter opens mild in June on thin cover, turns cold and snowy through July and August, and thaws
+  through September. Crowds follow the calendar (the opening weekend, the July school holidays, a long tail into
+  spring). Some winters are bumper years and some are lean ones where the lower runs struggle; the outlook is known
+  before the season opens. The board sets three targets for every winter and asks more of a resort that did well.
+- **Weather**: a rolling forecast of clear, cloudy, snowy and stormy days, and rain when it is warm. Fresh snow is a
+  powder day; storms put exposed lifts on wind hold; rain eats the base and keeps guests at home.
 - **Guests**: four skill levels, skiers and snowboarders, with hunger, energy, happiness and a bladder. They arrive by
   bus or car, queue for a ticket, walk carrying their gear, queue for lifts, carve turns, steer around each other,
   fall on runs that are too hard, eat, and go home.
@@ -99,9 +109,19 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
   onto the road. A car park away from the village is a second base area.
 - **Staff**: operators ride out by snowmobile, park, and work their post on foot (beside the load board, or indoors at a
   shop or ticket window), then walk back and ride home; plus staff bases, groomers, lift mechanics and ski patrol.
-- **Buildings**: lodge, café, cocoa hut, toilets (free, or not: your call), lookout, ticket kiosk, staff base; all of them snap to roads and to each other.
-- **Economy**: construction, lift running costs, wages, power, upkeep, the bus contract; lift tickets, food and
-  toilet takings; a resort rating that drives demand; ten goals with cash rewards.
+- **Staying the night**: chalets and hotels take bookings of one to three nights from arriving guests, at a nightly
+  rate you set. Hotel guests ski home to their door (or walk from the bottom), sleep, and are on the snow before
+  first chair with a pass on the room bill: no drive, no parking space, no ticket queue. Worn out at lunchtime, they
+  go back to the room for an hour and come out again. Beds let the resort hold more people than the road can bring.
+- **Ski hire and ski school**: a share of guests arrive without gear, most of them beginners, and call at the hire
+  shop on the way from the ticket window. Beginners book a lesson, and most come out a grade better and head for
+  runs they could not ski that morning. Overcharge and they go without.
+- **Buildings**: lodge, café, cocoa hut, toilets (free, or not: your call), lookout, ski hire, ski school, chalet, hotel,
+  ticket kiosk, staff base; all of them snap to roads and to each other.
+- **Economy**: construction, lift running costs, wages, power, upkeep, the bus contract; lift tickets (full day,
+  afternoon and hotel passes), food, rooms, hire, lessons and toilet takings; a bank that lends against the resort
+  and forecloses on one that stays overdrawn; radio and TV campaigns; a resort rating that drives demand; thirteen
+  goals with cash rewards.
 - **Day and night**: moving sun, dusk, glowing windows and floodlit pistes, and a clock that fast-forwards when the
   mountain is empty.
 - **Sound**: synthesised wind, lift machinery, carving skis and engines near the camera, and interface cues. Mute it in the menu.
@@ -133,7 +153,7 @@ src/
     crew.ts          Operators and their snowmobiles
     groomers.ts      Snowcat fleet and route finding over the pistes
     patrol.ts        Ski patrol rescues
-    weather.ts       Forecast, snowfall, temperature
+    weather.ts       Seasons, forecast, snowfall, rain, temperature
     wildlife.ts      Wombats, kangaroos, emus and birds
     demo.ts          The demo resort
   render/
@@ -154,5 +174,7 @@ src/
 - Music.
 - Guests are not saved: loading a resort starts the day with an empty mountain.
 - Roads do not bridge or tunnel, and vehicles never overtake.
-- Balance has had one measured pass since the big feature batch. Most numbers live in `sim/game.ts`, `sim/lifts.ts`,
-  `sim/buildings.ts`, `sim/traffic.ts` and `sim/skiers.ts`.
+- Lessons happen indoors: there is no instructor leading a snake of beginners down the nursery slope yet.
+- Summer. The off-season passes in a blink between one winter's report and the next one's opening day.
+- Balance is checked by simulating whole seasons of the demo and of a one-lift start. Most numbers live in
+  `sim/game.ts`, `sim/lifts.ts`, `sim/buildings.ts`, `sim/weather.ts`, `sim/traffic.ts` and `sim/skiers.ts`.

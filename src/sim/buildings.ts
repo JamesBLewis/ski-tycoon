@@ -31,6 +31,12 @@ export interface BuildingType {
   tickets: boolean;
   /** Public toilets. */
   toilet?: boolean;
+  /** Guests it sleeps. `price` is then the nightly rate per guest. */
+  beds?: number;
+  /** Gives lessons: a guest comes out a grade better. */
+  school?: boolean;
+  /** Rents skis, boards and boots to guests who arrive without. */
+  hire?: boolean;
 }
 
 /** The most a guest will pay for the toilet without a fight. */
@@ -68,7 +74,31 @@ BUILDING_TYPES.staffbase = {
   key: 'staffbase', name: 'Staff Base', blurb: 'Bunks and a snowmobile garage for eight more operators. Build it near the lifts they open.',
   cost: 9000, upkeep: 9, capacity: 0, stay: 0, price: 0, food: false, relief: 0, energy: 0, joy: 0, radius: 12, visit: false, foot: { w: 26, d: 19, oz: 4 }, staffed: false, tickets: false,
 };
-export const BUILDING_ORDER = ['lodge', 'cafe', 'hut', 'toilet', 'lookout', 'kiosk', 'staffbase'];
+BUILDING_TYPES.hire = {
+  key: 'hire', name: 'Ski Hire', blurb: 'Skis, boards and boots for guests who turn up without. Put it where they arrive: it is their first stop after the ticket window.',
+  cost: 6000, upkeep: 14, capacity: 6, stay: 5, price: 18, food: false, relief: 0, energy: 0, joy: 0, radius: 8, visit: false, foot: { w: 14, d: 12, oz: 1 }, staffed: true, tickets: false, hire: true,
+};
+BUILDING_TYPES.school = {
+  key: 'school', name: 'Ski School', blurb: 'Beginners book a lesson and most come out a grade better, ready for runs they could not ski before.',
+  cost: 9000, upkeep: 26, capacity: 10, stay: 16, price: 40, food: false, relief: 0, energy: 0, joy: 6, radius: 9, visit: false, foot: { w: 16, d: 13, oz: 1 }, staffed: true, tickets: false, school: true,
+};
+BUILDING_TYPES.chalet = {
+  key: 'chalet', name: 'Chalet', blurb: 'Sleeps 16. Guests who stay the night are on the snow for first chair: no drive up, no parking space and no ticket queue.',
+  cost: 18000, upkeep: 14, capacity: 0, stay: 0, price: 60, food: false, relief: 0, energy: 0, joy: 0, radius: 10, visit: false, foot: { w: 17, d: 14, oz: 1 }, staffed: false, tickets: false, beds: 16,
+};
+BUILDING_TYPES.hotel = {
+  key: 'hotel', name: 'Hotel', blurb: 'Sleeps 56. A resort people stay at for days draws more of them, and fills the lifts before the first bus arrives.',
+  cost: 55000, upkeep: 45, capacity: 0, stay: 0, price: 80, food: false, relief: 0, energy: 0, joy: 0, radius: 17, visit: false, foot: { w: 34, d: 20, oz: 1.5 }, staffed: false, tickets: false, beds: 56,
+};
+/** Share of each skill level that turns up without their own gear. */
+export const HIRE_SHARE = [0.6, 0.35, 0.15, 0.05];
+/** Share of each skill level that wants a lesson, given the chance. */
+export const LESSON_SHARE = [0.32, 0.1, 0, 0];
+/** A lesson makes this share of pupils a grade better. */
+export const LESSON_WORKS = 0.7;
+/** How far a guest will walk from where they arrived to the hire shop or the ski school. */
+export const SERVICE_REACH = 240;
+export const BUILDING_ORDER = ['lodge', 'cafe', 'hut', 'toilet', 'lookout', 'hire', 'school', 'chalet', 'hotel', 'kiosk', 'staffbase'];
 
 export interface BuildingData {
   id: number;
@@ -97,6 +127,9 @@ export class Building {
   /** Its member of staff has arrived for the day (always true for places that need nobody). */
   staffed = true;
   occupants = 0;
+  /** Guests with a room here tonight, and how many of them are in bed. */
+  booked = 0;
+  asleep = 0;
   visitsToday = 0;
   visitsTotal = 0;
   incomeToday = 0;

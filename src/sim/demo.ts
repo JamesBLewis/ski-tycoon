@@ -157,6 +157,22 @@ export function buildDemo(game: Game) {
     for (const [dx, dz] of [[-40, 24], [44, 34], [-46, -12], [26, 44]]) if (game.addBuilding('toilet', top.x + dx, top.z + dz, 0, { free: true }).ok) break;
   }
   addNursery(game);
+  // On the plaza, between the ticket office and the lifts: ski hire and the ski school. On the edge of
+  // the village, a chalet for those staying on. Anywhere clear of the pistes, the queues and the cottages will do.
+  const cottages = [[-52, 58], [-70, 34], [-36, 78], [66, 30], [62, 70], [-78, 66], [8, 92], [34, 52], [92, 86]];
+  const place = (type: string, spots: number[][], rot: number) => {
+    for (const [dx, dz] of spots) {
+      const x = VILLAGE.x + dx, z = VILLAGE.z + dz;
+      if (game.runs.some((r) => r.nearest(x, z).dist < r.width * 0.5 + 22)) continue;
+      if (game.lifts.some((l) => Math.hypot(l.a.x - l.dirX * 14 - x, l.a.z - l.dirZ * 14 - z) < 44)) continue;
+      if (cottages.some(([cx, cz]) => Math.hypot(cx - dx, cz - dz) < 25)) continue;
+      if (game.addBuilding(type, x, z, rot, { free: true }).ok) return true;
+    }
+    return false;
+  };
+  place('hire', [[30, 20], [98, 40], [104, 14], [-104, 44], [120, 50], [-120, 20]], -Math.PI / 2);
+  place('school', [[-34, 27], [-104, 34], [-110, 4], [100, 4], [-124, 60], [124, 26]], Math.PI / 2);
+  place('chalet', [[122, 18], [-126, 84], [128, 52], [-128, -8], [134, -20], [-140, 56]], -Math.PI / 2);
   // Parking along the valley road, either side of the bus stop: two rows of nine bays each.
   let lots = 0;
   for (const x of [-120, 120, -170, 170, -220, 220]) {
@@ -198,4 +214,7 @@ export function buildDemo(game: Game) {
   game.crew.settle();
   game.staffingChanged();
   game.money = 60000;
+  // A going concern is held to a higher standard than a bare mountain: left alone it pleases its guests
+  // but falls a little short on numbers and on profit.
+  game.targets = { guests: 4600, profit: 200000, rating: 80 };
 }

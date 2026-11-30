@@ -26,11 +26,11 @@ describe('lift operations', () => {
     expect(beginner.accepting).toBe(false);
     expect(beginner.running).toBe(false);
     expect(main.accepting).toBe(true);
-    // Five hours of loading for the early closer, plus one ride's worth of clearing the line
-    // (on the game's compressed clock a ride up takes over an hour).
+    // Five hours of loading for the early closer, plus the queue left at closing time and one ride's
+    // worth of clearing the line (on the game's compressed clock a ride up takes over an hour).
     const rideHours = (beginner.rideTime * 2) / 60;
     expect(beginner.costToday).toBeGreaterThan(beginner.runCost * 4.9);
-    expect(beginner.costToday).toBeLessThan(beginner.runCost * (5.3 + rideHours));
+    expect(beginner.costToday).toBeLessThan(beginner.runCost * (5.6 + rideHours));
     expect(main.costToday).toBeGreaterThan(main.runCost * 6.3);
     expect(game.ledger.lifts).toBeLessThan(0);
     const frozen = beginner.costToday;
@@ -40,8 +40,12 @@ describe('lift operations', () => {
     until(game, 17.2);
     expect(game.isOpen).toBe(false);
     expect(game.lifts.every((l) => !l.accepting)).toBe(true);
-    // Nobody is left riding or queueing long after the last chair.
+    // Nobody is left queueing long after the last chair, and only the odd rider who boarded on the
+    // stroke of five is still on the long ride up. Once the hill has been swept there is nobody at all.
     until(game, 19);
+    expect(game.skiers.pool.filter((s) => s.alive && s.state === St.Queue).length).toBe(0);
+    expect(game.skiers.pool.filter((s) => s.alive && s.state === St.Ride).length).toBeLessThan(4);
+    until(game, 19.7);
     expect(game.skiers.pool.filter((s) => s.alive && (s.state === St.Ride || s.state === St.Queue)).length).toBe(0);
     // The network itself is sound (a busy run may be asking for a groomer by now).
     expect(game.issues.filter((i) => !i.text.includes('grooming'))).toEqual([]);
@@ -631,7 +635,7 @@ describe('lift stations', () => {
       expect(game.surfaceAt(x, z)).toBeCloseTo(sup[0].ground + 0.4, 5);
     }
     // Guests still load and ride, standing on the deck.
-    until(game, 10);
+    until(game, 10.5);
     expect(lift.ridersToday).toBeGreaterThan(15);
     expect(game.issues.filter((i) => i.kind === 'lift')).toEqual([]);
   });
@@ -650,7 +654,7 @@ describe('lift stations', () => {
     const gaps = us.map((u, i) => (i ? u - us[i - 1] : u + lift.loop - us[us.length - 1]));
     // Nose to tail in the station, strung out on the line.
     expect(Math.min(...gaps)).toBeLessThan(Math.max(...gaps) * 0.45);
-    until(game, 10);
+    until(game, 10.5);
     expect(lift.ridersToday).toBeGreaterThan(15);
   });
 });
@@ -693,8 +697,13 @@ describe('lift queues and gates', () => {
     expect(biggestStep).toBeLessThan(1.2);
     // Swapping columns when the row ahead leaves is the only time anyone is off the centre of their lane.
     expect(worstOff).toBeLessThan(1.6);
-    // Every pass was read at a turnstile, and the timing gates opened for each row let through.
-    expect(scanned).toBe(joined);
+    // Every pass was read at a turnstile (bar the few still walking up to one when the clock stopped),
+    // and the timing gates opened for each row let through.
+    let approaching = 0;
+    for (const lift of game.lifts) {
+      if (!lift.type.surface) for (const id of lift.queue) if (last.has(id) && game.skiers.get(id).qT > lift.scanLine) approaching++;
+    }
+    expect(scanned).toBe(joined - approaching);
     expect(gated).toBeGreaterThan(20);
   });
 

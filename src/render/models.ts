@@ -174,6 +174,74 @@ export function buildingModel(type: string, accent = 0xd94a3d): Model {
       b.cyl(tx, 0.4, 6.8, 0.75, 1, 6, PAL.wood, 0.75, PAL.woodLight);
     }
     b.box(0, 3.9, 3.75, 4.4, 1, 0.22, accent);
+  } else if (type === 'hire') {
+    // A rental shop: a glazed front, racks of skis and boards leaning outside, a big sign on the roof.
+    chalet(m, { sx: 10, sz: 7, wallH: 4, roofH: 2.8, chimney: false, wall: PAL.woodLight });
+    w.box(-2.6, 1.4, 3.6, 3.4, 2.2, 0.16, 0xffffff);
+    w.box(2.6, 1.4, 3.6, 3.4, 2.2, 0.16, 0xffffff);
+    b.box(0, 4.2, 3.75, 9, 1.1, 0.25, accent);
+    b.box(0, -6, 5.6, 11.5, 6.4, 4, PAL.concrete, PAL.snow);
+    const gear = [0xe5484d, 0xf7d046, 0x2fa3d9, 0x3fb68b, 0xa35bd6, 0xff7f50, 0xffffff, 0x30c5c0];
+    for (const side of [-1, 1]) {
+      // A rail to lean them on, then skis in pairs and a couple of boards.
+      b.beam([side * 1.6, 2.6, 5.6], [side * 5.2, 2.6, 5.6], 0.14, PAL.steelDark);
+      for (const px of [1.6, 5.2]) b.box(side * px, 0.4, 5.6, 0.16, 2.3, 0.16, PAL.steelDark);
+      for (let i = 0; i < 6; i++) {
+        const x = side * (2 + i * 0.58);
+        if (i < 4) b.beam([x, 0.45, 6.3], [x, 3.7, 5.55], 0.13, gear[(i + (side > 0 ? 4 : 0)) % gear.length]);
+        else b.box(x, 0.45, 5.9, 0.5, 2.6, 0.12, gear[(i + 3) % gear.length]);
+      }
+    }
+  } else if (type === 'school') {
+    // The ski school: a meeting-point flag, a bell, and a line of little cones for the snake of beginners.
+    chalet(m, { sx: 11, sz: 8, wallH: 4.2, roofH: 3, chimney: true, wall: 0xc6533f });
+    b.box(0, 4.3, 4.25, 7, 1, 0.25, PAL.snow);
+    b.box(0, 4.45, 4.3, 5.4, 0.3, 0.25, accent);
+    w.box(-3.4, 1.5, 4.1, 2.4, 1.8, 0.16, 0xffffff);
+    w.box(3.4, 1.5, 4.1, 2.4, 1.8, 0.16, 0xffffff);
+    b.cyl(-7, -2, 4.5, 0.18, 11, 5, PAL.steelDark);
+    b.box(-5.7, 7.2, 4.5, 2.4, 1.5, 0.12, accent);
+    b.box(-5.7, 7.65, 4.56, 2.4, 0.5, 0.06, PAL.snow);
+    b.box(7, -2, 5, 0.3, 4.6, 0.3, PAL.woodDark);
+    b.beam([7, 2.6, 5], [7, 2.6, 6.2], 0.16, PAL.woodDark);
+    b.cyl(7, 1.7, 6.2, 0.36, 0.7, 6, 0xf2c94c, 0.16);
+    for (let i = 0; i < 5; i++) b.cyl(-4 + i * 2, 0, 8.5 + (i % 2) * 1.6, 0.42, 1, 6, i % 2 ? accent : 0xf2a03d, 0.08);
+  } else if (type === 'chalet') {
+    // A two-storey ski lodge: balcony across the front, shutters, a woodpile and skis by the door.
+    chalet(m, { sx: 12, sz: 9.5, wallH: 7.4, roofH: 6, storeys: 2, chimney: true });
+    b.box(0, 4.3, 5.7, 12.6, 0.35, 2, PAL.woodLight, PAL.snow);
+    fence(b.at(0, 4.65, 0), -6.1, 6.5, 6.1, 6.5);
+    b.at(0, 0, 0);
+    for (const px of [-5.9, 5.9]) b.box(px, -3, 6.5, 0.4, 7.4, 0.4, PAL.woodDark);
+    for (const sx of [-4.2, 4.2]) for (const side of [-1, 1]) b.box(sx + side * 1.05, 5.3, 4.86, 0.5, 1.7, 0.1, accent);
+    b.box(-7.2, -2, -1, 1.6, 4, 4.5, PAL.wood, PAL.snow);
+    for (let i = 0; i < 3; i++) b.beam([2.2 + i * 0.4, 0.9, 5.2], [2.2 + i * 0.4, 3.6, 4.95], 0.12, [0xe5484d, 0x2fa3d9, 0xf7d046][i]);
+    lamp(m, 5.2, 7.6);
+  } else if (type === 'hotel') {
+    // The big one: four floors of lit windows, a wing, a porte-cochère and its name up in lights.
+    const cream = 0xe6dccb;
+    b.at(0, 0, -2);
+    w.at(0, 0, -2);
+    chalet(m, { sx: 26, sz: 11, wallH: 14, roofH: 6.5, storeys: 4, chimney: true, wall: cream });
+    // Balcony rails under each upper floor.
+    for (let f = 1; f < 4; f++) b.box(0, 0.9 + f * 3.5 - 0.3, 5.9, 25, 0.3, 1, PAL.woodDark, PAL.snow);
+    b.at(11, 0, 4.5, Math.PI / 2);
+    w.at(11, 0, 4.5, Math.PI / 2);
+    chalet(m, { sx: 9, sz: 9, wallH: 9, roofH: 4.5, storeys: 2, chimney: false, wall: cream });
+    b.at(0, 0, 0);
+    w.at(0, 0, 0);
+    // Entrance canopy on posts, with steps and a doormat of red carpet.
+    b.box(-3, 4.2, 6.6, 9, 0.5, 6, accent, PAL.snow);
+    for (const [px, pz] of [[-7, 9.2], [1, 9.2]]) b.box(px, -3, pz, 0.5, 7.4, 0.5, PAL.woodDark);
+    b.box(-3, -8, 6.6, 9.6, 8.6, 6.4, PAL.concrete);
+    b.box(-3, 0.6, 6.4, 3, 0.1, 5.4, 0xb23a3a);
+    w.box(-3, 1.2, 3.62, 3.4, 2.6, 0.16, 0xffffff);
+    // Sign on the ridge.
+    b.box(-4, 20.6, -2, 11, 2, 0.4, PAL.steelDark);
+    w.box(-4, 20.9, -1.76, 9.6, 1.3, 0.1, 0xffffff);
+    lamp(m, -9, 10.5);
+    lamp(m, 3, 10.5);
+    firePit(m, 8.5, 11);
   } else {
     // Lookout deck on stilts.
     for (const [px, pz] of [[-3.6, -3.6], [3.6, -3.6], [-3.6, 3.6], [3.6, 3.6]]) b.cyl(px, -9, pz, 0.35, 12.4, 5, PAL.woodDark);
