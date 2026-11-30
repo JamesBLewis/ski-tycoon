@@ -104,20 +104,6 @@ comes from `Crew`: each operator rides a snowmobile from the village yard or a s
 or a building whose type has `staffed: true`) and the post opens when they arrive. `Building.serving` is `open && staffed`;
 use it rather than `open` for anything guests interact with.
 
-<<<<<<< HEAD
-### Car parks and snapping
-
-Car parks are not buildings. A `Lot` (`sim/lots.ts`) is a rotated rectangle of sealed ground whose local +z faces the
-road it hangs off; `lotLayout(w, d)` paints bays, aisles, an in lane (left) and an out lane (right) to fit, and
-`fitWidth`/`fitDepth` round sizes to whole bays and rows. `Game.planLot` validates (both driveways within
-`LOT_ROAD_REACH` of a road, no road through it, slope, overlaps). `Traffic` keeps per-bay occupancy (`traffic.bays`);
-each car is routed to a specific bay via `lot.pathIn(bay)` and leaves via `lot.pathOut(bay)`, and pauses in the aisle
-(`MANOEUVRE`) while it swings in, which is what makes a single busy car park jam.
-
-`sim/snap.ts` is the placement grid: `snapStructure` faces a building to a nearby road on the road's own `GRID`, or
-squares it up flush against / on the grid of the nearest footprint (`game.footprints()`); `lotFromRoad` and `resizeLot`
-turn taps into a `LotSpec`. Building overlap uses rotated footprints (`BuildingType.foot`), not radii.
-=======
 ### Lifts
 
 `planLift` places supports, each with a `role`. An aerial lift has a terminal at each end: a `station` support at the
@@ -132,7 +118,19 @@ is a path: `sk.qT` is the distance still to shuffle (`slotT`, `mazePoint`), ente
 and only guests who have reached the wait line are let on to the board.
 `speedAt(u)` is constant for fixed grips; detachable lifts and gondolas crawl inside `TERMINAL`, and carriers are kept an
 equal time apart (`respace`), which is what makes them bunch in stations. Upgrades can declare a prerequisite (`needs`).
->>>>>>> origin/main
+
+### Car parks and snapping
+
+Car parks are not buildings. A `Lot` (`sim/lots.ts`) is a rotated rectangle of sealed ground whose local +z faces the
+road it hangs off; `lotLayout(w, d)` paints bays, aisles, an in lane (left) and an out lane (right) to fit, and
+`fitWidth`/`fitDepth` round sizes to whole bays and rows. `Game.planLot` validates (both driveways within
+`LOT_ROAD_REACH` of a road, no road through it, slope, overlaps). `Traffic` keeps per-bay occupancy (`traffic.bays`);
+each car is routed to a specific bay via `lot.pathIn(bay)` and leaves via `lot.pathOut(bay)`, and pauses in the aisle
+(`MANOEUVRE`) while it swings in, which is what makes a single busy car park jam.
+
+`sim/snap.ts` is the placement grid: `snapStructure` faces a building to a nearby road on the road's own `GRID`, or
+squares it up flush against / on the grid of the nearest footprint (`game.footprints()`); `lotFromRoad` and `resizeLot`
+turn taps into a `LotSpec`. Building overlap uses rotated footprints (`BuildingType.foot`), not radii.
 
 ### Terrain and rendering
 
