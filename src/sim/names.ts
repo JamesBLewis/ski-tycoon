@@ -20,6 +20,10 @@ const BUILDING_NAMES: Record<string, string[]> = {
   kiosk: ['Valley Terminal Tickets', 'Bullocks Flat Tickets', 'Perisher Valley Tickets', 'Windy Corner Tickets', 'Mirimbah Tickets', 'Hotham Central Tickets'],
   staffbase: ['Jindabyne Staff Base', 'Crackenback Staff Base', 'Mt Beauty Staff Base', 'Bright Staff Base', 'Mansfield Staff Base'],
   carpark: ['Bullocks Flat', 'Friday Flat', 'Perisher Valley', 'Smiggin Holes', 'Guthega', 'Charlotte Pass', 'Windy Corner', 'Mirimbah', 'Hotham Central', 'Dinner Plain', 'Sawpit Gully'],
+  hire: ['Friday Flat Rentals', 'Valley Terminal Hire', 'Bullocks Flat Hire', 'Smiggins Ski Hire', 'Mirimbah Ski Hire', 'Windy Corner Rentals'],
+  school: ['Thredbo Snowsports School', 'Perisher Snowsports School', 'Buller Ski School', 'Falls Creek Snowsports School', 'Hotham Ski School'],
+  chalet: ['Boali Lodge', 'Sastrugi Lodge', 'Candlelight Lodge', 'Bernti\'s Mountain Inn', 'Kareela Hutte', 'Pygmy Possum Lodge', 'Ski Club of Victoria Lodge', 'Illawong Lodge', 'Snowgoose Lodge'],
+  hotel: ['The Denman', 'Perisher Valley Hotel', 'Marritz Hotel', 'Pension Grimus', 'Hotham Heights Hotel', 'Falls Creek Hotel', 'Charlotte Pass Hotel'],
   lookout: ['Kosciuszko Lookout', 'Rawsons Pass', 'Charlotte Pass Lookout', 'Mt Hotham Summit', 'Mt Buller Summit', 'Mt Stirling', 'Ramshead Lookout'],
 };
 const FIRST = ['Bazza', 'Shazza', 'Davo', 'Robbo', 'Gazza', 'Kylie', 'Shane', 'Bruce', 'Sheila', 'Matilda', 'Banjo', 'Jarrah', 'Kirra', 'Bindi', 'Tahlia', 'Brodie', 'Jye', 'Lachlan', 'Lachie', 'Hamish', 'Angus', 'Mitch', 'Jono', 'Macca', 'Tazza', 'Jacinta', 'Kayla', 'Chloe', 'Jayden', 'Kane', 'Dazza', 'Tracey', 'Trent', 'Narelle', 'Darren', 'Craig', 'Bec', 'Steph', 'Mick', 'Wayne', 'Lorraine', 'Cheryl', 'Kev', 'Nathan', 'Ash', 'Jess', 'Mel', 'Brendan'];

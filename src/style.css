@@ -78,6 +78,23 @@ input { font: inherit; color: inherit; }
 .goal small { font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 800; color: var(--accent); }
 .goal p { margin: 3px 0 7px; font-weight: 700; line-height: 1.25; }
 .goal .row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-2); font-weight: 700; }
+.season { cursor: pointer; padding: 8px 12px; }
+.season .sub { font-size: 12px; font-weight: 700; margin: 1px 0 5px; }
+.season .row { margin-top: 3px; font-size: 11.5px; }
+.season .row .lbl { width: 42px; }
+.season .row .num { min-width: 92px; text-align: right; }
+.season .row .num.pos { color: var(--good); }
+.modal { z-index: 20; }
+.modal .box h1 span { letter-spacing: 0.04em; }
+.result { display: grid; grid-template-columns: 22px 1fr auto; align-items: baseline; gap: 2px 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+.result span { font-weight: 900; }
+.result.ok span { color: var(--good); }
+.result.miss span { color: var(--bad); }
+.result em { font-style: normal; font-weight: 800; font-size: 16px; }
+.result small { grid-column: 2 / -1; margin: 0 !important; }
+.modal p.bonus { margin: 10px 0 0; font-weight: 800; color: var(--ink); border-top: 1px solid var(--line); padding-top: 10px; }
+.slider.sub { margin-top: 8px; }
+.slider.sub span { width: 86px; font-size: 12.5px; font-weight: 700; color: var(--ink-2); }
 .bar { flex: 1; height: 7px; border-radius: 4px; background: var(--paper-2); overflow: hidden; }
 .bar i { display: block; height: 100%; background: var(--accent); border-radius: 4px; transition: width 0.3s; }
 .alerts { padding: 8px 10px; border-left: 4px solid var(--warn); }
@@ -291,6 +308,9 @@ table.days th:first-child, table.days td:first-child { text-align: left; }
   .speed button { width: 27px; height: 32px; font-size: 10px; }
   .leftcol { width: min(240px, 62vw); top: calc(max(10px, env(safe-area-inset-top)) + 48px); }
   .goal p { font-size: 12.5px; }
+  .season { padding: 6px 10px; }
+  .season .row { display: none; }
+  .season .sub { margin-bottom: 0; }
   .tool { min-width: 0; height: 52px; font-size: 9.5px; padding: 3px 2px; flex: 1 1 0; letter-spacing: -0.01em; }
   .toolbar { gap: 1px; padding: 5px; }
   .toolbar .sep { margin: 0 1px; }

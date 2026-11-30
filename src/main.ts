@@ -22,7 +22,7 @@ function readSave(): SaveData | null {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
     const data = raw ? (JSON.parse(raw) as SaveData) : null;
-    return data && data.v === 1 ? data : null;
+    return data && (data.v === 1 || data.v === 2) ? data : null;
   } catch {
     return null;
   }
@@ -124,6 +124,10 @@ function start(kind: StartKind, resume?: SaveData) {
   });
   game.on('toast', (_text: string, kind: string) => sound.play((kind === 'good' || kind === 'bad' ? kind : 'info') as Cue));
   game.on('goal', () => sound.play('goal'));
+  game.on('seasonEnd', () => {
+    sound.play('goal');
+    writeSave(game);
+  });
   game.on('gate', (lift: { a: { x: number; z: number } }, kind: 'scan' | 'time') => {
     // Only gates the camera is close to can be heard.
     const near = 1 - Math.hypot(lift.a.x - rig.target.x, lift.a.z - rig.target.z) / 230;
@@ -180,7 +184,7 @@ function listen(game: Game, rig: CameraRig) {
   for (const s of game.skiers.pool) if (s.alive && s.state === St.Ski) crowd += near(s.x, s.z, 130) > 0 ? 1 : 0;
   for (const c of game.groomers.cats) if (c.state !== 'parked') engines = Math.max(engines, near(c.x, c.z, 260));
   for (const v of game.traffic.vehicles) engines = Math.max(engines, near(v.x, v.z, 170) * 0.5);
-  const sky = game.weather.storming(h) ? 1 : game.weather.rate(h) > 0 ? 0.5 : 0.12;
+  const sky = game.weather.storming(h) ? 1 : game.weather.rate(h) > 0 || game.weather.raining ? 0.5 : 0.12;
   return {
     wind: Math.min(1, sky + (rig.target.y / game.terrain.maxHeight) * 0.3 + (1 - close) * 0.25),
     lifts: lifts * close, crowd: Math.min(1, crowd / 14) * close, engines: engines * close, paused: game.speed === 0,
@@ -235,7 +239,7 @@ function boot(data: { save?: SaveData } = {}) {
   };
   const auto = new URLSearchParams(location.search).get('start') as StartKind | null;
   try {
-    if (data?.save?.v === 1) choose('continue', data.save);
+    if (data?.save?.v === 1 || data?.save?.v === 2) choose('continue', data.save);
     else if (auto) choose(auto);
     else {
       // Show the mountain behind the title card straight away.

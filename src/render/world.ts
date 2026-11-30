@@ -133,7 +133,7 @@ export class World {
   private terrainMat!: THREE.MeshLambertMaterial;
   private guestMat!: THREE.MeshLambertMaterial;
   private snowfall!: THREE.Points;
-  private snowUniforms = { uTime: { value: 0 }, uCenter: { value: new THREE.Vector3() }, uSize: { value: 2 }, uOpacity: { value: 0 } };
+  private snowUniforms = { uTime: { value: 0 }, uCenter: { value: new THREE.Vector3() }, uSize: { value: 2 }, uOpacity: { value: 0 }, uFall: { value: 1 }, uTint: { value: new THREE.Color(0xffffff) } };
   private surfaceSeen = -1;
   private moguls: THREE.InstancedMesh | null = null;
   private mogulGeo = mogulGeometry();
@@ -485,7 +485,10 @@ export class World {
     this.operators = fleet(operatorGeometry(), 80, false);
   }
 
-  /** Falling snow: a box of flakes that follows the camera and wraps around, driven in the shader. */
+  /**
+   * Falling snow: a box of flakes that follows the camera and wraps around, driven in the shader.
+   * Rain is the same box falling several times faster, as small grey streaks of drops.
+   */
   private buildSnowfall() {
     const count = this.mobile ? 2200 : 4500;
     const seeds = new Float32Array(count * 3);
@@ -497,11 +500,11 @@ export class World {
       transparent: true,
       depthWrite: false,
       vertexShader: `
-        uniform float uTime; uniform vec3 uCenter; uniform float uSize;
+        uniform float uTime; uniform vec3 uCenter; uniform float uSize; uniform float uFall;
         void main() {
           vec3 box = vec3(760.0, 420.0, 760.0);
           vec3 p = position * box;
-          p.y = mod(p.y - uTime * (24.0 + position.x * 16.0), box.y);
+          p.y = mod(p.y - uTime * (24.0 + position.x * 16.0) * uFall, box.y);
           p.x = mod(p.x + uTime * 11.0 + sin(uTime * 0.6 + position.z * 6.28) * 7.0, box.x);
           p += uCenter - box * 0.5;
           p.y += box.y * 0.3;
@@ -510,11 +513,17 @@ export class World {
           gl_PointSize = uSize * (0.6 + position.y * 0.8) * (420.0 / -mv.z);
         }`,
       fragmentShader: `
-        uniform float uOpacity;
+        uniform float uOpacity; uniform vec3 uTint; uniform float uFall;
         void main() {
           float d = length(gl_PointCoord - 0.5);
+          if (uFall > 1.5) {
+            // Rain: a thin vertical streak rather than a round flake.
+            if (abs(gl_PointCoord.x - 0.5) > 0.16) discard;
+            gl_FragColor = vec4(uTint, uOpacity * (1.0 - gl_PointCoord.y * 0.6));
+            return;
+          }
           if (d > 0.5) discard;
-          gl_FragColor = vec4(1.0, 1.0, 1.0, uOpacity * smoothstep(0.5, 0.15, d));
+          gl_FragColor = vec4(uTint, uOpacity * smoothstep(0.5, 0.15, d));
         }`,
     });
     this.snowfall = new THREE.Points(geo, mat);
@@ -1060,12 +1069,15 @@ export class World {
 
     // Weather: falling snow around the camera, and lit pistes and guests glowing after dark.
     const fallRate = game.weather.rate(game.hour);
-    this.snowfall.visible = fallRate > 0;
-    if (fallRate > 0) {
+    const rain = game.weather.raining;
+    this.snowfall.visible = fallRate > 0 || rain;
+    if (fallRate > 0 || rain) {
       this.snowUniforms.uTime.value = performance.now() / 1000;
       this.snowUniforms.uCenter.value.copy(this.focus);
-      this.snowUniforms.uSize.value = this.renderer.getPixelRatio() * (fallRate > 1.5 ? 2.6 : 2.0);
-      this.snowUniforms.uOpacity.value = fallRate > 1.5 ? 0.95 : 0.75;
+      this.snowUniforms.uSize.value = this.renderer.getPixelRatio() * (rain ? 6.5 : fallRate > 1.5 ? 2.6 : 2.0);
+      this.snowUniforms.uOpacity.value = rain ? 0.7 : fallRate > 1.5 ? 0.95 : 0.75;
+      this.snowUniforms.uFall.value = rain ? 6 : 1;
+      this.snowUniforms.uTint.value.setHex(rain ? 0x5f7aa6 : 0xffffff);
     }
     this.terrainMat.emissiveIntensity = this.glow * 0.95;
     this.guestMat.emissiveIntensity = this.glow * 0.55;
