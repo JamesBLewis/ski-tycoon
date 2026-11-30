@@ -37,8 +37,8 @@ export class Patrol {
 
   constructor(private game: Game) {}
 
-  /** A guest has been injured on a run. */
-  report(sk: Skier, runId: number) {
+  /** A guest has been injured on a run. (`_cause` is for the books; the rescue is the same.) */
+  report(sk: Skier, runId: number, _cause?: string) {
     this.jobs.push({ skierId: sk.id, runId, at: sk.s, waited: 0, pat: null });
   }
 

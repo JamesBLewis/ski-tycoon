@@ -1,5 +1,5 @@
 import { DEG } from '../core/rng';
-import { SLOPE_CLASSES, slopeClass, type Vec2 } from '../config';
+import { SLOPE_CLASSES, slopeClass, slopeGrade, type Vec2 } from '../config';
 import type { Terrain } from '../world/terrain';
 import { MogulField } from './moguls';
 
@@ -81,7 +81,39 @@ export interface RunData {
   mogulDrift?: number;
   /** Piste, cat track or glade. Older saves only had pistes. */
   kind?: RunKind;
+  /** Closed by the resort. */
+  shut?: boolean;
 }
+
+/** How much a run's moguls take over how guests ski it: 0 on a smooth run, 1 in a full field. */
+export const bumpMode = (bumpiness: number) => {
+  const t = Math.min(1, Math.max(0, (bumpiness - 0.25) / 0.3));
+  return t * t * (3 - 2 * t);
+};
+
+/** What is making a run ski harder (or easier) than its pitch alone, each in grades. */
+export interface Hazards {
+  /** Fresh corduroy flatters everybody: negative. */
+  corduroy: number;
+  moguls: number;
+  /** Scraped down to the hard layer. */
+  ice: number;
+  /** Rocks and grass showing through thin cover. */
+  thin: number;
+  /** Too many people for the width. */
+  crowd: number;
+}
+/** A full mogul field makes a run ski most of a grade harder; worn to ice, half a grade more. */
+const MOGUL_GRADES = 0.9;
+const ICE_GRADES = 0.5;
+const THIN_GRADES = 0.4;
+const CROWD_GRADES = 0.3;
+const CORDUROY_GRADES = 0.15;
+/** Below this condition the snow is scraped enough to count as icy. */
+const ICY_BELOW = 50;
+/** Cover in cm under which rocks start to matter, and at which the run shuts (mirrors `sim/weather.ts`). */
+const THIN_AT = 30;
+const BARE_AT = 10;
 
 export type RunUpgrade = 'park' | 'lit' | 'snowmaking' | 'winch';
 /** Width of one grooming pass (the snowcat's tiller), in world units. */
@@ -140,6 +172,8 @@ export interface RunPlan {
   avgSlope: number;
   maxSlope: number;
   difficulty: number;
+  /** The difficulty without the steps: 1.2 is an easy blue, 1.9 a hard one (see `slopeGrade`). */
+  grade: number;
 }
 
 /** Uniform Catmull-Rom through the control points, resampled every RUN_STEP units. */
@@ -186,7 +220,7 @@ export function planRun(pts: Vec2[], width: number, terrain: Terrain, kind: RunK
     valid: false, reason: '', badFrom: -1, n,
     x: new Float32Array(n), y: new Float32Array(n), z: new Float32Array(n),
     tx: new Float32Array(n), tz: new Float32Array(n), slope: new Float32Array(n),
-    length: 0, drop: 0, avgSlope: 0, maxSlope: 0, difficulty: 0,
+    length: 0, drop: 0, avgSlope: 0, maxSlope: 0, difficulty: 0, grade: 0,
   };
   if (pts.length < 2 || n < 2) {
     plan.reason = 'Place at least two points';
@@ -238,8 +272,12 @@ export function planRun(pts: Vec2[], width: number, terrain: Terrain, kind: RunK
   // Rated by its steepest sustained pitch (80th percentile), like a real trail map.
   const pitch = sorted[Math.floor((n - 1) * 0.8)];
   plan.difficulty = slopeClass(pitch);
+  plan.grade = slopeGrade(pitch);
   // Picking a line between trees in deep snow is a grade harder than the pitch alone.
-  if (kind === 'glade') plan.difficulty = Math.min(3, plan.difficulty + 1);
+  if (kind === 'glade') {
+    plan.difficulty = Math.min(3, plan.difficulty + 1);
+    plan.grade = Math.min(3.99, plan.grade + 1);
+  }
 
   // Downhill check.
   let lowest = plan.y[0];
@@ -317,7 +355,12 @@ export class Run {
   /** Average height of the run as a fraction of the mountain (0 = valley, 1 = summit). */
   altitude = 0.5;
   /** Why guests cannot use the run right now, if they can't. */
-  closed: '' | 'snow' | 'dark' = '';
+  closed: '' | 'snow' | 'dark' | 'shut' = '';
+  /** Roped off by the resort until it is reopened. */
+  shut = false;
+  /** Guests who have fallen, and who have been hurt, on the run today. */
+  fallsToday = 0;
+  injuriesToday = 0;
   /** About to close for the night: guests stop relying on it to get home. */
   closingSoon = false;
   features: ParkFeature[] = [];
@@ -340,6 +383,7 @@ export class Run {
     this.dusting = data.dusting ?? 0;
     this.snowmaking = data.snowmaking ?? false;
     this.winch = data.winch ?? false;
+    this.shut = data.shut ?? false;
     this.rebuild(terrain);
     this.groomed = Math.min(this.groomLanes, Math.max(0, data.groomed ?? 0));
     this.moguls.drift = Math.max(0, data.mogulDrift ?? 0);
@@ -516,6 +560,47 @@ export class Run {
   get difficulty() { return this.plan.difficulty; }
   /** How the run actually skis today: a grade harder once it is badly bumped up. */
   get rating() { return Math.min(3, this.plan.difficulty + (this.rough ? 1 : 0)); }
+
+  /** Not part of the mountain right now: no snow, or roped off. (An unlit run after dark can still be skied home.) */
+  get out(): boolean { return this.closed === 'snow' || this.closed === 'shut'; }
+
+  /** How thin the cover is, from 0 (plenty) to 1 (about to close). */
+  get thinness(): number {
+    return Math.min(1, Math.max(0, (THIN_AT - this.depth) / (THIN_AT - BARE_AT)));
+  }
+
+  /** Skiers per thousand square units of piste. */
+  get density(): number {
+    return (this.skiers / (this.length * this.width)) * 1000;
+  }
+
+  /** Everything about the state of the run that changes how hard it skis. */
+  hazards(): Hazards {
+    const cord = this.condition > 88 && this.groomed >= this.groomLanes * 0.5 ? 1 - this.buried : 0;
+    return {
+      corduroy: -CORDUROY_GRADES * cord,
+      moguls: MOGUL_GRADES * bumpMode(this.bumpiness),
+      ice: ICE_GRADES * Math.max(0, 1 - this.condition / ICY_BELOW),
+      thin: THIN_GRADES * this.thinness,
+      crowd: CROWD_GRADES * Math.min(1, Math.max(0, (this.density - 1.8) / 2)),
+    };
+  }
+
+  /** The part of that which looking after the snow would fix: grooming, snowmaking. */
+  get neglect(): number {
+    const h = this.hazards();
+    return h.corduroy + h.moguls + h.ice + h.thin;
+  }
+
+  /**
+   * How hard the run skis right now, on the same scale as its grade: the pitch, plus whatever the
+   * snow and the crowd add. A blue graded 1.5 that has been left to turn to icy moguls skis like
+   * a 2.9: a hard black.
+   */
+  get challenge(): number {
+    const h = this.hazards();
+    return this.plan.grade + h.corduroy + h.moguls + h.ice + h.thin + h.crowd;
+  }
   /** What one grooming pass costs. */
   get groomCost() { return Math.round((this.length * this.width * GROOM_RATE) / 5) * 5; }
 
@@ -590,7 +675,7 @@ export class Run {
   }
 
   toData(): RunData {
-    return { id: this.id, name: this.name, pts: this.pts.map((p) => ({ x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 })), width: this.width, groom: this.groom, condition: Math.round(this.condition), park: this.park, lit: this.lit, madeSnow: Math.round(this.madeSnow), snowmaking: this.snowmaking, winch: this.winch, groomed: Math.round(this.groomed * 100) / 100, dusting: Math.round(this.dusting * 10) / 10, mogulDrift: Math.round(this.moguls.drift * 1000) / 1000, kind: this.kind };
+    return { id: this.id, name: this.name, pts: this.pts.map((p) => ({ x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 })), width: this.width, groom: this.groom, condition: Math.round(this.condition), park: this.park, lit: this.lit, madeSnow: Math.round(this.madeSnow), snowmaking: this.snowmaking, winch: this.winch, groomed: Math.round(this.groomed * 100) / 100, dusting: Math.round(this.dusting * 10) / 10, mogulDrift: Math.round(this.moguls.drift * 1000) / 1000, kind: this.kind, ...(this.shut ? { shut: true } : {}) };
   }
 }
 

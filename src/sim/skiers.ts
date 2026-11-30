@@ -1,12 +1,12 @@
 import { GATE_OPEN, LOAD_AT, SCAN_OPEN, UNLOAD_AT } from './lifts';
-import { HIRE_SHARE, LESSON_SHARE, LESSON_WORKS, SERVICE_REACH, TOILET_FAIR, type Building } from './buildings';
+import { HIRE_SHARE, LESSON_GAIN, LESSON_SHARE, SERVICE_REACH, TOILET_FAIR, type Building } from './buildings';
 import { clamp, TAU } from '../core/rng';
 import { lotToWorld } from './lots';
 import { MAX_GUESTS, VILLAGE, type Vec2 } from '../config';
-import type { Game } from './game';
+import type { Game, InjuryCause } from './game';
 import { PREF, type GEdge, type GNode, type NodeKind } from './graph';
 import { guestName } from './names';
-import { FEATURE_LENGTH, newRunSample, type Run } from './runs';
+import { bumpMode, FEATURE_LENGTH, newRunSample, type Run } from './runs';
 import { SEASON_DAYS, THIN_COVER } from './weather';
 
 export const enum St { Walk, Queue, Ride, Ski, Inside, Fallen, Hurt, Ticket, Load, Sleep }
@@ -30,11 +30,27 @@ const AMPLITUDE = [0.78, 0.66, 0.55, 0.46];
 const BUMP_SLOW = [0.5, 0.3, 0.12, 0.05];
 const BUMP_FALL = [0.03, 0.016, 0.006, 0.003];
 const BUMP_TIRE = [0.06, 0.045, 0.025, 0.015];
-/** How much a run's moguls take over how guests ski it: 0 on a smooth run, 1 in a full field. */
-export const bumpMode = (bumpiness: number) => {
-  const t = Math.min(1, Math.max(0, (bumpiness - 0.25) / 0.3));
-  return t * t * (3 - 2 * t);
-};
+export { bumpMode };
+
+/**
+ * Ability and difficulty share one scale: 0 to 1 green, 1 to 2 blue, 2 to 3 black, 3 up double black.
+ * A guest is comfortable on anything up to half a grade above their ability, so somebody in the
+ * middle of the intermediate band (1.5) is at home on every groomed blue (up to 2.0).
+ */
+export const COMFORT = 0.5;
+/** Falls per second for a guest skiing `margin` grades beyond their comfort. Nothing below it. */
+export const fallRate = (margin: number) => (margin > 0 ? 0.035 * Math.pow(margin, 1.5) : 0);
+/** The chance that a fall is an injury: worse the further out of their depth, and on rocks. */
+export const injuryChance = (margin: number, thinness: number) => Math.min(0.5, 0.025 + 0.05 * Math.max(0, margin) + 0.05 * thinness);
+/** Somebody skiing in control mostly misses the person in front; somebody who is not, does not. */
+export const crashRate = (margin: number) => 0.7 + 1.6 * Math.min(1.5, Math.max(0, margin));
+/** The chance that each party to a collision is hurt, from how fast one ran into the other. */
+export const crashInjury = (closing: number) => Math.min(0.3, 0.04 + 0.012 * Math.max(0, closing - 4.5));
+/**
+ * What a clean descent teaches, in grades: most at the edge of comfort, little on something easy.
+ * On the game's compressed clock a guest fits in about two descents a day, so each one counts for a lot.
+ */
+export const practiceGain = (margin: number) => (margin > 0.6 ? 0.06 : margin > -0.5 ? 0.2 : margin > -1.2 ? 0.08 : 0);
 const SKILL_MIX = [0.34, 0.36, 0.2, 0.1];
 const WALK_SPEED = 5.6;
 const GLIDE_SPEED = 7.5;
@@ -47,7 +63,16 @@ export class Skier {
   id = 0;
   alive = false;
   name = '';
+  /** Skill level, 0 (beginner) to 3 (expert): always `Math.floor(ability)`. */
   skill = 0;
+  /** How well they ski, on the same scale as run grades. Lessons and clean runs raise it. */
+  ability = 0;
+  /** What they have learned since they arrived, in grades. */
+  learned = 0;
+  /** Went down on the run they are on. */
+  fellOnRun = false;
+  /** Runs that turned out to be more than they could handle today: once bitten, twice shy. */
+  wary = new Set<number>();
   boarder = false;
   jacket = 0;
   hat = 0;
@@ -212,6 +237,7 @@ export class SkierSystem {
     sk.alive = true;
     sk.name = guestName(rng);
     sk.skill = skill;
+    sk.ability = skill + rng.range(0.05, 0.95);
     sk.boarder = rng.chance(0.3);
     sk.parkRat = sk.boarder ? skill >= 1 || rng.chance(0.5) : skill >= 2 || (skill === 1 && rng.chance(0.35));
     sk.jacket = rng.pick(JACKETS);
@@ -513,6 +539,8 @@ export class SkierSystem {
     sk.drain = 88 / rng.range(80, 160);
     sk.warnedHungry = sk.warnedLoo = sk.saidGoodbye = false;
     sk.spotted = 0;
+    // The cats were out overnight: everything is worth another look.
+    sk.wary.clear();
     sk.arrived = game.time;
     sk.mode = 'free';
     // A night's sleep takes the edge off a bad day, and the shine off a perfect one.
@@ -702,8 +730,9 @@ export class SkierSystem {
         sk.lessoned = true;
         sk.energy = Math.max(sk.energy, 92);
         const pricey = b.price > b.type.price * 1.6;
-        if (sk.skill < 3 && game.rng.chance(LESSON_WORKS)) {
-          sk.skill++;
+        const level = sk.skill;
+        this.improve(sk, game.rng.range(LESSON_GAIN[0], LESSON_GAIN[1]));
+        if (sk.skill > level) {
           this.joy(sk, pricey ? 2 : b.type.joy);
           this.think(sk, sk.skill === 1 ? 'That lesson clicked: I can link my turns now!' : 'That lesson has me ready for steeper runs', 1);
         } else {
@@ -962,6 +991,8 @@ export class SkierSystem {
     }
     run.at(sk.s, tmpSample);
     const over = run.rating - sk.skill;
+    // How far beyond what this guest can comfortably ski the run is right now (negative: well within it).
+    const margin = this.margin(sk, run);
     let target = BASE_SPEED[sk.skill] * clamp(0.55 + tmpSample.slope / 24, 0.42, 1.5);
     if (over > 0) target *= 0.62;
     if (sk.boarder) target *= 0.94;
@@ -979,11 +1010,12 @@ export class SkierSystem {
         if (Math.abs(side) > 3.4) continue;
         sk.bias = clamp(sk.bias - (side >= 0 ? 1 : -1) * dt * 0.55, -0.72, 0.72);
         if (ahead < 4.5) target *= 0.72;
-        if (ahead < 1.5 && Math.abs(side) < 1.1 && o.state === St.Ski && sk.v - o.v > 4.5 && game.rng.next() < dt * 1.2) {
-          // Too fast, too close: both go down.
-          for (const who of [sk, o]) this.fall(who, run, 0.09);
+        if (ahead < 1.5 && Math.abs(side) < 1.1 && o.state === St.Ski && sk.v - o.v > 4.5 && game.rng.next() < dt * 1.2 * crashRate(margin)) {
+          // Too fast, too close: both go down, and the harder the hit the likelier somebody is hurt.
+          const hurt = crashInjury(sk.v - o.v);
           this.think(o, `Someone crashed into me on ${run.name}`, -1);
-          this.think(sk, `It's so crowded on ${run.name} that I hit someone`, -1);
+          this.think(sk, margin > 0.3 ? `I couldn't stop on ${run.name} and hit someone` : `It's so crowded on ${run.name} that I hit someone`, -1);
+          for (const who of [sk, o]) this.fall(who, run, hurt, 'collision');
           return;
         }
       }
@@ -1000,10 +1032,10 @@ export class SkierSystem {
     const soft = 1 + 0.5 * Math.min(1, game.weather.fresh / 10);
     if (run.wear(ds, run.depth < THIN_COVER ? 1.6 : 1, sk.s, sk.off, soft)) game.runWentRough(run);
 
-    // Moguls catch out anyone skiing at the limit of their ability.
-    const choppy = bumpy * BUMP_FALL[sk.skill] * (over >= 0 ? 1 : 0.5);
-    if (game.rng.next() < dt * (0.035 * Math.max(0, over) + choppy)) {
-      this.fall(sk, run, 0.05 + 0.05 * Math.max(0, over) + (run.rough ? 0.04 : 0));
+    // Anyone skiing beyond their ability falls sooner or later; moguls trip up the rest now and then.
+    const choppy = bumpy * BUMP_FALL[sk.skill] * 0.35;
+    if (game.rng.next() < dt * (fallRate(margin) + choppy)) {
+      this.fall(sk, run, injuryChance(margin, run.thinness), this.blame(sk, run, margin));
       if (sk.state === St.Fallen) this.think(sk, `I wiped out on ${run.name}`, -1);
       return;
     }
@@ -1028,18 +1060,58 @@ export class SkierSystem {
     this.place(sk, run, dt);
   }
 
+  /** Grades by which a run, as it skis right now, is beyond what this guest is comfortable on. */
+  margin(sk: Skier, run: Run): number {
+    return this.game.challenge(run) - (sk.ability + COMFORT);
+  }
+
+  /**
+   * Why somebody out of their depth is out of their depth. If the run as built is simply too steep
+   * for them, that is the terrain; otherwise it is whatever has made it ski harder than it should:
+   * the state of the snow (the resort's doing), the weather, or the crowd.
+   */
+  private blame(sk: Skier, run: Run, margin: number): InjuryCause {
+    // A glade is left as nature made it: whatever state its snow is in, nobody neglected it.
+    const surface = run.groomable ? run.neglect : 0, weather = this.game.weatherGrades;
+    const crowd = run.hazards().crowd;
+    if (margin - surface - weather - crowd > 0.15) return 'terrain';
+    if (surface >= weather && surface >= crowd && surface > 0.1) return 'conditions';
+    if (weather >= crowd && weather > 0) return 'weather';
+    return crowd > 0 ? 'collision' : 'terrain';
+  }
+
   /** Knock a guest over. Sometimes they are hurt and need ski patrol. */
-  private fall(sk: Skier, run: Run, injuryChance: number) {
+  private fall(sk: Skier, run: Run, injuryChance: number, cause: InjuryCause) {
     sk.air = -1;
+    sk.fellOnRun = true;
+    run.fallsToday++;
     this.joy(sk, -4);
     if (this.game.rng.chance(injuryChance)) {
       sk.state = St.Hurt;
-      this.think(sk, `I've hurt myself on ${run.name}`, -1);
-      this.game.patrol.report(sk, run.id);
+      const h = run.hazards();
+      this.think(sk, cause === 'collision' ? `I was hurt in a collision on ${run.name}`
+        : cause === 'conditions' ? (h.thin > h.moguls && h.thin > h.ice ? `I hit a rock on ${run.name} and hurt myself` : h.moguls >= h.ice ? `The moguls on ${run.name} threw me and I'm hurt` : `${run.name} is sheet ice. I've hurt myself`)
+          : cause === 'terrain' ? `${run.name} was beyond me, and now I'm hurt`
+            : `I've hurt myself on ${run.name}`, -1);
+      this.game.injured(run, cause);
+      this.game.patrol.report(sk, run.id, cause);
       return;
     }
     sk.state = St.Fallen;
     sk.timer = 2.6;
+  }
+
+  /** A guest has got better: maybe enough to move up a level. */
+  private improve(sk: Skier, grades: number) {
+    if (grades <= 0 || sk.ability >= 3.99) return;
+    const before = sk.skill;
+    sk.ability = Math.min(3.99, sk.ability + grades);
+    sk.learned += grades;
+    sk.skill = Math.min(3, Math.floor(sk.ability));
+    if (sk.skill > before) {
+      this.joy(sk, 5);
+      this.think(sk, ["", "I'm ready for the blue runs!", "I think I can handle a black run now", "Nothing on this mountain scares me any more"][sk.skill], 1);
+    }
   }
 
   /** Nobody came: the casualty gets up and heads home, and tells everyone about it. */
@@ -1092,7 +1164,7 @@ export class SkierSystem {
         // Take-off: the less skilled sometimes get it wrong.
         sk.airKind = f.kind;
         if (this.game.rng.chance(sk.skill === 0 ? 0.12 : sk.skill === 1 ? 0.05 : 0.015)) {
-          this.fall(sk, run, 0.12);
+          this.fall(sk, run, 0.12, 'park');
           if (sk.state === St.Fallen) this.think(sk, `I bailed on a ${f.kind === 'kicker' ? 'jump' : 'rail'} in ${run.name}`, -1);
           return;
         }
@@ -1321,12 +1393,12 @@ export class SkierSystem {
         if (lift && lift.accepting && appeal && top && safe[top.id] < Infinity) w = (1.3 * appeal[sk.skill]) / (1 + (lift.estWait / 20) ** 2);
       } else if (safe[to.id] < Infinity && !e.dark) {
         if (e.kind === 'ski') {
-          w = PREF[sk.skill][e.diff] * (sk.runId === e.runId ? 4 : 1) * this.parkPull(sk, e.runId) * this.bumpPull(sk, e.runId);
+          w = PREF[sk.skill][e.diff] * (sk.runId === e.runId ? 4 : 1) * this.parkPull(sk, e.runId) * this.bumpPull(sk, e.runId) * this.suitPull(sk, e.runId);
           if (!sk.runsSkied.has(e.runId)) w *= 1.5;
         } else if (to.kind === 'run') {
           const next = to.out.find((o) => o.kind === 'ski');
           if (next && !next.dark && safe[next.to] < Infinity) {
-            w = PREF[sk.skill][next.diff] * 0.85 * this.parkPull(sk, next.runId) * this.bumpPull(sk, next.runId);
+            w = PREF[sk.skill][next.diff] * 0.85 * this.parkPull(sk, next.runId) * this.bumpPull(sk, next.runId) * this.suitPull(sk, next.runId);
             const times = sk.runsSkied.get(next.runId) ?? 0;
             w *= times === 0 ? 1.6 : Math.max(0.45, 1 - times * 0.12);
           }
@@ -1374,6 +1446,14 @@ export class SkierSystem {
     return m ? 1 + m * [-0.7, -0.45, 0.3, 0.9][sk.skill] : 1;
   }
 
+  /**
+   * The trail map says what grade a run is, not what state it is in. Guests find that out by
+   * skiing it, and one frightening descent is enough to put them off for the day.
+   */
+  private suitPull(sk: Skier, runId: number): number {
+    return sk.wary.has(runId) ? 0.15 : 1;
+  }
+
   private parkPull(sk: Skier, runId: number): number {
     const run = this.game.runById(runId);
     if (!run || !run.park) return 1;
@@ -1390,6 +1470,7 @@ export class SkierSystem {
         this.finishRun(sk);
         sk.runId = run.id;
         sk.skiedOnRun = 0;
+        sk.fellOnRun = false;
         run.skiers++;
         sk.phase = 0;
         sk.v = Math.max(sk.v, 3);
@@ -1456,6 +1537,10 @@ export class SkierSystem {
     run.visitsToday++;
     run.visitsTotal++;
     const fresh = Math.max(0.35, 1 - times * 0.14);
+    // Every descent is practice: a clean one near the edge of their comfort teaches the most.
+    const margin = this.margin(sk, run);
+    this.improve(sk, practiceGain(margin) * (sk.fellOnRun ? 0.3 : 1));
+    if (margin > 0.3 || (sk.fellOnRun && margin > 0)) sk.wary.add(run.id);
     const gap = sk.skill - run.rating;
     if (gap === 0) {
       this.joy(sk, 5 * fresh);

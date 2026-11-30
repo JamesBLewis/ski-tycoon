@@ -17,7 +17,7 @@ const CORD_RIB = 2.25;
 export const WEAR_LEVELS = 12;
 export const wearLevel = (run: Run) => Math.round((run.surface / 100) * WEAR_LEVELS);
 /** Everything about a run that changes how its snow is painted. */
-const surfaceKey = (run: Run) => `${wearLevel(run)}|${run.depth < THIN_COVER ? 1 : 0}|${run.closed === 'snow' ? 1 : 0}|${run.lit ? 1 : 0}|${run.grooming ? 1 : 0}|${run.groomed.toFixed(2)}|${Math.round(run.buried * 6)}`;
+const surfaceKey = (run: Run) => `${wearLevel(run)}|${run.depth < THIN_COVER ? 1 : 0}|${run.out ? 1 : 0}|${run.lit ? 1 : 0}|${run.grooming ? 1 : 0}|${run.groomed.toFixed(2)}|${Math.round(run.buried * 6)}`;
 
 export interface ZoneRing {
   x: number;
@@ -313,8 +313,8 @@ export class GroundTexture {
           ctx.fill();
         }
       }
-      // Closed for lack of snow: a red wash so it reads as shut.
-      if (run.closed === 'snow') {
+      // Closed, for lack of snow or by the resort: a red wash so it reads as shut.
+      if (run.out) {
         ctx.strokeStyle = 'rgba(214,64,79,0.22)';
         ctx.lineWidth = run.width * k;
         trace(run);

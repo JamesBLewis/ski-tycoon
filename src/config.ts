@@ -35,6 +35,18 @@ export function slopeClass(deg: number): number {
   return 3;
 }
 
+/**
+ * The same scale without the steps: 0 to 1 is green, 1 to 2 blue, 2 to 3 black, 3 and up double black.
+ * A pitch half way through the blue band grades 1.5. `Math.floor` of it is `slopeClass`.
+ */
+export function slopeGrade(deg: number): number {
+  const [a, b, c] = SLOPE_CLASSES;
+  if (deg < a) return Math.max(0, deg) / a;
+  if (deg < b) return 1 + (deg - a) / (b - a);
+  if (deg < c) return 2 + (deg - b) / (c - b);
+  return 3 + Math.min(0.99, (deg - c) / 12);
+}
+
 export interface Vec2 {
   x: number;
   z: number;

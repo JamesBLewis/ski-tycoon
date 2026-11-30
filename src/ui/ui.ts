@@ -6,7 +6,7 @@ import { LOT_COST_PER_BAY } from '../sim/lots';
 import { DIFF_NAMES, M_PER_UNIT, SKILL_NAMES } from '../config';
 import { BUILDING_ORDER, BUILDING_TYPES } from '../sim/buildings';
 import type { Game } from '../sim/game';
-import { AFTERNOON, CAMPAIGN_ORDER, CAMPAIGNS, GOALS, LOAN_RATE, LOAN_STEP, RED_DAYS, type SeasonReport } from '../sim/game';
+import { AFTERNOON, CAMPAIGN_ORDER, CAMPAIGNS, GOALS, LOAN_RATE, LOAN_STEP, RED_DAYS, SAFE_RATE, type SeasonReport } from '../sim/game';
 import { LIFT_ORDER, LIFT_TYPES, LIFT_UPGRADE_ORDER, LIFT_UPGRADES } from '../sim/lifts';
 import { runCost, RUN_KIND_ORDER, RUN_KINDS } from '../sim/runs';
 import { St, type Skier } from '../sim/skiers';
@@ -60,6 +60,11 @@ const diffIcon = (d: number) => h(`span.diff.d${d}`);
 const $ = (v: number) => `${v < 0 ? '-' : ''}$${Math.abs(Math.round(v)).toLocaleString()}`;
 const metres = (units: number) => `${Math.round(units * M_PER_UNIT).toLocaleString()} m`;
 const SKILL_COLORS = ['#2fa84f', '#2d7dd2', '#1c2230', '#c0392b'];
+/** A point on the grade scale in words: 1.8 is "a hard Blue". */
+const skisLike = (grade: number) => {
+  const band = Math.min(3, Math.max(0, Math.floor(grade))), f = grade - band;
+  return `${grade >= 4 ? 'worse than a' : f < 0.34 ? 'an easy' : f < 0.67 ? 'a' : 'a hard'} ${DIFF_NAMES[band]}`;
+};
 
 export interface AppHooks {
   save(): void;
@@ -544,12 +549,31 @@ export class UI {
           snowBar.className = c > 60 ? '' : c > 30 ? 'mid' : 'low';
           snowVal.textContent = String(c);
           snowText.textContent = r.closed === 'snow' ? 'Closed: there is not enough snow to ski on.'
+            : r.shut ? 'Roped off. Nobody skis it until you reopen it.'
             : r.grooming ? 'A snowcat is grooming it now.'
               : r.rough ? (r.groomable ? `Skied into moguls: it skis like a ${DIFF_NAMES[r.rating]} run until it is groomed.` : 'Skied into moguls. The next good snowfall will fill them in.')
                 : r.depth < THIN_COVER ? 'Thin cover: rocks are showing and the snow wears fast.'
                   : c > 85 ? (r.groomable ? 'Fresh corduroy. Guests love it.' : 'Soft and barely tracked. Good skiers love it.')
                     : c > 45 ? 'Skied in, still pleasant.'
                       : 'Chopped up and bumpy. Less skilled guests are not enjoying it.';
+        });
+        const riskBar = h('i'), riskVal = h('span.num'), riskText = h('div.hint');
+        this.panelLive.push(() => {
+          const now = g.challenge(r), extra = now - r.plan.grade;
+          const v = Math.round(Math.max(0, Math.min(1, (extra + 0.15) / 1.6)) * 100);
+          riskBar.style.width = `${v}%`;
+          riskBar.className = v < 25 ? '' : v < 55 ? 'mid' : 'low';
+          riskVal.textContent = String(v);
+          const hz = r.hazards();
+          const why = [hz.moguls > 0.2 ? 'moguls' : '', hz.ice > 0.12 ? 'scraped, icy snow' : '', hz.thin > 0.08 ? 'thin cover' : '', hz.crowd > 0.08 ? 'crowding' : '', g.weatherGrades > 0 ? 'the weather' : ''].filter(Boolean);
+          riskText.textContent = extra > 0.2
+            ? `Graded ${skisLike(r.plan.grade)}, but with ${why.join(', ') || 'the snow as it is'} it skis like ${skisLike(now)} today. Guests of its grade are out of their depth, and that is when they get hurt.`
+            : extra < -0.05 ? `Groomed, it skis a touch easier than its grade (${skisLike(r.plan.grade)}).` : `It skis as graded: ${skisLike(r.plan.grade)}.`;
+        });
+        const shut = h('button.btn.light.small', { onclick: () => g.setRunShut(r.id, !r.shut) });
+        this.panelLive.push(() => {
+          shut.textContent = r.shut ? 'Reopen the run' : 'Close the run';
+          shut.classList.toggle('active', r.shut);
         });
         const nightly = h('button.btn.light.small', { onclick: () => g.setRunGroom(r.id, !r.groom) });
         const now = h('button.btn.light.small', { onclick: () => g.groomNow(r.id) });
@@ -580,14 +604,23 @@ export class UI {
           h('div.gauge', h('span', 'Surface'), h('div.bar', snowBar), snowVal),
           snowText,
           kv([['Snow depth', () => `${Math.round(r.depth)} cm${r.madeSnow > 1 ? ` (${Math.round(r.madeSnow)} machine-made)` : ''}`]]),
-          ...(r.groomable ? [h('div.rowbtns', nightly, now), steep,
+          ...(r.groomable ? [h('div.rowbtns', nightly, now), steep]
+            : [h('div.hint', 'A glade is left as nature made it: no snowcats, no snow guns. Snowfalls fill it back in, and it skis a grade harder than its pitch.')]),
+          h('h3', 'Safety'),
+          h('div.gauge', h('span', 'Hazard'), h('div.bar', riskBar), riskVal),
+          riskText,
+          kv([
+            ['Falls today', () => `${r.fallsToday}`],
+            ['Guests hurt today', () => `${r.injuriesToday}`],
+          ]),
+          h('div.rowbtns', shut),
+          ...(r.groomable ? [
             h('h3', 'Upgrades'),
             upgrade('snowmaking', 'Snowmaking', 'Snow guns build up cover on cold nights.'),
             upgrade('lit', 'Floodlights', 'Stays open after dark for night skiing.'),
             ...(r.kind === 'piste' ? [
               upgrade('winch', 'Winch anchor', 'Lets snowcats groom the steepest pitches.', r.needsWinch || r.winch),
-              upgrade('park', 'Terrain park', 'Jumps, rails and boxes. Boarders love it.', r.parkable || r.park)] : [])]
-            : [h('div.hint', 'A glade is left as nature made it: no snowcats, no snow guns. Snowfalls fill it back in, and it skis a grade harder than its pitch.')]),
+              upgrade('park', 'Terrain park', 'Jumps, rails and boxes. Boarders love it.', r.parkable || r.park)] : [])] : []),
           h('h3', 'The run'),
           kv([
             ['Length', () => metres(r.length)],
@@ -711,6 +744,16 @@ export class UI {
             });
             return who;
           })()), doing,
+          h('h3', 'Skiing'), gauge('Ability', () => (sk.ability / 4) * 100),
+          (() => {
+            const note = h('div.hint');
+            this.panelLive.push(() => {
+              const run = sk.runId >= 0 ? g.runById(sk.runId) : undefined;
+              const m = run ? g.skiers.margin(sk, run) : 0;
+              note.textContent = `Comfortable up to ${skisLike(Math.min(sk.skill + 0.99, sk.ability + 0.5))}.${sk.learned > 0.02 ? ` Has improved ${Math.round(sk.learned * 25)}% since arriving.` : ''}${run ? (m > 0.3 ? ` ${run.name} is beyond them right now.` : m > 0 ? ` ${run.name} is stretching them.` : '') : ''}`;
+            });
+            return note;
+          })(),
           h('h3', 'Mood'), gauge('Happy', () => sk.happiness), gauge('Hunger', () => sk.hunger, true), gauge('Toilet', () => sk.bladder, true), gauge('Energy', () => sk.energy),
           kv([['Runs skied', () => `${sk.runCount}`], ['Lift rides', () => `${sk.rideCount}`], ['Spent', () => $(sk.spent)]]),
           h('h3', 'Thoughts'), list, h('div.rowbtns', follow));
@@ -899,6 +942,14 @@ export class UI {
         const posts = g.crew.posts().length, out = g.crew.sleds.filter((s) => s.state === 'out').length;
         crewNote.textContent = `${posts} post${posts === 1 ? '' : 's'} to open each morning, housing for ${g.crew.beds}.${g.staff.operators < posts ? ` ${posts - g.staff.operators} will stay shut: hire more.` : ''}${out ? ` ${out} riding out now.` : ''}${g.staff.operators >= g.crew.beds && g.staff.operators < posts ? ' Build a staff base for more beds.' : ''}`;
       });
+      const safetyNote = h('div.hint');
+      this.panelLive.push(() => {
+        const i = g.injuries, n = g.injuriesToday;
+        const parts = [i.conditions ? `${i.conditions} on neglected snow` : '', i.collision ? `${i.collision} in collisions` : '', i.terrain ? `${i.terrain} on runs too hard for them` : '', i.weather ? `${i.weather} in bad weather` : '', i.park ? `${i.park} in the park` : ''].filter(Boolean);
+        const worst = [...g.runs].sort((a, b) => b.injuriesToday - a.injuriesToday)[0];
+        const rate = g.injuryRate;
+        safetyNote.textContent = `${n ? `${n} guest${n === 1 ? '' : 's'} hurt today: ${parts.join(', ')}.` : 'Nobody hurt today.'}${worst && worst.injuriesToday >= 2 ? ` ${worst.name} is the worst (${worst.injuriesToday}).` : ''} Lately ${rate.toFixed(1)} in every 100 guests have been hurt. ${rate > SAFE_RATE + 1.5 ? 'Word has got round: it is keeping people away. Groom the runs they fall on, or close them.' : rate > SAFE_RATE ? 'More than skiers shrug off. Runs that ski harder than their grade are what hurts people.' : 'About what skiers expect.'}`;
+      });
       const arriveNote = h('div.hint');
       this.panelLive.push(() => {
         const spare = Math.min(g.arrivalCapacity, MAX_GUESTS) - g.guestDemand;
@@ -929,6 +980,7 @@ export class UI {
             h('button', { title: 'One more', onclick: () => g.setBuses(g.buses + 1) }, '+'))),
         trafficNote,
         h('h3', 'Tickets'), ticketNote,
+        h('h3', 'Safety'), safetyNote,
         h('h3', 'Staff'), staffRow('operators'), crewNote, staffRow('groomers'), groomNote, staffRow('mechanics'), staffRow('patrol'), patrolNote);
     } else if (this.panel === 'menu') {
       body.classList.add('menu');
@@ -1077,7 +1129,7 @@ export class UI {
         if (r) {
           const i = Math.floor(r.plan.n * 0.45);
           p = w.project(r.plan.x[i], r.plan.y[i] + 5, r.plan.z[i], W, H);
-          this.chip(el, r.closed === 'snow' ? 'closed: no snow' : r.rough ? 'needs grooming' : r.depth < THIN_COVER ? 'thin cover' : '', true);
+          this.chip(el, r.closed === 'snow' ? 'closed: no snow' : r.shut ? 'closed' : r.injuriesToday >= 2 ? `${r.injuriesToday} hurt today` : r.rough ? 'needs grooming' : r.depth < THIN_COVER ? 'thin cover' : '', true);
         }
         hide = far;
       } else if (kind === 'lot') {

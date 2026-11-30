@@ -75,7 +75,7 @@ export class ResortGraph {
   build(lifts: Lift[], allRuns: Run[], buildings: Building[], lots: Lot[] = []) {
     // Runs shut for lack of snow are simply not part of the network. Unlit runs after dark stay
     // in it, flagged, so that guests can still ski home down them.
-    const runs = allRuns.filter((r) => r.closed !== 'snow');
+    const runs = allRuns.filter((r) => !r.out);
     this.nodes = [];
     this.liftBase.clear();
     this.liftTop.clear();
@@ -167,7 +167,9 @@ export class ResortGraph {
         list.push(add('run', tmp.x, tmp.z, -1, r.id, s));
       }
       for (let i = 0; i < list.length - 1; i++) {
-        link(list[i], list[i + 1], 'ski', (list[i + 1].s - list[i].s) / 14 + 1, -1, r.id, r.rating);
+        // Guests go by the trail map: a blue that has been skied to pieces is still signed blue, and
+        // intermediates still set off down it. What it does to them is the skier system's business.
+        link(list[i], list[i + 1], 'ski', (list[i + 1].s - list[i].s) / 14 + 1, -1, r.id, r.plan.difficulty);
         if (r.closed === 'dark') list[i].out[list[i].out.length - 1].dark = true;
       }
       this.runNodes.set(r.id, list);
