@@ -48,7 +48,8 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
    Buildings snap to roads (facing them) and square up to their neighbours; turn **Snap** off to place them freely.
 7. Tap a lift for its hours, comfort score and **upgrades**. Tap a run for its snow, grooming and upgrades
    (snowmaking, floodlights, winch anchor, terrain park).
-8. Tap a guest to read their thoughts. The **Guests** panel shows the most common ones, which tell you what to fix.
+8. Tap a guest to read their thoughts and see how well they ski. The **Guests** panel shows the most common
+   thoughts, which tell you what to fix.
 9. The ticket price is in **Finance**, with a cheaper afternoon ticket and the pass hotel guests get. A bigger,
    better resort supports a higher price. The bank and the marketing department are there too.
 10. **Shape** moves earth: level a bench for a building, soften a pitch, or build a ramp.
@@ -57,6 +58,9 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
     they ask for more. Stay overdrawn with no credit left for three days and the bank forecloses.
 12. **Build → Ski Hire** and **Ski School** near where guests arrive; **Chalet** and **Hotel** anywhere a lift, a run
     or the village is a short walk away, including half way up the mountain.
+13. Keep the snow in order. A run left to turn to ice and moguls is still signed with its grade, guests of that
+    grade still ski it, and they get hurt. Tap a run for its **Hazard**; groom it, or **Close the run** until you can.
+    The **Mountain** panel keeps the safety record.
 
 ![The slope overlay](docs/slopes.jpg)
 
@@ -90,6 +94,14 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
   anchor so snowcats can groom steep pitches, and a terrain park with kickers, rails and boxes.
 - **Snow**: skiers wear a run from corduroy into moguls; a skied-out run skis a grade harder. Snow depth varies with
   altitude and weather, thin cover wears fast, and runs close when the snow runs out.
+- **Skill and safety**: every guest has an ability on the same scale as the runs are graded on, and every run has
+  a grade within its colour (an easy blue, a hard blue). Moguls, scraped icy snow, thin cover, crowds, storms and
+  rain all make a run ski harder than its grade. Guests go by the trail map, so they find out the hard way: anyone
+  skiing beyond their ability falls, the further beyond the more often and the worse, and somebody out of control
+  ploughs into the skier in front. One bad descent puts a guest off a run for the day. Lessons raise ability, and
+  so does every clean run near the edge of it, so guests who stay a few nights move up a level. Injuries go on the
+  resort's safety record by cause; a poor record, above all one caused by neglected snow, costs reputation and
+  keeps people away. A run can be roped off until the snowcats have been.
 - **Grooming**: snowcats leave the shed after closing, drive up the pistes and groom each booked run lane by lane.
   Too many runs for the fleet and some are not finished by morning.
 - **Seasons**: each winter opens mild in June on thin cover, turns cold and snowy through July and August, and thaws
@@ -177,6 +189,8 @@ src/
 - Guests are not saved: loading a resort starts the day with an empty mountain.
 - Roads do not bridge or tunnel, and vehicles never overtake.
 - Lessons happen indoors: there is no instructor leading a snake of beginners down the nursery slope yet.
+- Guests never knowingly choose a run above their level, so nobody is hurt showing off on a black they had no
+  business on. They get into trouble when a run skis harder than it is signed, or when it is the only way down.
 - Summer. The off-season passes in a blink between one winter's report and the next one's opening day.
 - Balance is checked by simulating whole seasons of the demo and of a one-lift start. Most numbers live in
   `sim/game.ts`, `sim/lifts.ts`, `sim/buildings.ts`, `sim/weather.ts`, `sim/traffic.ts` and `sim/skiers.ts`.
