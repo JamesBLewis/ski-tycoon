@@ -19,10 +19,10 @@ import { boxesOverlap, insideLot, Lot, lotCost, lotGrade, lotLayout, LOT_MAX_D, 
 import { footBox, type Box } from './snap';
 import { MAIN_ROAD, nearestOnNetwork, nearestOnPath, planRoad, Road, ROAD_WIDTH, type RoadData } from './roads';
 import { MADE_SNOW_MAX, PARK_COST, Run, SNOWMAKING_RATE, WINCH_COST, planRun, runCost, type RunData, type RunUpgrade } from './runs';
-import { CLOSED_COVER, SKY_NAMES, Weather, type WeatherData } from './weather';
+import { CLOSED_COVER, SEASON_DAYS, SKY_NAMES, Weather, type WeatherData } from './weather';
 import { SkierSystem, St, type Skier } from './skiers';
 
-export type LedgerKey = 'tickets' | 'food' | 'rewards' | 'lifts' | 'wages' | 'energy' | 'upkeep' | 'grooming' | 'construction';
+export type LedgerKey = 'tickets' | 'food' | 'lodging' | 'services' | 'rewards' | 'lifts' | 'wages' | 'energy' | 'upkeep' | 'grooming' | 'interest' | 'marketing' | 'construction';
 export type Ledger = Record<LedgerKey, number>;
 export interface DaySummary {
   day: number;
@@ -31,6 +31,78 @@ export interface DaySummary {
   expenses: number;
   rating: number;
 }
+/** Running totals for the winter in progress. */
+export interface SeasonStats {
+  guests: number;
+  /** Operating profit: takings less running costs. Construction and rewards do not count. */
+  profit: number;
+  ratingSum: number;
+  days: number;
+}
+export interface SeasonTargets {
+  guests: number;
+  profit: number;
+  rating: number;
+}
+/** How a finished winter went. */
+export interface SeasonReport {
+  /** 1 for the resort's first winter. */
+  season: number;
+  outlook: string;
+  guests: number;
+  profit: number;
+  rating: number;
+  targets: SeasonTargets;
+  /** Which of the three targets were met: guests, profit, rating. */
+  hit: boolean[];
+  stars: number;
+  bonus: number;
+}
+const TARGETS: [number, number, number][] = [
+  [900, 0, 58], [1800, 15000, 62], [3000, 40000, 66], [4200, 70000, 70], [5200, 100000, 73], [6200, 135000, 76],
+];
+/** What the board expects of winter number `n` (0 for the first). They want more every year. */
+export function seasonTargets(n: number): SeasonTargets {
+  const [guests, profit, rating] = TARGETS[Math.min(TARGETS.length - 1, Math.max(0, n))];
+  return { guests, profit, rating };
+}
+/**
+ * Next winter's targets: the board's own ladder, or a bit better than the winter just gone,
+ * whichever is more. A resort that is already big is expected to perform like one.
+ */
+export function nextTargets(n: number, last: { guests: number; profit: number; rating: number }): SeasonTargets {
+  const ladder = seasonTargets(n);
+  return {
+    guests: Math.max(ladder.guests, Math.ceil((last.guests * 1.05) / 50) * 50),
+    profit: Math.max(ladder.profit, Math.ceil((last.profit * 1.05) / 1000) * 1000),
+    rating: Math.max(ladder.rating, Math.min(85, last.rating - 2)),
+  };
+}
+/** Cash for each target met, growing with the seasons. */
+const STAR_BONUS = 5000;
+
+export interface Campaign {
+  name: string;
+  blurb: string;
+  cost: number;
+  /** Extra demand while it runs: 0.2 is a fifth more guests wanting to come. */
+  boost: number;
+  days: number;
+}
+export const CAMPAIGNS: Record<string, Campaign> = {
+  radio: { name: 'Radio ads', blurb: 'Snow reports on the city stations.', cost: 2500, boost: 0.15, days: 3 },
+  tv: { name: 'TV campaign', blurb: 'Prime-time ads in the capitals.', cost: 9000, boost: 0.35, days: 5 },
+};
+export const CAMPAIGN_ORDER = ['radio', 'tv'];
+
+/** The bank: interest per day on the loan, a steeper rate on an overdraft, and how long it waits. */
+export const LOAN_RATE = 0.008;
+const OVERDRAFT_RATE = 0.02;
+export const LOAN_STEP = 5000;
+export const RED_DAYS = 3;
+/** Day tickets sold from this hour on are afternoon tickets. */
+export const AFTERNOON = 12.5;
+
 export interface Issue {
   kind: 'run' | 'lift' | 'building' | 'lot';
   id: number;
@@ -69,6 +141,17 @@ export interface SaveData {
   terrain?: number[];
   buses?: number;
   lots?: LotData[];
+  loan?: number;
+  inRed?: number;
+  bailouts?: number;
+  season?: SeasonStats;
+  targets?: SeasonTargets;
+  seasonNo?: number;
+  stars?: number;
+  reports?: SeasonReport[];
+  afternoonPct?: number;
+  stayPct?: number;
+  campaign?: { key: string; daysLeft: number } | null;
 }
 
 const TREE_COST = 12;
@@ -81,7 +164,8 @@ export const SCULPT_RADIUS = 42;
 const SCULPT_STRENGTH = 3.2;
 const SCULPT_COST = 9;
 const REFUND = 0.3;
-const emptyLedger = (): Ledger => ({ tickets: 0, food: 0, rewards: 0, lifts: 0, wages: 0, energy: 0, upkeep: 0, grooming: 0, construction: 0 });
+const emptyLedger = (): Ledger => ({ tickets: 0, food: 0, lodging: 0, services: 0, rewards: 0, lifts: 0, wages: 0, energy: 0, upkeep: 0, grooming: 0, interest: 0, marketing: 0, construction: 0 });
+const emptySeason = (): SeasonStats => ({ guests: 0, profit: 0, ratingSum: 0, days: 0 });
 
 export type StaffRole = 'groomers' | 'mechanics' | 'patrol' | 'operators';
 export type Staff = Record<StaffRole, number>;
@@ -107,12 +191,15 @@ export const GOALS: Goal[] = [
   { text: 'Build a run from the top of a lift back down to the village', reward: 3000, progress: (g) => [g.lifts.some((l) => g.inVillage(l.a) && g.graph.home[3][g.graph.topOf(l.id)?.id ?? 0] < Infinity && g.graph.topOf(l.id) !== undefined) ? 1 : 0, 1] },
   { text: 'Welcome your first 30 guests', reward: 3000, progress: (g) => [g.guestsTotal, 30] },
   { text: 'Build a lodge or hut so guests can eat', reward: 4000, progress: (g) => [g.buildings.filter((b) => b.type.food).length, 1] },
+  { text: 'Open a ski hire shop and a ski school', reward: 8000, progress: (g) => [(g.buildings.some((b) => b.type.hire) ? 1 : 0) + (g.buildings.some((b) => b.type.school) ? 1 : 0), 2] },
   { text: 'Offer a green, a blue and a black run', reward: 6000, progress: (g) => [[0, 1, 2].filter((d) => g.runs.some((r) => r.difficulty === d)).length, 3] },
   { text: 'Have 100 guests on the mountain at once', reward: 8000, progress: (g) => [g.peakGuests, 100] },
+  { text: 'Build a chalet or hotel so guests can stay the night', reward: 12000, progress: (g) => [g.beds > 0 ? 1 : 0, 1] },
   { text: 'Reach a resort rating of 75% with 60+ guests', reward: 10000, progress: (g) => [g.skiers.count >= 60 ? Math.round(g.rating) : Math.min(74, Math.round(g.rating)), 75] },
   { text: 'Build a gondola', reward: 10000, progress: (g) => [g.lifts.filter((l) => l.type.key === 'gondola').length, 1] },
   { text: 'Run 5 lifts and 12 runs', reward: 15000, progress: (g) => [Math.min(5, g.lifts.length) + Math.min(12, g.runs.length), 17] },
   { text: 'Host 300 guests at once', reward: 25000, progress: (g) => [g.peakGuests, 300] },
+  { text: 'Meet all three targets in one season', reward: 30000, progress: (g) => [g.reports.reduce((n, r) => Math.max(n, r.stars), 0), 3] },
 ];
 
 /** The whole simulation: world, structures, guests, clock and money. No rendering in here. */
@@ -170,6 +257,24 @@ export class Game {
   roads: Road[] = [];
   /** Car parks: cleared, sealed ground beside a road, painted with as many bays as fit. */
   lots: Lot[] = [];
+  /** The winter in progress, how many have been completed, and how they went. */
+  season: SeasonStats = emptySeason();
+  /** What the board wants from this winter. */
+  targets: SeasonTargets = seasonTargets(0);
+  seasonNo = 0;
+  stars = 0;
+  reports: SeasonReport[] = [];
+  /** Owed to the bank. */
+  loan = 0;
+  /** Day-ends in a row spent overdrawn with no credit left. */
+  inRed = 0;
+  /** The bank has foreclosed: the clock stops until the player starts again or takes a bailout. */
+  bankrupt = false;
+  bailouts = 0;
+  /** Afternoon tickets and hotel guests' passes, as a percentage of the day ticket. */
+  afternoonPct = 70;
+  stayPct = 85;
+  campaign: { key: string; daysLeft: number } | null = null;
 
   constructor(readonly seed: number) {
     this.terrain = new Terrain(seed);
@@ -225,10 +330,10 @@ export class Game {
   /** After dusk only floodlit runs can be skied. */
   get dark(): boolean { return this.hour >= DUSK || this.hour < DAWN; }
   /** Nothing to watch: the mountain is shut and empty, so the clock can race to morning. */
-  get idle(): boolean { return this.skiers.count === 0 && (this.hour >= this.closeHour + 0.25 || this.hour < this.openHour - CREW_LEAD - 0.05) && !this.traffic.inTransit; }
+  get idle(): boolean { return this.skiers.awake === 0 && (this.hour >= this.closeHour + 0.25 || this.hour < this.openHour - CREW_LEAD - 0.05) && !this.traffic.inTransit; }
 
   tick(realDt: number) {
-    if (this.speed === 0) return;
+    if (this.speed === 0 || this.bankrupt) return;
     let dt = Math.min(realDt, 0.25) * this.speed;
     if (this.idle) dt *= this.groomers.active ? GROOMING_SPEEDUP : NIGHT_SPEEDUP;
     while (dt > 1e-6) {
@@ -373,13 +478,178 @@ export class Game {
 
   private newWeatherDay() {
     const w = this.weather.nextDay();
+    if (this.weather.seasonDay === 0) this.openSeason();
+    if (this.campaign && --this.campaign.daysLeft <= 0) {
+      this.toast(`The ${CAMPAIGNS[this.campaign.key]?.name.toLowerCase() ?? 'campaign'} has run its course`, 'info');
+      this.campaign = null;
+    }
     if (w.overnight > 0) for (const r of this.runs) r.restore(r.condition + w.overnight * 1.2);
     const temp = `${w.temp > 0 ? '+' : ''}${w.temp}°C`;
-    if (w.sky === 'storm') this.toast(`Storm today (${temp}). High lifts may go on wind hold.`, 'bad');
+    if (this.weather.seasonDay === 0) { /* the opening has its own announcement */ }
+    else if (w.sky === 'rain') this.toast(`Rain today (${temp}). It eats the snow and keeps guests at home.`, 'bad');
+    else if (w.sky === 'storm') this.toast(`Storm today (${temp}). High lifts may go on wind hold.`, 'bad');
     else if (w.overnight >= 8) this.toast(`${w.overnight} cm of fresh snow overnight. Powder day!`, 'good');
     else if (w.temp > 2) this.toast(`A thaw today (${temp}): the snow is melting.`, 'info');
     else this.toast(`${SKY_NAMES[w.sky]} today, ${temp}.`, 'info');
     this.rebuildGraph();
+  }
+
+  /** A summer has passed: the snow is new, the machinery has been serviced and a new winter opens. */
+  private openSeason() {
+    for (const r of this.runs) {
+      r.madeSnow = 0;
+      r.dusting = 0;
+      r.moguls.clear();
+      r.restore(100);
+      if (!r.grooming) r.groomed = r.groomLanes;
+    }
+    for (const l of this.lifts) {
+      l.broken = false;
+      l.repairLeft = 0;
+    }
+    this.surfaceChanged();
+    const t = this.targets;
+    this.toast(`Season ${this.seasonNo + 1} opens. ${this.weather.outlook()} is forecast, with ${Math.round(this.weather.base)} cm on the ground. The board wants ${t.guests.toLocaleString()} guests.`, 'info');
+  }
+
+  /** The last day of the winter is done: add it up against the targets and pay the bonus. */
+  private endSeason() {
+    const s = this.season, t = this.targets;
+    // A winter joined part-way (an old save) is judged on the days that were played.
+    const part = Math.min(1, Math.max(1, s.days) / SEASON_DAYS);
+    const targets = { guests: Math.round(t.guests * part), profit: Math.round(t.profit * part), rating: t.rating };
+    const rating = Math.round(s.ratingSum / Math.max(1, s.days));
+    const hit = [s.guests >= targets.guests, s.profit >= targets.profit, rating >= targets.rating];
+    const stars = hit.filter(Boolean).length;
+    const bonus = Math.round(stars * STAR_BONUS * (1 + this.seasonNo * 0.5));
+    const report: SeasonReport = { season: this.seasonNo + 1, outlook: this.weather.outlook(), guests: s.guests, profit: Math.round(s.profit), rating, targets, hit, stars, bonus };
+    if (bonus) this.earn(bonus, 'rewards');
+    this.stars += stars;
+    this.reports.push(report);
+    if (this.reports.length > 12) this.reports.shift();
+    this.seasonNo++;
+    this.targets = nextTargets(this.seasonNo, { guests: Math.round(s.guests / part), profit: s.profit / part, rating });
+    this.season = emptySeason();
+    // Everybody goes home for the summer, hotel guests included.
+    this.skiers.clear();
+    this.toast(`Season ${report.season} is over: ${stars} of 3 targets met${bonus ? `, and a bonus of $${bonus.toLocaleString()}` : ''}.`, stars >= 2 ? 'good' : 'info');
+    this.emit('seasonEnd', report);
+  }
+
+  /** How the winter in progress stands against its targets, counting today so far. */
+  seasonProgress(): { guests: number; profit: number; rating: number; targets: SeasonTargets; day: number } {
+    const s = this.season;
+    return {
+      guests: s.guests + this.guestsToday,
+      profit: Math.round(s.profit + this.operatingProfit),
+      rating: Math.round((s.ratingSum + this.rating) / (s.days + 1)),
+      targets: this.targets,
+      day: this.weather.seasonDay + 1,
+    };
+  }
+
+  /** Today's takings less today's running costs. */
+  get operatingProfit(): number {
+    const l = this.ledger;
+    return l.tickets + l.food + l.lodging + l.services + l.lifts + l.wages + l.energy + l.upkeep + l.grooming + l.interest + l.marketing;
+  }
+
+  // ---------------------------------------------------------------- the bank and the marketing department
+
+  /** What everything standing on the mountain cost to build. */
+  get assetValue(): number {
+    let v = 0;
+    for (const l of this.lifts) v += l.plan.cost;
+    for (const r of this.runs) v += runCost(r.plan, r.width);
+    for (const b of this.buildings) v += b.type.cost;
+    for (const l of this.lots) v += l.cost;
+    return v;
+  }
+
+  /** The most the bank will lend: a base facility plus a share of what the resort is worth. */
+  get loanLimit(): number {
+    return 30000 + Math.floor((this.assetValue * 0.3) / LOAN_STEP) * LOAN_STEP;
+  }
+
+  borrow(amount = LOAN_STEP): boolean {
+    const take = Math.min(amount, this.loanLimit - this.loan);
+    if (take <= 0) return this.refuse<null>('The bank will not lend any more against this resort').ok;
+    this.loan += take;
+    this.money += take;
+    this.emit('saveable');
+    return true;
+  }
+
+  repay(amount = LOAN_STEP): boolean {
+    const pay = Math.min(amount, this.loan, Math.max(0, Math.floor(this.money)));
+    if (pay <= 0) return false;
+    this.loan -= pay;
+    this.money -= pay;
+    this.emit('saveable');
+    return true;
+  }
+
+  /** End of the day at the bank: cover an overdraft from the loan while there is credit, then start counting. */
+  private checkSolvency() {
+    if (this.money < 0) {
+      const room = this.loanLimit - this.loan;
+      if (room > 0) {
+        const need = Math.min(room, Math.ceil(-this.money / 1000) * 1000);
+        this.loan += need;
+        this.money += need;
+        this.toast(`Overdrawn: the bank has added $${need.toLocaleString()} to your loan (now $${this.loan.toLocaleString()} of $${this.loanLimit.toLocaleString()}).`, 'bad');
+      }
+    }
+    if (this.money >= 0) {
+      this.inRed = 0;
+      return;
+    }
+    this.inRed++;
+    if (this.inRed >= RED_DAYS) {
+      this.bankrupt = true;
+      this.toast('The bank has called in its loans. The resort is in receivership.', 'bad');
+      this.emit('bankrupt');
+    } else {
+      const left = RED_DAYS - this.inRed;
+      this.toast(`Overdrawn, with no credit left. ${left} day${left === 1 ? '' : 's'} to get back in the black before the bank forecloses.`, 'bad');
+    }
+  }
+
+  /** A government rescue: the debts are written down and the lifts keep turning, at the cost of every star earned. */
+  bailout() {
+    if (!this.bankrupt) return;
+    this.bankrupt = false;
+    this.inRed = 0;
+    this.bailouts++;
+    this.stars = 0;
+    this.loan = Math.min(this.loan, Math.round(this.loanLimit / 2 / LOAN_STEP) * LOAN_STEP);
+    this.money = 15000;
+    this.toast('A state rescue package keeps the resort open. Spend it carefully.', 'info');
+    this.emit('saveable');
+  }
+
+  /** Buy advertising: more people want to come for the next few days. */
+  startCampaign(key: string): boolean {
+    const c = CAMPAIGNS[key];
+    if (!c) return false;
+    if (this.campaign) return this.refuse<null>('A campaign is already running').ok;
+    if (c.cost > this.money) return this.refuse<null>(`Not enough money ($${c.cost.toLocaleString()} needed)`).ok;
+    this.spend(c.cost, 'marketing');
+    this.campaign = { key, daysLeft: c.days };
+    this.toast(`${c.name} booked: expect more guests for the next ${c.days} days`, 'good');
+    this.emit('saveable');
+    return true;
+  }
+
+  /** What a guest pays for today's lift pass: less after lunch, and less again on a hotel booking. */
+  ticketFor(resident: boolean): number {
+    const pct = resident ? this.stayPct : this.hour >= AFTERNOON ? this.afternoonPct : 100;
+    return Math.max(1, Math.round((this.ticketPrice * pct) / 100));
+  }
+
+  /** Beds in chalets and hotels that are open. */
+  get beds(): number {
+    return this.buildings.reduce((n, b) => n + (b.open ? b.type.beds ?? 0 : 0), 0);
   }
 
   /** Snow guns run on cold nights and build up cover on the runs that have them. */
@@ -818,7 +1088,8 @@ export class Game {
   /** How many guests the resort would like to hold right now. */
   get targetGuests(): number {
     const wanted = this.guestDemand;
-    const room = Math.min(MAX_GUESTS, this.arrivalCapacity);
+    // Hotel guests woke up here: they need neither a bus seat nor a parking space today.
+    const room = Math.min(MAX_GUESTS, this.arrivalCapacity + this.skiers.residents);
     this.turnedBack = Math.max(0, wanted - room);
     return Math.min(room, wanted);
   }
@@ -828,13 +1099,16 @@ export class Game {
     const openLifts = this.lifts.filter((l) => l.open).length;
     if (!openLifts) return 0;
     const open = this.runs.filter((r) => r.closed !== 'snow');
-    const size = 22 + 17 * open.length + 10 * open.filter((r) => r.park).length + 15 * openLifts + 6 * this.buildings.filter((b) => b.type.visit).length;
+    // Somewhere to stay turns a day trip into a holiday, and a ski school brings the beginners.
+    const school = this.buildings.some((b) => b.open && b.type.school), hire = this.buildings.some((b) => b.open && b.type.hire);
+    const size = 22 + 17 * open.length + 10 * open.filter((r) => r.park).length + 15 * openLifts + 6 * this.buildings.filter((b) => b.type.visit).length + 0.8 * this.beds + (school ? 8 : 0);
     const popularity = 0.35 + this.rating / 100;
     const ratio = this.ticketPrice / this.fairPrice;
     const price = clamp(1.5 - 0.6 * ratio, 0.1, 1.25);
     // After dark only the floodlit part of the mountain counts.
     const night = this.dark ? open.filter((r) => r.lit).length / Math.max(1, open.length) : 1;
-    return Math.round(size * popularity * price * this.weather.demand * night);
+    const ads = this.campaign ? CAMPAIGNS[this.campaign.key]?.boost ?? 0 : 0;
+    return Math.round(size * popularity * price * this.weather.demand * this.weather.crowds * (1 + ads) * (hire ? 1.03 : 1) * night);
   }
 
   private spawnGuests(dt: number) {
@@ -842,7 +1116,8 @@ export class Game {
     if (h > close - 2) return;
     const target = this.targetGuests;
     // Guests trickle in from opening, peaking mid-morning.
-    const window = h < close - 4.5 ? 1 : 0.5;
+    // After lunch it is only worth the drive for the price of an afternoon ticket.
+    const window = h < close - 4.5 ? 1 : 0.5 * clamp(1.9 - (1.3 * this.afternoonPct) / 100, 0.4, 1.5);
     const rate = clamp((target - this.skiers.count - this.traffic.inTransit) / 22, 0, 3) * window;
     if (this.turnedBack > 25 && this.skiers.count >= target - 4 && this.fullDay !== this.day) {
       this.fullDay = this.day;
@@ -887,14 +1162,22 @@ export class Game {
 
   private closeDay() {
     this.traffic.flush();
+    // The bank takes its interest: a little on the loan, a lot on an overdraft.
+    if (this.loan > 0) this.spend(this.loan * LOAN_RATE, 'interest');
+    if (this.money < 0) this.spend(-this.money * OVERDRAFT_RATE, 'interest');
     const l = this.ledger;
+    const earned = l.tickets + l.food + l.lodging + l.services;
     // Demolition refunds can leave construction net positive for the day: count that as income.
-    const income = l.tickets + l.food + l.rewards + Math.max(0, l.construction);
-    const running = l.lifts + l.wages + l.energy + l.upkeep + l.grooming;
+    const income = earned + l.rewards + Math.max(0, l.construction);
+    const running = l.lifts + l.wages + l.energy + l.upkeep + l.grooming + l.interest + l.marketing;
     const expenses = -(running + Math.min(0, l.construction));
     this.history.push({ day: this.day, guests: this.guestsToday, income, expenses, rating: Math.round(this.rating) });
     if (this.history.length > 14) this.history.shift();
-    const profit = l.tickets + l.food + running;
+    const profit = earned + running;
+    this.season.guests += this.guestsToday;
+    this.season.profit += profit;
+    this.season.ratingSum += this.rating;
+    this.season.days++;
     this.toast(`Day ${this.day} done: ${this.guestsToday} guests, ${profit >= 0 ? 'profit' : 'loss'} of $${Math.abs(Math.round(profit)).toLocaleString()}`, profit >= 0 ? 'good' : 'bad');
     this.ledger = emptyLedger();
     this.guestsToday = 0;
@@ -911,7 +1194,9 @@ export class Game {
       b.visitsToday = 0;
       b.incomeToday = 0;
     }
+    this.checkSolvency();
     this.emit('dayEnd');
+    if (this.weather.seasonDay === SEASON_DAYS - 1) this.endSeason();
   }
 
   // ---------------------------------------------------------------- money
@@ -930,7 +1215,9 @@ export class Game {
     const food = this.buildings.filter((b) => b.type.food).length;
     const fun = this.buildings.filter((b) => b.type.visit).length - food;
     const comfy = this.lifts.reduce((n, l) => n + l.upgrades.size, 0);
-    this.fairPrice = Math.min(140, 18 + 3.5 * this.lifts.length + 1.3 * this.runs.length + 2 * Math.min(4, food) + 1.2 * Math.min(4, fun) + 2.5 * grades + 2 * this.runs.filter((r) => r.park).length + 1.5 * this.runs.filter((r) => r.lit).length + 0.6 * Math.min(15, comfy));
+    const stay = this.buildings.filter((b) => b.type.beds).length;
+    const extras = (this.buildings.some((b) => b.type.school) ? 1 : 0) + (this.buildings.some((b) => b.type.hire) ? 1 : 0) + Math.min(3, stay);
+    this.fairPrice = Math.min(140, extras + 18 + 3.5 * this.lifts.length + 1.3 * this.runs.length + 2 * Math.min(4, food) + 1.2 * Math.min(4, fun) + 2.5 * grades + 2 * this.runs.filter((r) => r.park).length + 1.5 * this.runs.filter((r) => r.lit).length + 0.6 * Math.min(15, comfy));
   }
 
   // ---------------------------------------------------------------- goals
@@ -1012,7 +1299,7 @@ export class Game {
   /** How comfortable a ride on this lift is in the current weather, 0 to 100. */
   liftComfort(lift: Lift): number {
     const h = this.hour;
-    return lift.comfort(this.weather.tempAt(h), this.weather.rate(h) > 0, this.weather.storming(h));
+    return lift.comfort(this.weather.tempAt(h), this.weather.rate(h) > 0 || this.weather.raining, this.weather.storming(h));
   }
 
   /** Bolt an upgrade on to a lift. Upgrades are permanent. */
@@ -1231,12 +1518,14 @@ export class Game {
 
   toSave(): SaveData {
     return {
-      v: 1, seed: this.seed, money: Math.round(this.money), ticketPrice: this.ticketPrice, time: Math.round(this.time),
+      v: 2, seed: this.seed, money: Math.round(this.money), ticketPrice: this.ticketPrice, time: Math.round(this.time),
       ratingEma: Math.round(this.ratingEma), guestsTotal: this.guestsTotal, peakGuests: this.peakGuests, goalIndex: this.goalIndex,
       nextId: this.nextId, history: this.history,
       lifts: this.lifts.map((l) => l.toData()), runs: this.runs.map((r) => r.toData()), buildings: this.buildings.map((b) => b.toData()),
       staff: { ...this.staff }, roster: this.roster, weather: this.weather.toData(), roads: this.roads.map((r) => r.toData()), terrain: this.terrain.edits(), buses: this.buses,
       lots: this.lots.map((l) => l.toData()),
+      loan: this.loan, inRed: this.inRed, bailouts: this.bailouts, season: { ...this.season, profit: Math.round(this.season.profit), ratingSum: Math.round(this.season.ratingSum) },
+      targets: this.targets, seasonNo: this.seasonNo, stars: this.stars, reports: this.reports, afternoonPct: this.afternoonPct, stayPct: this.stayPct, campaign: this.campaign,
     };
   }
 
@@ -1260,8 +1549,21 @@ export class Game {
     g.rating = g.ratingEma = data.ratingEma;
     g.guestsTotal = data.guestsTotal;
     g.peakGuests = data.peakGuests;
-    g.goalIndex = data.goalIndex;
+    // Three goals were added part-way down the list after the first release.
+    const gi = data.goalIndex;
+    g.goalIndex = (data.v ?? 1) >= 2 ? gi : gi < 4 ? gi : gi < 6 ? gi + 1 : gi + 2;
     g.nextId = data.nextId;
+    g.loan = data.loan ?? 0;
+    g.inRed = data.inRed ?? 0;
+    g.bailouts = data.bailouts ?? 0;
+    if (data.season) g.season = { ...data.season };
+    g.seasonNo = data.seasonNo ?? 0;
+    g.targets = data.targets ?? seasonTargets(g.seasonNo);
+    g.stars = data.stars ?? 0;
+    g.reports = data.reports ?? [];
+    g.afternoonPct = data.afternoonPct ?? 70;
+    g.stayPct = data.stayPct ?? 85;
+    g.campaign = data.campaign && CAMPAIGNS[data.campaign.key] ? { ...data.campaign } : null;
     g.history = data.history ?? [];
     if (data.staff) g.staff = { ...g.staff, ...data.staff };
     if (data.roster) g.roster = { ...g.roster, ...data.roster };

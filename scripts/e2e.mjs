@@ -14,6 +14,10 @@ page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 page.on('pageerror', (e) => errors.push(e.message));
 await page.goto((process.env.URL || 'http://localhost:5173/') + '?start=empty', { waitUntil: 'load' });
 await page.waitForFunction(() => !!window.app, null, { timeout: 30000 });
+// The dev server may push one reload after recent edits: let it settle before driving the page.
+await page.waitForTimeout(3000);
+await page.waitForLoadState('load');
+await page.waitForFunction(() => !!window.app, null, { timeout: 30000 });
 const shot = (name) => page.screenshot({ path: `${out}/${name}.png` });
 const settle = (ms = 700) => page.waitForTimeout(ms);
 const tapWorld = async (x, z) => {
@@ -33,10 +37,10 @@ const press = async (label) => {
   if (touch) await b.tap(); else await b.click();
   await settle(350);
 };
-// On a phone the HUD covers the top and bottom of the screen, so frame each step in the middle band.
+// The HUD covers the top of the screen and, while a tool is open, the bottom third as well: frame each
+// step looking nearly straight down, with the action in the clear band above the middle.
 const look = async (x, z) => {
-  if (!touch) return;
-  await page.evaluate(([x, z]) => window.app.rig.setView(x, z, 1300, 0, 1.3), [x, z]);
+  await page.evaluate(([x, z, touch]) => window.app.rig.setView(x, z + (touch ? 0 : 70), touch ? 1300 : 900, 0, touch ? 1.3 : 1.15), [x, z, touch]);
   await settle(500);
 };
 const simulate = (seconds) => page.evaluate((s) => { for (let i = 0; i < s * 10; i++) window.app.game.tick(0.1); }, seconds);

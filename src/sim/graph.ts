@@ -35,6 +35,8 @@ export interface GNode {
   amenities: number[];
   /** For a base node that is a car park: its id. -1 for the village itself. */
   lotId: number;
+  /** Ids of chalets and hotels within a short walk of here. */
+  stays: number[];
 }
 
 /** How far from a car park guests will walk to a lift, or ski in to reach their car. */
@@ -65,6 +67,8 @@ export class ResortGraph {
   private liftBase = new Map<number, GNode>();
   private liftTop = new Map<number, GNode>();
   private runNodes = new Map<number, GNode[]>();
+  private rev: GEdge[][] = [];
+  private bedFields = new Map<number, Float32Array | null>();
   /** Per lift and skill: how much the terrain reachable from the top suits that skill (0..1). */
   liftAppeal = new Map<number, number[]>();
 
@@ -76,8 +80,9 @@ export class ResortGraph {
     this.liftBase.clear();
     this.liftTop.clear();
     this.runNodes.clear();
+    this.bedFields.clear();
     const add = (kind: NodeKind, x: number, z: number, liftId = -1, runId = -1, s = 0): GNode => {
-      const n: GNode = { id: this.nodes.length, kind, x, z, liftId, runId, s, out: [], amenities: [], lotId: -1 };
+      const n: GNode = { id: this.nodes.length, kind, x, z, liftId, runId, s, out: [], amenities: [], lotId: -1, stays: [] };
       this.nodes.push(n);
       return n;
     };
@@ -239,6 +244,7 @@ export class ResortGraph {
     for (const n of this.nodes) {
       for (const b of buildings) {
         if (b.serving && b.type.visit && dist(n.x, n.z, b.x, b.z) < AMENITY_RADIUS) n.amenities.push(b.id);
+        if (b.open && b.type.beds && dist(n.x, n.z, b.x, b.z) < AMENITY_RADIUS) n.stays.push(b.id);
       }
     }
 
@@ -250,6 +256,7 @@ export class ResortGraph {
     const N = this.nodes.length;
     const rev: GEdge[][] = Array.from({ length: N }, () => []);
     for (const n of this.nodes) for (const e of n.out) rev[e.to].push(e);
+    this.rev = rev;
     const foodIds = new Set(buildings.filter((b) => b.serving && b.type.food).map((b) => b.id));
     const looIds = new Set(buildings.filter((b) => b.serving && b.type.toilet).map((b) => b.id));
     const none = new Set<number>();
@@ -290,6 +297,23 @@ export class ResortGraph {
       }
     }
     return d;
+  }
+
+  /**
+   * bed[node] = seconds to reach a junction beside this chalet or hotel, for a guest of skill `tol`.
+   * Worked out the first time somebody staying there asks, and kept until the network next changes.
+   * Null if no lift, run or base is within a short walk of the place.
+   */
+  bedField(hotelId: number, tol: number): Float32Array | null {
+    const key = hotelId * TOLS + tol;
+    let f = this.bedFields.get(key);
+    if (f === undefined) {
+      const sources = this.nodes.filter((n) => n.stays.includes(hotelId)).map((n) => n.id);
+      const none = new Set<number>();
+      f = sources.length ? this.dijkstra(this.rev, sources, tol, none, none) : null;
+      this.bedFields.set(key, f);
+    }
+    return f;
   }
 
   /** For each lift and skill, the best "fit" of any run reachable shortly after getting off. */

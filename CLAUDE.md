@@ -58,9 +58,28 @@ All building and demolition goes through its methods (`addLift`, `addRun`, `addB
   A new game starts at 06:36. Daily events fire inside `step` with `crossed(hour)`: weather at 05:00, crew dispatch
   before opening, grooming after closing, `closeDay` three hours after the last lift shuts.
 - Events (`game.on(name, fn)`): `structures` (something was built, removed or upgraded), `terrain`, `toast`, `goal`,
-  `dayEnd`, `saveable`. The renderer and UI subscribe; the sim never calls them directly.
+  `dayEnd`, `seasonEnd` (with a `SeasonReport`), `bankrupt`, `gate`, `saveable`. The renderer and UI subscribe; the sim
+  never calls them directly.
 - After any structural change call `game.changed()`. It re-syncs crew and ticket desks, rebuilds the graph, recomputes
   issues and the fair ticket price, and emits `structures`.
+
+### Seasons, the board and the bank
+
+`Weather` groups days into winters of `SEASON_DAYS` (14). `seasonDay` picks the temperature curve (mild, cold, thaw),
+the crowd factor (`crowds`) and the month shown in the UI; `vintage(season)` makes a winter lean or bumper and is a
+pure function of the seed, like every day's weather. When `nextDay()` rolls into a new winter the base is reset to
+`openingBase`. The daytime `rate()` is what guests see falling and what dusts the runs; only `PACKING` of it reaches
+the base, which also settles and melts (`meltRate`), so the snowpack curve is tuned there rather than by the rates.
+
+`Game.season` accumulates guests, operating profit (takings less running costs; construction and rewards excluded)
+and rating in `closeDay`. After the last day `endSeason` scores them against `game.targets`, pays `STAR_BONUS` per
+target met, emits `seasonEnd`, sends every guest home and sets next winter's targets with `nextTargets` (the fixed
+ladder in `TARGETS`, or 5% better than the winter just gone, whichever is more). `openSeason` runs at 05:00 next
+morning: there is no summer. `buildDemo` sets its own first-season targets because it starts as a going concern.
+
+Money can go negative. `closeDay` charges `LOAN_RATE` on `game.loan` and a steeper rate on an overdraft, then
+`checkSolvency` rolls the overdraft into the loan while `loanLimit` (a base facility plus a share of `assetValue`)
+allows; `RED_DAYS` day-ends overdrawn at the limit sets `bankrupt`, which stops `tick` until `bailout()` or a new game.
 
 ### The navigation graph (`sim/graph.ts`) is what guests and vehicles route on
 
@@ -79,13 +98,27 @@ as `thenKind/thenLift/thenRun/thenLot` and re-resolve it.
 
 ### Guests (`sim/skiers.ts`)
 
-A fixed pool of `Skier` objects driven by a state machine (`St`: Walk, Queue, Ride, Ski, Inside, Fallen, Hurt, Ticket).
+A fixed pool of `Skier` objects driven by a state machine (`St`: Walk, Queue, Ride, Ski, Inside, Fallen, Hurt, Ticket,
+Load, Sleep).
 Decisions happen only when a guest arrives at a graph node (`arriveAt` then `choose`): mode (`free`, `food`, `loo`,
 `home`) picks a field to follow, otherwise edges are weighted by the `PREF` skill-versus-difficulty matrix. Mood changes
 go through `joy()` and are explained with `think()`, which feeds the Guests panel.
 
 A guest's day: `Traffic` delivers them by bus or car, `spawn(lotId, delay)` creates them, they queue at a ticket desk
-(`Tickets`), then walk to their base node. Guests are not saved.
+(`Tickets`), run their errands, then walk to their base node. Guests are not saved.
+
+Errands (`planErrands` in `sellTicket`) are buildings to call at before the snow: the nearest hire shop within
+`SERVICE_REACH` for `HIRE_SHARE` of each skill level, then the ski school for `LESSON_SHARE`. They reuse the `'enter'`
+walk and `St.Inside`; a full shop means waiting by the door (`tries`), not skipping lunch. A lesson raises `sk.skill`.
+
+Staying the night: `book` (in `spawn`) gives some arrivals `hotelId` and `nights` while a chalet or hotel has beds
+(`Building.booked`, recounted every frame). In `home` mode a booked guest follows `graph.bedField(hotelId, tol)`
+(a Dijkstra field to the junctions within `AMENITY_RADIUS` of that building, built lazily per graph) instead of
+`home`, and from any base walks straight to the door. `checkIn` charges the room and sets `St.Sleep` until `wakeAt`;
+before mid-afternoon it is only a rest (`napping`) and nothing is charged. `wake` resets their needs, charges
+`ticketFor(true)` and marks them `resident`, which is what lets `targetGuests` exceed the road's capacity.
+`skiers.awake` (not `count`) decides whether the night can fast-forward, and the end-of-day sweep puts booked guests
+to bed rather than removing them. Guests who are at a junction before the lifts open wait there (`early`).
 
 ### Snow: corduroy and moguls
 
@@ -159,11 +192,16 @@ taps into previews and then `Game` calls.
 - Randomness: use `game.rng` (seeded) in the sim, never `Math.random`. Tests depend on determinism. Purely decorative
   systems (`sim/wildlife.ts`) carry their own seeded `Rng` so they never shift the sequence the resort itself plays out on.
 - Saves: `SaveData` fields added after the first release are optional and `Game.fromSave` supplies defaults, so old
-  saves keep loading. Follow that pattern when adding state. `DEMO_SEED = 7` is the hand-checked demo mountain;
+  saves keep loading. Follow that pattern when adding state. `v` is 2 since three goals were inserted mid-list
+  (`fromSave` shifts a v1 `goalIndex`); `main.ts` accepts both. Add new goals at the end, or bump `v` again. `DEMO_SEED = 7` is the hand-checked demo mountain;
   `buildDemo` places things by searching for valid spots rather than fixed coordinates, so terrain changes do not break it.
 - Tuning numbers live beside the code they affect (`sim/game.ts`, `sim/lifts.ts`, `sim/buildings.ts`, `sim/traffic.ts`,
-  `sim/skiers.ts`), not only in `config.ts`. Balance was last checked by simulating five days of the demo and of a
-  one-lift start; do the same after changing costs or guest behaviour, since the tests assert relative outcomes
-  (for example "an overpriced toilet gets fewer visits") rather than exact figures.
+  `sim/skiers.ts`, `sim/weather.ts`), not only in `config.ts`. Balance was last checked by simulating whole seasons of
+  the demo (about 4,500 guests and $190k operating profit a winter, left alone) and of one beginner chair with one
+  green run (about 900 guests and a loss of $600 a day: enough pressure to build, not enough to sink a new player).
+  Do the same after changing costs or guest behaviour, since the tests assert relative outcomes (for example "an
+  overpriced toilet gets fewer visits") rather than exact figures.
+- The sim's `rng` is only drawn for hotels, hire and lessons when such a building exists, so a resort without them
+  plays out exactly as it did before they were added. Keep new optional systems to that rule.
 - Vehicles keep left.
 - User-facing text uses Australian spelling (metres, centre, kerb).

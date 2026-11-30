@@ -6,13 +6,13 @@ import { LOT_COST_PER_BAY } from '../sim/lots';
 import { DIFF_NAMES, M_PER_UNIT, SKILL_NAMES } from '../config';
 import { BUILDING_ORDER, BUILDING_TYPES } from '../sim/buildings';
 import type { Game } from '../sim/game';
-import { GOALS } from '../sim/game';
+import { AFTERNOON, CAMPAIGN_ORDER, CAMPAIGNS, GOALS, LOAN_RATE, LOAN_STEP, RED_DAYS, type SeasonReport } from '../sim/game';
 import { LIFT_ORDER, LIFT_TYPES, LIFT_UPGRADE_ORDER, LIFT_UPGRADES } from '../sim/lifts';
 import { runCost } from '../sim/runs';
 import { St, type Skier } from '../sim/skiers';
 import { STAFF_MAX, WAGES, type StaffRole } from '../sim/game';
 import type { RunUpgrade } from '../sim/runs';
-import { SKY_NAMES, THIN_COVER, type DayWeather, type Sky } from '../sim/weather';
+import { PHASE_NAMES, SEASON_DAYS, SKY_NAMES, THIN_COVER, type DayWeather, type Sky } from '../sim/weather';
 import { SLOPE_OVERLAY } from '../render/ground';
 import type { World } from '../render/world';
 import type { CameraRig } from '../input/camera';
@@ -69,7 +69,7 @@ export interface AppHooks {
 }
 
 type PanelKind = 'none' | 'inspect' | 'guests' | 'finance' | 'ops' | 'menu';
-const SKY_ICON: Record<Sky, string> = { clear: '☀', cloudy: '☁', snow: '❄', storm: '🌨' };
+const SKY_ICON: Record<Sky, string> = { clear: '☀', cloudy: '☁', snow: '❄', storm: '🌨', rain: '🌧' };
 const temp = (t: number) => `${t > 0 ? '+' : ''}${Math.round(t)}°`;
 const STAFF_INFO: Record<StaffRole, [string, string]> = {
   groomers: ['Groomers', 'Each drives one snowcat through the night.'],
@@ -94,6 +94,8 @@ export class UI {
   private acc = 0;
   private lastGoal = -2;
   private lastIssues = '';
+  private seasonCard = h('div.card.goal.season');
+  private modal: HTMLElement | null = null;
 
   constructor(private root: HTMLElement, private game: Game, private world: World, private rig: CameraRig, private tools: Tools, private hooks: AppHooks) {
     root.innerHTML = '';
@@ -105,9 +107,92 @@ export class UI {
       this.syncLabels();
       if (this.panel === 'inspect') this.renderPanel();
     });
+    game.on('seasonEnd', (report: SeasonReport) => this.showReport(report));
+    game.on('bankrupt', () => this.showBankrupt());
+    this.buildSeasonCard();
     this.renderDock();
     this.syncLabels();
     this.tick();
+  }
+
+  // ---------------------------------------------------------------- the season
+
+  /** A standing card in the corner: where the winter is up to and how it stands against the board's targets. */
+  private buildSeasonCard() {
+    const g = this.game;
+    const title = h('small'), sub = h('div.sub');
+    const row = (label: string) => {
+      const bar = h('i'), val = h('span.num');
+      return { el: h('div.row', h('span.lbl', label), h('div.bar', bar), val), bar, val };
+    };
+    const guests = row('Guests'), profit = row('Profit'), rating = row('Rating');
+    this.seasonCard.append(title, sub, guests.el, profit.el, rating.el);
+    this.seasonCard.title = 'Meet the targets by the end of the season for a bonus';
+    this.seasonCard.addEventListener('click', () => this.togglePanel('finance'));
+    const k = (v: number) => (Math.abs(v) >= 1000 ? `${v < 0 ? '-' : ''}$${(Math.abs(v) / 1000).toFixed(Math.abs(v) < 10000 ? 1 : 0)}k` : $(v));
+    this.live.push(() => {
+      const p = g.seasonProgress(), t = p.targets, w = g.weather;
+      title.textContent = `Season ${g.seasonNo + 1} · ${PHASE_NAMES[w.phase]}`;
+      sub.textContent = `${w.month}, day ${p.day} of ${SEASON_DAYS}${g.stars ? ` · ${'★'.repeat(Math.min(9, g.stars))}` : ''}`;
+      const set = (r: typeof guests, cur: number, target: number, text: string) => {
+        const done = cur >= target;
+        r.bar.style.width = `${target > 0 ? Math.max(0, Math.min(100, (cur / target) * 100)) : done ? 100 : 0}%`;
+        r.bar.style.background = done ? 'var(--good)' : '';
+        r.val.textContent = text;
+        r.val.classList.toggle('pos', done);
+      };
+      set(guests, p.guests, t.guests, `${p.guests.toLocaleString()} / ${t.guests.toLocaleString()}`);
+      set(profit, p.profit, t.profit, t.profit > 0 ? `${k(p.profit)} / ${k(t.profit)}` : `${k(p.profit)} (break even)`);
+      set(rating, p.rating, t.rating, `${p.rating}% / ${t.rating}%`);
+    });
+  }
+
+  private closeModal() {
+    this.modal?.remove();
+    this.modal = null;
+  }
+
+  /** The end-of-season report: what the board asked for, what it got, and what it wants next. */
+  private showReport(r: SeasonReport) {
+    const g = this.game;
+    this.closeModal();
+    const speed = g.speed || 1;
+    g.speed = 0;
+    const next = g.targets;
+    const line = (label: string, got: string, want: string, ok: boolean) =>
+      h(`div.result.${ok ? 'ok' : 'miss'}`, h('span', ok ? '✓' : '✕'), h('b', label), h('em', got), h('small', `target ${want}`));
+    const verdict = ['The board is not impressed. Next winter has to be better.', 'A start. The board expected more.', 'A solid winter. One target got away.', 'A triumph: every target met.'][r.stars];
+    const el = h('div.start.modal', h('div.box',
+      h('h1', { html: `Season ${r.season} <span>${'★'.repeat(r.stars)}${'☆'.repeat(3 - r.stars)}</span>` }),
+      h('p', `${r.outlook}. ${verdict}`),
+      line('Guests', r.guests.toLocaleString(), r.targets.guests.toLocaleString(), r.hit[0]),
+      line('Operating profit', $(r.profit), r.targets.profit > 0 ? $(r.targets.profit) : 'break even', r.hit[1]),
+      line('Average rating', `${r.rating}%`, `${r.targets.rating}%`, r.hit[2]),
+      r.bonus ? h('p.bonus', `Bonus paid: ${$(r.bonus)}`) : h('p.bonus', 'No bonus this year.'),
+      h('small', `Summer passes. Season ${g.seasonNo + 1}: ${g.weather.outlook(g.weather.season + 1).toLowerCase()} is forecast. The board wants ${next.guests.toLocaleString()} guests, ${next.profit > 0 ? `${$(next.profit)} profit` : 'to break even'} and a ${next.rating}% rating.`),
+      h('button.choice.primary', { onclick: () => {
+        this.closeModal();
+        g.speed = speed;
+      } }, h('b', `Open season ${g.seasonNo + 1}`), h('span', 'The snow guns are cold and the lifts are serviced'))));
+    this.modal = el;
+    this.root.append(el);
+  }
+
+  /** The bank has foreclosed. */
+  private showBankrupt() {
+    const g = this.game;
+    this.closeModal();
+    const el = h('div.start.modal', h('div.box',
+      h('h1', { html: 'In <span>receivership</span>' }),
+      h('p', `The resort has been overdrawn for ${RED_DAYS} days with no credit left, and the bank has called in its loans. ${g.guestsTotal.toLocaleString()} guests skied here.`),
+      h('button.choice.primary', { onclick: () => {
+        this.closeModal();
+        g.bailout();
+      } }, h('b', 'Take the rescue package'), h('span', 'Half the debt is written off and you get $15,000 to trade out of it. Your stars are forfeit.')),
+      h('button.choice', { onclick: () => this.hooks.newGame('empty') }, h('b', 'Start again'), h('span', 'A new empty mountain')),
+      h('button.choice', { onclick: () => this.hooks.newGame('demo') }, h('b', 'Load the demo resort'), h('span', 'A small working resort to watch and expand'))));
+    this.modal = el;
+    this.root.append(el);
   }
 
   // ---------------------------------------------------------------- top bar
@@ -123,7 +208,7 @@ export class UI {
       });
       return h('div.stat', small, b);
     };
-    const today = () => g.ledger.tickets + g.ledger.food + g.ledger.lifts + g.ledger.wages + g.ledger.energy + g.ledger.upkeep + g.ledger.grooming;
+    const today = () => g.operatingProfit;
     const meter = h('i');
     this.live.push(() => {
       meter.style.width = `${Math.round(g.rating)}%`;
@@ -150,7 +235,7 @@ export class UI {
         })()),
       ),
       h('div.pill',
-        stat(() => `Day ${g.day}${g.isOpen ? '' : ' · closed'}`, () => {
+        stat(() => `${g.weather.month} · day ${g.weather.seasonDay + 1}/${SEASON_DAYS}${g.isOpen ? '' : ' · closed'}`, () => {
           const hr = Math.floor(g.hour), min = Math.floor((g.hour - hr) * 60 / 10) * 10;
           return `${hr}:${String(min).padStart(2, '0')}`;
         }),
@@ -519,18 +604,36 @@ export class UI {
               val.textContent = show(b.price);
             } }), val),
             h('div.hint', `Above $${TOILET_FAIR}.00 most guests would rather hold it, until they really cannot.`));
+        } else if (b.type.beds) {
+          const val = h('b.num', $(b.price));
+          const fair = h('div.hint');
+          this.panelLive.push(() => {
+            const f = g.skiers.fairRoom(b);
+            fair.textContent = `Guests reckon about ${$(f)} a night is fair here; a better resort rating lets you charge more. ${b.price > f * 1.5 ? 'At this rate few will book.' : b.price < f * 0.8 ? 'A bargain: it will fill.' : ''}`;
+          });
+          body.append(h('h3', 'Nightly rate per guest'), h('div.slider',
+            h('input', { type: 'range', min: 20, max: b.type.price * 3, step: 5, value: b.price, oninput: (e: Event) => {
+              b.price = +(e.target as HTMLInputElement).value;
+              val.textContent = $(b.price);
+            } }), val), fair);
         } else if (b.type.price > 0) {
           const val = h('b.num', $(b.price));
-          body.append(h('h3', 'Price per visit'), h('div.slider',
+          body.append(h('h3', b.type.hire ? 'Hire per guest' : b.type.school ? 'Price per lesson' : 'Price per visit'), h('div.slider',
             h('input', { type: 'range', min: 2, max: b.type.price * 3, step: 1, value: b.price, oninput: (e: Event) => {
               b.price = +(e.target as HTMLInputElement).value;
               val.textContent = $(b.price);
             } }), val),
             h('div.hint', `Guests grumble above ${$(b.type.price * 1.6)}.`));
         }
-        body.append(...issues('building', b.id), h('h3', 'Today'), kv([
+        body.append(...issues('building', b.id), h('h3', 'Today'), kv(b.type.beds ? [
+          ['Beds booked tonight', () => `${b.booked} / ${b.type.beds}`],
+          ['In bed now', () => `${b.asleep}`],
+          ['Check-ins', () => `${b.visitsToday}`],
+          ['Room income', () => $(b.incomeToday)],
+          ['Upkeep', () => `${$(b.type.upkeep)}/hr`],
+        ] : [
           ['Guests inside', () => `${b.occupants} / ${b.type.capacity}`],
-          ['Visits', () => `${b.visitsToday}`],
+          [b.type.school ? 'Lessons' : b.type.hire ? 'Hires' : 'Visits', () => `${b.visitsToday}`],
           ['Income', () => $(b.incomeToday)],
           ['Upkeep', () => `${$(b.type.upkeep)}/hr`],
         ]),
@@ -590,7 +693,14 @@ export class UI {
         } }, 'Follow');
         this.panelLive.push(() => (follow.textContent = this.rig.follow === sk ? 'Stop following' : 'Follow'));
         body.append(head(h('h2', h('span.dot', { style: `background:#${sk.jacket.toString(16).padStart(6, '0')};width:14px;height:14px` }), sk.name),
-          `${SKILL_NAMES[sk.skill]} ${sk.boarder ? 'snowboarder' : 'skier'}`), doing,
+          (() => {
+            const who = h('span');
+            this.panelLive.push(() => {
+              const hotel = sk.hotelId >= 0 ? g.buildingById(sk.hotelId) : undefined;
+              who.textContent = `${SKILL_NAMES[sk.skill]} ${sk.boarder ? 'snowboarder' : 'skier'}${hotel ? ` · staying at ${hotel.name}${sk.nights > 0 ? ` (${sk.nights} more night${sk.nights === 1 ? '' : 's'})` : ''}` : sk.resident ? ' · last day of their stay' : ''}`;
+            });
+            return who;
+          })()), doing,
           h('h3', 'Mood'), gauge('Happy', () => sk.happiness), gauge('Hunger', () => sk.hunger, true), gauge('Toilet', () => sk.bladder, true), gauge('Energy', () => sk.energy),
           kv([['Runs skied', () => `${sk.runCount}`], ['Lift rides', () => `${sk.rideCount}`], ['Spent', () => $(sk.spent)]]),
           h('h3', 'Thoughts'), list, h('div.rowbtns', follow));
@@ -625,6 +735,7 @@ export class UI {
           ['On the mountain', () => `${g.skiers.count}`],
           ['Resort would attract', () => `${g.targetGuests}`],
           ['Arrived today', () => `${g.guestsToday}`],
+          ['Staying the night', () => (g.beds ? `${g.buildings.reduce((n, b) => n + (b.type.beds ? b.booked : 0), 0)} of ${g.beds} beds` : 'Nowhere to stay yet')],
           ['All time', () => g.guestsTotal.toLocaleString()],
           ['Record crowd', () => `${g.peakGuests}`],
         ]),
@@ -646,25 +757,87 @@ export class UI {
         for (const d of [...g.history].reverse().slice(0, 7)) days.append(h('tr', h('td', `${d.day}`), h('td', `${d.guests}`), h('td', $(d.income)), h('td', $(d.expenses)), h('td', `${d.rating}%`)));
         if (!g.history.length) days.append(h('tr', h('td', { colSpan: 5, style: 'text-align:left;color:var(--ink-2)' }, 'The first day is still in progress.')));
       });
+      const pct = (label: string, hint: string, min: number, get: () => number, set: (v: number) => void) => {
+        const v = h('b.num');
+        const show = () => (v.textContent = `${$(Math.max(1, Math.round((g.ticketPrice * get()) / 100)))}`);
+        this.panelLive.push(show);
+        return [h('div.slider.sub', h('span', label),
+          h('input', { type: 'range', min, max: 100, step: 5, value: get(), oninput: (e: Event) => {
+            set(+(e.target as HTMLInputElement).value);
+            show();
+          } }), v), h('div.hint', hint)];
+      };
+      const loanNote = h('div.hint');
+      const borrow = h('button.btn.light.small', { onclick: () => g.borrow() }, `Borrow ${$(LOAN_STEP)}`) as HTMLButtonElement;
+      const repay = h('button.btn.light.small', { onclick: () => g.repay() }, `Repay ${$(LOAN_STEP)}`) as HTMLButtonElement;
+      this.panelLive.push(() => {
+        borrow.disabled = g.loan >= g.loanLimit;
+        repay.disabled = g.loan <= 0 || g.money < 1;
+        loanNote.textContent = g.money < 0
+          ? `Overdrawn. At the end of the day the bank covers it from your loan while there is credit; after ${RED_DAYS} days overdrawn at the limit, it forecloses.`
+          : `Interest is ${(LOAN_RATE * 100).toFixed(1)}% a day. The bank lends more as the resort grows.`;
+      });
+      const ads = CAMPAIGN_ORDER.map((key) => {
+        const c = CAMPAIGNS[key];
+        const btn = h('button.upgrade', { onclick: () => g.startCampaign(key) }) as HTMLButtonElement;
+        const tag = h('em');
+        btn.append(h('b', c.name), tag, h('span', `${c.blurb} About ${Math.round(c.boost * 100)}% more people want to come for ${c.days} days.`));
+        this.panelLive.push(() => {
+          const on = g.campaign?.key === key;
+          btn.classList.toggle('on', on);
+          tag.textContent = on ? `${g.campaign!.daysLeft} day${g.campaign!.daysLeft === 1 ? '' : 's'} left` : $(c.cost);
+          btn.disabled = !!g.campaign;
+        });
+        return btn;
+      });
+      const past = h('table.days');
+      let shownSeasons = -1;
+      this.panelLive.push(() => {
+        if (shownSeasons === g.reports.length) return;
+        shownSeasons = g.reports.length;
+        past.innerHTML = '';
+        past.append(h('tr', h('th', 'Season'), h('th', 'Guests'), h('th', 'Profit'), h('th', 'Rating'), h('th', 'Stars')));
+        for (const r of [...g.reports].reverse().slice(0, 6)) past.append(h('tr', h('td', `${r.season}`), h('td', r.guests.toLocaleString()), h('td', $(r.profit)), h('td', `${r.rating}%`), h('td', '★'.repeat(r.stars) || '-')));
+        if (!g.reports.length) past.append(h('tr', h('td', { colSpan: 5, style: 'text-align:left;color:var(--ink-2)' }, 'The first season is still in progress.')));
+      });
       body.append(head('Finance'),
         h('h3', 'Lift ticket'), h('div.slider',
           h('input', { type: 'range', min: 5, max: 150, step: 1, value: g.ticketPrice, oninput: (e: Event) => {
             g.ticketPrice = +(e.target as HTMLInputElement).value;
             val.textContent = $(g.ticketPrice);
           } }), val), fair,
+        ...pct('Afternoon', `Sold from ${Math.floor(AFTERNOON)}:30. A cheaper afternoon ticket fills the quiet half of the day.`, 30, () => g.afternoonPct, (v) => (g.afternoonPct = v)),
+        ...pct('Hotel guests', 'The daily pass on a room booking. A better deal means more people book a stay.', 50, () => g.stayPct, (v) => (g.stayPct = v)),
+        h('h3', 'This season'), kv([
+          ['Guests', () => `${g.seasonProgress().guests.toLocaleString()} of ${g.seasonProgress().targets.guests.toLocaleString()}`],
+          ['Operating profit', () => `${$(g.seasonProgress().profit)} of ${$(g.seasonProgress().targets.profit)}`],
+          ['Average rating', () => `${g.seasonProgress().rating}% of ${g.seasonProgress().targets.rating}%`],
+        ]),
+        h('div.hint', 'Meet the board\'s targets by the last day of the season: each one is a star and a cash bonus.'),
         h('h3', 'Today so far'), kv([
           ['Lift tickets', () => $(g.ledger.tickets)],
           ['Food and drink', () => $(g.ledger.food)],
-          ['Goal rewards', () => $(g.ledger.rewards)],
+          ['Rooms', () => $(g.ledger.lodging)],
+          ['Ski hire and lessons', () => $(g.ledger.services)],
+          ['Rewards and bonuses', () => $(g.ledger.rewards)],
           ['Running the lifts', () => $(g.ledger.lifts)],
           ['Staff wages', () => $(g.ledger.wages)],
           ['Power and snowmaking', () => $(g.ledger.energy)],
           ['Grooming', () => $(g.ledger.grooming)],
           ['Building upkeep', () => $(g.ledger.upkeep)],
+          ['Marketing', () => $(g.ledger.marketing)],
+          ['Loan interest', () => $(g.ledger.interest)],
           ['Construction', () => $(g.ledger.construction)],
           ['Cash', () => $(g.money)],
         ]),
-        h('h3', 'Previous days'), days);
+        h('h3', 'The bank'), kv([
+          ['Loan', () => `${$(g.loan)} of ${$(g.loanLimit)}`],
+          ['Interest', () => `${$(g.loan * LOAN_RATE)}/day`],
+        ]),
+        h('div.rowbtns', borrow, repay), loanNote,
+        h('h3', 'Marketing'), ...ads,
+        h('h3', 'Previous days'), days,
+        h('h3', 'Previous seasons'), past);
     } else if (this.panel === 'ops') {
       const now = h('div.sub');
       const days = h('div.forecast');
@@ -673,7 +846,7 @@ export class UI {
         h('small', label), h('b', SKY_ICON[w.sky]), h('span', temp(w.temp)), h('em', w.overnight ? `+${w.overnight} cm` : SKY_NAMES[w.sky]));
       this.panelLive.push(() => {
         const w = g.weather;
-        now.textContent = `${SKY_NAMES[w.today.sky]}, ${temp(w.tempAt(g.hour))}C. ${w.rate(g.hour) > 0 ? 'Snow is falling. ' : ''}${w.storming(g.hour) ? 'Exposed lifts are on wind hold. ' : ''}${w.fresh >= 8 ? `${Math.round(w.fresh)} cm of fresh powder.` : ''}`;
+        now.textContent = `${SKY_NAMES[w.today.sky]}, ${temp(w.tempAt(g.hour))}C. ${w.raining ? 'Rain is eating the snow. ' : ''}${w.rate(g.hour) > 0 ? 'Snow is falling. ' : ''}${w.storming(g.hour) ? 'Exposed lifts are on wind hold. ' : ''}${w.fresh >= 8 ? `${Math.round(w.fresh)} cm of fresh powder.` : ''}`;
         if (shownDay !== w.dayIndex) {
           shownDay = w.dayIndex;
           days.innerHTML = '';
@@ -723,7 +896,14 @@ export class UI {
           : g.arrivalCapacity >= MAX_GUESTS ? 'The valley road cannot bring any more guests than this.'
             : 'There is room for everyone who wants to come.';
       });
+      const seasonNote = h('div.hint');
+      this.panelLive.push(() => {
+        const w = g.weather;
+        const busy = w.crowds >= 1.15 ? 'School holidays: the busiest days of the winter.' : w.crowds >= 1 ? 'A busy part of the winter.' : w.crowds < 0.8 ? 'A quiet week: fewer people are thinking about skiing.' : 'Crowds are building.';
+        seasonNote.textContent = `${PHASE_NAMES[w.phase]}: ${w.month}, day ${w.seasonDay + 1} of ${SEASON_DAYS}. ${w.outlook()}. ${busy} ${w.phase === 'spring' ? 'Warm days are melting the base: low runs go first.' : w.phase === 'early' ? 'Cover is thin until the first big falls.' : ''}`;
+      });
       body.append(head('Mountain', now),
+        h('h3', 'Season'), seasonNote,
         h('h3', 'Forecast'), days, snowNote,
         h('h3', 'Getting here'),
         kv([
@@ -783,8 +963,13 @@ export class UI {
       case St.Fallen: return `Picking themselves up on ${g.runById(sk.runId)?.name ?? 'the snow'}`;
       case St.Queue: return `Queueing for ${g.liftById(sk.liftId)?.name ?? 'a lift'} (${Math.round(sk.waited)} s)`;
       case St.Ride: return `Riding ${g.liftById(sk.liftId)?.name ?? 'a lift'}${home}`;
-      case St.Inside: return `Inside ${g.buildingById(sk.buildingId)?.name ?? 'a building'}`;
-      default: return sk.then === 'leave' ? 'Leaving the resort' : sk.then === 'enter' ? `Walking to ${g.buildingById(sk.buildingId)?.name ?? 'a building'}` : `On the move${home}`;
+      case St.Inside: {
+        const b = g.buildingById(sk.buildingId);
+        return b?.type.school ? `Having a lesson at ${b.name}` : b?.type.hire ? `Hiring gear at ${b.name}` : `Inside ${b?.name ?? 'a building'}`;
+      }
+      case St.Sleep: return `${sk.napping ? 'Resting' : 'Asleep'} at ${g.buildingById(sk.hotelId)?.name ?? 'their hotel'}`;
+      case St.Ticket: return 'Queueing for a lift ticket';
+      default: return sk.then === 'bed' ? `Heading back to ${g.buildingById(sk.hotelId)?.name ?? 'their room'}` : sk.then === 'leave' ? 'Leaving the resort' : sk.then === 'enter' ? `Walking to ${g.buildingById(sk.buildingId)?.name ?? 'a building'}` : `On the move${home}`;
     }
   }
 
@@ -815,6 +1000,7 @@ export class UI {
       this.goalUpdate = null;
       this.leftcol.append(h('div.card.goal', h('small', 'All goals complete'), h('p', 'You run a proper ski resort. Keep building!')));
     }
+    this.leftcol.append(this.seasonCard);
     if (g.issues.length) {
       this.leftcol.append(h('div.card.alerts', ...g.issues.slice(0, 4).map((i) => {
         const [name, ...rest] = i.text.split(': ');
