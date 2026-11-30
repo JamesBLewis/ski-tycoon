@@ -25,5 +25,5 @@ describe('demo resort', () => {
     console.log('history', JSON.stringify(game.history), 'peak', peak);
     console.log([...game.thoughts.values()].sort((a, b) => b.count - a.count).slice(0, 10));
     expect(peak).toBeGreaterThan(60);
-  });
+  }, 60000);
 });

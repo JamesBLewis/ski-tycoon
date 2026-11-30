@@ -116,15 +116,18 @@ function overlap(game: Game, plan: { n: number; x: Float32Array; z: Float32Array
  */
 export function layGlade(game: Game, starts: Vec2[], ends: Vec2[], width: number): boolean {
   let best: Vec2[] | null = null, bestTrees = 40;
+  const h = (p: Vec2) => game.terrain.heightAt(p.x, p.z);
   for (const s of starts) {
     for (const e of ends) {
+      // Pairs that could never make a glade: not enough drop, or further apart than it may be long.
+      if (h(s) - h(e) < 6 || Math.hypot(s.x - e.x, s.z - e.z) > 800) continue;
       for (const amp of [0, 40, -40, 80, -80]) {
         const pts = sweep([s, e], amp, 1);
         const plan = planRun(pts, width, game.terrain, 'glade');
-        if (!plan.valid || plan.length > 800 || overlap(game, plan) > 0.35) continue;
+        if (!plan.valid || plan.length > 800) continue;
         // Ideally a black (tree skiing on a blue pitch) rather than an expert-only one.
         const trees = game.forest.treesAlong(pts, width * 0.5).length * (plan.difficulty === 2 ? 1.5 : 1);
-        if (trees > bestTrees) {
+        if (trees > bestTrees && overlap(game, plan) <= 0.35) {
           bestTrees = trees;
           best = pts;
         }
@@ -137,10 +140,14 @@ export function layGlade(game: Game, starts: Vec2[], ends: Vec2[], width: number
 /** A cat track across the hill from one of `starts` to one of `ends`, gentle enough and mostly on new ground. */
 export function layTrack(game: Game, starts: Vec2[], ends: Vec2[], width: number): boolean {
   let best: Vec2[] | null = null, bestLen = Infinity;
+  const h = (p: Vec2) => game.terrain.heightAt(p.x, p.z);
   for (const s of starts) {
     for (const e of ends) {
-      if (Math.hypot(s.x - e.x, s.z - e.z) < 150) continue;
+      const d = Math.hypot(s.x - e.x, s.z - e.z);
+      // Too close, not downhill at all, or already no shorter than the best found (a run is never shorter than the gap).
+      if (d < 150 || h(s) - h(e) < 2) continue;
       for (const amp of [0, 20, -20, 40, -40, 70, -70]) {
+        if (d >= bestLen) break;
         for (const waves of [1, 2]) {
           const pts = sweep([s, e], amp, waves);
           const plan = planRun(pts, width, game.terrain, 'track');
