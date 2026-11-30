@@ -617,7 +617,7 @@ export class Game {
     }
     for (const r of this.runs) {
       if (broken || r.nearest(x, z).dist > reach + r.width * 0.5) continue;
-      const plan = planRun(r.pts, r.width, t);
+      const plan = planRun(r.pts, r.width, t, r.kind);
       if (!plan.valid) broken = `That would spoil ${r.name}: ${plan.reason.toLowerCase()}`;
     }
     for (const r of this.roads) {

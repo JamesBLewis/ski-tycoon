@@ -147,6 +147,9 @@ turn taps into a `LotSpec`. Building overlap uses rotated footprints (`BuildingT
 `sculpt` edits vertex heights; `Game.sculpt` re-validates nearby lifts, runs and roads and reverts the edit if any would
 no longer be buildable.
 
+Boulders (`world/rocks.ts`) belong to the forest (`forest.rocks`): seeded on their own, bunched into crags on steep
+faces and tors on the tops, and cleared by every `Forest` clearing call, so build code never has to think about them.
+
 `render/world.ts` builds the scene from simulation state. Guests, trees, carriers, vehicles, moguls and props are
 `InstancedMesh`; lifts are rebuilt when `lift.version` changes. Each car park is its own draped mesh with a canvas
 texture painted by `render/lots.ts`. `render/ground.ts` paints one large canvas texture

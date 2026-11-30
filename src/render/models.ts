@@ -1138,3 +1138,40 @@ export function markerGeometry(): THREE.BufferGeometry {
   b.disc(0, 2.8, 0, 0.55, 0.3, 6, 0xffffff);
   return b.build();
 }
+
+/**
+ * A granite boulder for shape `shape` (0..2): a lumpy, faceted stone with a flat bed, standing on
+ * y = 0 and about a unit across and up before scaling. Snow lies on the faces that look up.
+ */
+export function rockGeometry(shape: number): THREE.BufferGeometry {
+  const base = shape === 1 ? new THREE.DodecahedronGeometry(1, 0) : new THREE.IcosahedronGeometry(1, shape === 2 ? 1 : 0);
+  const geo = base.toNonIndexed();
+  base.dispose();
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+  // Push each corner in or out by an amount fixed by where it is, so shared corners stay joined.
+  const lump = (x: number, y: number, z: number) => {
+    let h = Math.imul(Math.round(x * 1000) + shape * 7919, 73856093) ^ Math.imul(Math.round(y * 1000), 19349663) ^ Math.imul(Math.round(z * 1000), 83492791);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h >>> 0) / 4294967296) * 0.45 + 0.78;
+  };
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const k = lump(x, y, z);
+    // A flat bed underneath, sitting on the ground.
+    pos.setXYZ(i, x * k, Math.max(-0.35, y * k) + 0.35, z * k);
+  }
+  geo.computeVertexNormals();
+  const nrm = geo.getAttribute('normal') as THREE.BufferAttribute;
+  const col: number[] = [];
+  const snow = new THREE.Color(PAL.snow), c = new THREE.Color();
+  const greys = [0x6c727d, 0x5d636e, 0x7a736a, 0x666058];
+  for (let f = 0; f < pos.count; f += 3) {
+    // Faces are flat-shaded, so the first corner's normal is the face's.
+    const up = nrm.getY(f);
+    c.setHex(greys[(f / 3 + shape) % greys.length]);
+    if (up > 0.62) c.lerp(snow, Math.min(1, (up - 0.62) / 0.18));
+    for (let k = 0; k < 3; k++) col.push(c.r, c.g, c.b);
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return geo;
+}
