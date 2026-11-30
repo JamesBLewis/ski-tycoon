@@ -103,6 +103,58 @@ export function layRun(game: Game, stops: Vec2[], width: number, want = -1): boo
   return fallback ? game.addRun(fallback, width, { free: true }).ok : false;
 }
 
+/** Share of a planned run's centreline that lies on an existing run. */
+function overlap(game: Game, plan: { n: number; x: Float32Array; z: Float32Array }): number {
+  let on = 0;
+  for (let i = 0; i < plan.n; i++) if (game.runs.some((r) => r.nearest(plan.x[i], plan.z[i]).dist < r.width * 0.5)) on++;
+  return on / plan.n;
+}
+
+/**
+ * Thin a glade through the thickest stand of trees between a lift top and somewhere guests can
+ * get back on. Tries a few sweeps from each start to each end and keeps the most wooded one.
+ */
+export function layGlade(game: Game, starts: Vec2[], ends: Vec2[], width: number): boolean {
+  let best: Vec2[] | null = null, bestTrees = 40;
+  for (const s of starts) {
+    for (const e of ends) {
+      for (const amp of [0, 40, -40, 80, -80]) {
+        const pts = sweep([s, e], amp, 1);
+        const plan = planRun(pts, width, game.terrain, 'glade');
+        if (!plan.valid || plan.length > 800 || overlap(game, plan) > 0.35) continue;
+        // Ideally a black (tree skiing on a blue pitch) rather than an expert-only one.
+        const trees = game.forest.treesAlong(pts, width * 0.5).length * (plan.difficulty === 2 ? 1.5 : 1);
+        if (trees > bestTrees) {
+          bestTrees = trees;
+          best = pts;
+        }
+      }
+    }
+  }
+  return !!best && game.addRun(best, width, { free: true, kind: 'glade' }).ok;
+}
+
+/** A cat track across the hill from one of `starts` to one of `ends`, gentle enough and mostly on new ground. */
+export function layTrack(game: Game, starts: Vec2[], ends: Vec2[], width: number): boolean {
+  let best: Vec2[] | null = null, bestLen = Infinity;
+  for (const s of starts) {
+    for (const e of ends) {
+      if (Math.hypot(s.x - e.x, s.z - e.z) < 150) continue;
+      for (const amp of [0, 20, -20, 40, -40, 70, -70]) {
+        for (const waves of [1, 2]) {
+          const pts = sweep([s, e], amp, waves);
+          const plan = planRun(pts, width, game.terrain, 'track');
+          if (plan.valid && plan.length < bestLen && overlap(game, plan) < 0.4) {
+            bestLen = plan.length;
+            best = pts;
+          }
+        }
+      }
+    }
+  }
+  return !!best && game.addRun(best, width, { free: true, kind: 'track' }).ok;
+}
+
 /**
  * A small working resort for the demo: a beginner chair, a main quad, an upper lift,
  * runs of several grades, a lodge, a hut and a lookout. Everything is placed for free.
@@ -157,6 +209,16 @@ export function buildDemo(game: Game) {
     for (const [dx, dz] of [[-40, 24], [44, 34], [-46, -12], [26, 44]]) if (game.addBuilding('toilet', top.x + dx, top.z + dz, 0, { free: true }).ok) break;
   }
   addNursery(game);
+  if (game.lifts.length >= 3) {
+    // Off-piste through the snow gums, and a cat track to take the easy way across.
+    // Either can finish part-way down a piste and join it.
+    const onRuns = (fracs: number[]) => game.runs.filter((r) => r.kind === 'piste').flatMap((r) => fracs.map((f) => {
+      const p = r.plan, i = Math.round((p.n - 1) * f);
+      return { x: p.x[i], z: p.z[i] };
+    }));
+    layGlade(game, onRuns([0.15, 0.25]), [behind(1), behind(2), ...onRuns([0.6, 0.8])], 44);
+    layTrack(game, [exit(1), exit(2), ...onRuns([0.3])], [behind(1), behind(2), exit(0), ...onRuns([0.5, 0.7])], 10);
+  }
   // Parking along the valley road, either side of the bus stop: two rows of nine bays each.
   let lots = 0;
   for (const x of [-120, 120, -170, 170, -220, 220]) {

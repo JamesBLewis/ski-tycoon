@@ -126,6 +126,50 @@ export class Forest {
     return n;
   }
 
+  /** Every standing tree along a set of circles, each once. */
+  private standingAlong(points: { x: number; z: number }[], r: number): number[] {
+    const gen = ++this.stampGen;
+    const out: number[] = [];
+    for (const p of points) {
+      this.each(p.x, p.z, r, (i) => {
+        if (this.stamp[i] !== gen) {
+          this.stamp[i] = gen;
+          out.push(i);
+        }
+      });
+    }
+    return out.sort((a, b) => a - b);
+  }
+
+  /**
+   * Thin the trees along a glade rather than clearing them: about `keep` of them stay, never
+   * closer together than `gap`, so there is always a line between them. Without `fell`, only
+   * counts what would come down. Returns how many trees are (or would be) felled.
+   */
+  thinAlong(points: { x: number; z: number }[], r: number, keep: number, gap: number, fell = true): number {
+    const kept: number[] = [];
+    let n = 0;
+    for (const i of this.standingAlong(points, r)) {
+      // A fixed roll per tree, so the same glade always keeps the same trees.
+      const roll = (((i + 1) * 2654435761) >>> 0) / 4294967296;
+      const crowded = kept.some((j) => (this.x[j] - this.x[i]) ** 2 + (this.z[j] - this.z[i]) ** 2 < gap * gap);
+      if (roll < keep && !crowded) {
+        kept.push(i);
+        continue;
+      }
+      n++;
+      if (!fell) continue;
+      this.alive[i] = 0;
+      this.dirty.push(i);
+    }
+    return n;
+  }
+
+  /** Where the standing trees along a set of circles are. */
+  treesAlong(points: { x: number; z: number }[], r: number): { x: number; z: number }[] {
+    return this.standingAlong(points, r).map((i) => ({ x: this.x[i], z: this.z[i] }));
+  }
+
   clearAlong(points: { x: number; z: number }[], r: number): number {
     let n = 0;
     for (const p of points) n += this.clearCircle(p.x, p.z, r);

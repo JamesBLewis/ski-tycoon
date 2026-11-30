@@ -87,6 +87,15 @@ go through `joy()` and are explained with `think()`, which feeds the Guests pane
 A guest's day: `Traffic` delivers them by bus or car, `spawn(lotId, delay)` creates them, they queue at a ticket desk
 (`Tickets`), then walk to their base node. Guests are not saved.
 
+### Run kinds
+
+`Run.kind` (`RunKind`, `RUN_KINDS` in `sim/runs.ts`) is `piste`, `track` or `glade`, and `planRun` takes it: a cat track
+must be green (`TRACK_MAX_SLOPE`) but needs almost no drop; a glade grades one harder than its pitch, is never groomed
+(`run.groomable`), and thins the forest (`Forest.thinAlong`) instead of clearing it. `Game.changed` refreshes each
+glade's `run.trees` (standing trees in the run's own `s`/`off` frame), which `Run.dodgeTrees` steers guests round.
+On the ground texture, pistes have a soft shoulder and only get grade-coloured edges while building or on the slope overlay;
+glades get no fill at all, just a faint wash as they are skied out.
+
 ### Snow: corduroy and moguls
 
 `Run.condition` (0..100) is the run's overall snow quality and drives balance. Two records sit beside it.

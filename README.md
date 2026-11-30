@@ -34,8 +34,8 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
 ## How to play
 
 1. **Lifts**: pick a type, tap the base station, tap the top station, then **Build**.
-2. **Runs**: tap the top of the run (beside a lift's top station), tap more points down the hill, then **Finish run**.
-   A run is rated green, blue, black or double black from its steepest sustained pitch.
+2. **Runs**: pick a piste, cat track or glade, tap the top of the run (beside a lift's top station), tap more points
+   down the hill, then **Finish run**. A run is rated green, blue, black or double black from its steepest sustained pitch.
 3. Everything has to connect: a lift needs a run leading down from its top, and a run needs to end at a
    lift, another run, the village or a car park. The dashed rings show where things link up, and the alert card lists anything broken.
 4. Guests only ride a lift if they can get home on runs they can handle. Use the **Slopes** overlay to find terrain for each grade.
@@ -78,7 +78,9 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
   it nose to tail and are flung back up to nearly twice the speed; six-seaters, bubbles and heated seats need them.
   Bubbles open in the station, close on the line, and the chairs are run into a barn overnight. Each lift has a comfort score that drops in cold, snow and storms unless riders are sheltered.
 - **Runs**: free-form splines with adjustable width, draped on the terrain, with tree clearing and automatic difficulty
-  rating. Runs that meet or cross merge into one piste. Upgrades: snowmaking, floodlights for night skiing, a winch
+  rating. Runs that meet or cross merge into one piste. Three kinds: pistes (up to 128 m wide), cat tracks (narrow,
+  gentle traverses that link runs) and glades (wide, never groomed, with the trees thinned rather than cleared, so
+  guests weave between them; a grade harder than their pitch, and best after a snowfall). Upgrades: snowmaking, floodlights for night skiing, a winch
   anchor so snowcats can groom steep pitches, and a terrain park with kickers, rails and boxes.
 - **Snow**: skiers wear a run from corduroy into moguls; a skied-out run skis a grade harder. Snow depth varies with
   altitude and weather, thin cover wears fast, and runs close when the snow runs out.

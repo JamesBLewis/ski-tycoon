@@ -1,4 +1,5 @@
 import type { Rng } from '../core/rng';
+import type { RunKind } from './runs';
 
 // Every lift, run and building name below is borrowed from a real Australian
 // ski field: Thredbo, Perisher, Charlotte Pass, Mt Buller, Falls Creek, Mt Hotham
@@ -31,8 +32,11 @@ function unused(pool: string[], taken: Set<string>, rng: Rng): string {
   return `${rng.pick(pool)} ${rng.int(2, 9)}`;
 }
 
-export function runName(difficulty: number, taken: Set<string>, rng: Rng): string {
-  return unused(RUN_NAMES[difficulty], taken, rng);
+const TRACK_NAMES = ['Home Trail', 'Village Way', 'Crackenback Track', 'Sun Valley Track', 'Lovers Leap Road', 'Summit Road', 'Snowgum Track', 'Fire Trail', 'Wombat Track', 'Bogong Traverse', 'Ridge Road', 'Kaaten Track'];
+const GLADE_NAMES = ['The Glades', 'Snowgum Glades', 'Ghost Gums', 'Black Sallee Trees', 'Hidden Valley', 'Back Bowls', 'Candlebark Trees', 'Heathy Spur', 'Paralyser Trees', 'Castle Glades', 'Golden Gully', 'Ninety Nine Steps'];
+
+export function runName(difficulty: number, taken: Set<string>, rng: Rng, kind: RunKind = 'piste'): string {
+  return unused(kind === 'track' ? TRACK_NAMES : kind === 'glade' ? GLADE_NAMES : RUN_NAMES[difficulty], taken, rng);
 }
 export function liftName(type: string, taken: Set<string>, rng: Rng): string {
   const suffix = LIFT_SUFFIX[type] ?? 'Lift';

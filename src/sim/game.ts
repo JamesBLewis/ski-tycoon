@@ -1,6 +1,6 @@
 import { Rng, clamp } from '../core/rng';
 import {
-  CLOSE_HOUR, DIFF_NAMES, GAME_MIN_PER_SEC, MAX_GUESTS, NIGHT_SPEEDUP, OPEN_HOUR, START_MONEY, VILLAGE, VILLAGE_RADIUS, type Vec2,
+  CLOSE_HOUR, DIFF_NAMES, GAME_MIN_PER_SEC, M_PER_UNIT, MAX_GUESTS, NIGHT_SPEEDUP, OPEN_HOUR, START_MONEY, VILLAGE, VILLAGE_RADIUS, type Vec2,
 } from '../config';
 import { Forest } from '../world/forest';
 import { Terrain } from '../world/terrain';
@@ -18,7 +18,7 @@ import { BUS_COST_PER_DAY, CAR_SEATS, GUESTS_PER_BUS, MAX_BUSES, Traffic } from 
 import { boxesOverlap, insideLot, Lot, lotCost, lotGrade, lotLayout, LOT_MAX_D, LOT_MAX_GRADE, LOT_MAX_W, LOT_MIN_D, LOT_MIN_W, LOT_ROAD_REACH, type LotData, type LotSpec } from './lots';
 import { footBox, type Box } from './snap';
 import { MAIN_ROAD, nearestOnNetwork, nearestOnPath, planRoad, Road, ROAD_WIDTH, type RoadData } from './roads';
-import { MADE_SNOW_MAX, PARK_COST, Run, SNOWMAKING_RATE, WINCH_COST, planRun, runCost, type RunData, type RunUpgrade } from './runs';
+import { GLADE_KEEP, GLADE_TREE_GAP, MADE_SNOW_MAX, PARK_COST, Run, RUN_KINDS, SNOWMAKING_RATE, WINCH_COST, planRun, runCost, type RunData, type RunKind, type RunUpgrade } from './runs';
 import { CLOSED_COVER, SKY_NAMES, Weather, type WeatherData } from './weather';
 import { SkierSystem, St, type Skier } from './skiers';
 
@@ -546,7 +546,7 @@ export class Game {
   /** Send a snowcat to groom one run straight away. */
   groomNow(id: number): boolean {
     const run = this.runById(id);
-    if (!run || run.grooming) return false;
+    if (!run || run.grooming || !run.groomable) return false;
     if (!this.staff.groomers) {
       this.toast('There are no groomers on staff to send', 'bad');
       return false;
@@ -569,7 +569,7 @@ export class Game {
 
   setRunGroom(id: number, groom: boolean) {
     const run = this.runById(id);
-    if (!run) return;
+    if (!run || (groom && !run.groomable)) return;
     run.groom = groom;
     this.emit('saveable');
   }
@@ -989,20 +989,27 @@ export class Game {
     return { ok: true, reason: '', item: lift };
   }
 
-  runTreeCost(plan: { n: number; x: Float32Array; z: Float32Array }, width: number): number {
-    return this.forest.countAlong(planPoints(plan), width * 0.5 + 3) * TREE_COST;
+  runTreeCost(plan: { n: number; x: Float32Array; z: Float32Array }, width: number, kind: RunKind = 'piste'): number {
+    const pts = planPoints(plan);
+    // A glade only fells the trees it has to; the rest stay for guests to weave through.
+    const felled = kind === 'glade' ? this.forest.thinAlong(pts, width * 0.5, GLADE_KEEP, GLADE_TREE_GAP, false) : this.forest.countAlong(pts, width * 0.5 + 3);
+    return felled * TREE_COST;
   }
 
-  addRun(pts: Vec2[], width: number, opts: { free?: boolean; data?: RunData } = {}): BuildResult<Run> {
-    const plan = planRun(pts, width, this.terrain);
+  addRun(pts: Vec2[], width: number, opts: { free?: boolean; data?: RunData; kind?: RunKind } = {}): BuildResult<Run> {
+    const kind = opts.data?.kind ?? opts.kind ?? 'piste';
+    const def = RUN_KINDS[kind];
+    if (!opts.data && (width < def.minWidth || width > def.maxWidth)) return { ok: false, reason: `A ${def.name.toLowerCase()} is ${def.minWidth * M_PER_UNIT} to ${def.maxWidth * M_PER_UNIT} m wide` };
+    const plan = planRun(pts, width, this.terrain, kind);
     if (!plan.valid) return { ok: false, reason: plan.reason };
-    const cost = runCost(plan, width) + this.runTreeCost(plan, width);
+    const cost = runCost(plan, width, kind) + this.runTreeCost(plan, width, kind);
     if (!opts.free && cost > this.money) return { ok: false, reason: `Not enough money ($${cost.toLocaleString()} needed)` };
-    const data: RunData = opts.data ?? { id: this.nextId++, name: runName(plan.difficulty, this.takenNames(), this.rng), pts, width };
+    const data: RunData = opts.data ?? { id: this.nextId++, name: runName(plan.difficulty, this.takenNames(), this.rng, kind), pts, width, kind };
     const run = new Run(data, this.terrain);
     // Too steep for a snowcat: it starts out as an ungroomed bumps run until it gets a winch anchor.
     if (!opts.data && run.needsWinch) run.groom = false;
-    this.forest.clearAlong(planPoints(run.plan), width * 0.5 + 3);
+    if (kind === 'glade') this.forest.thinAlong(planPoints(run.plan), width * 0.5, GLADE_KEEP, GLADE_TREE_GAP);
+    else this.forest.clearAlong(planPoints(run.plan), width * 0.5 + 3);
     if (!opts.free) this.spend(cost, 'construction');
     this.runs.push(run);
     this.changed();
@@ -1107,7 +1114,7 @@ export class Game {
     const run = this.runById(id);
     if (!run) return;
     this.runs = this.runs.filter((r) => r !== run);
-    this.earn(Math.round(runCost(run.plan, run.width) * REFUND), 'construction');
+    this.earn(Math.round(runCost(run.plan, run.width, run.kind) * REFUND), 'construction');
     this.changed();
   }
 
@@ -1140,6 +1147,8 @@ export class Game {
 
   /** Structures changed: rebuild the navigation graph and tell the views. */
   changed() {
+    // Something may have felled trees in a glade: guests should stop weaving round them.
+    for (const r of this.runs) if (r.kind === 'glade') r.setTrees(this.forest.treesAlong(planPoints(r.plan), r.width * 0.5 + 1));
     this.connectLots();
     this.traffic.syncLots();
     this.crew.sync();

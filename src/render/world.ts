@@ -562,9 +562,12 @@ export class World {
     const spots: { x: number; z: number; c: number }[] = [];
     for (const run of game.runs) {
       const p = run.plan;
-      const every = Math.max(4, Math.round(26 / (p.length / (p.n - 1))));
+      // A glade has no edges to mark, just a pair of poles at the way in; a cat track has poles
+      // down one side, further apart.
+      const step = p.length / (p.n - 1);
+      const every = run.kind === 'glade' ? p.n : Math.max(4, Math.round((run.kind === 'track' ? 40 : 26) / step));
       for (let i = 2; i < p.n - 1; i += every) {
-        for (const side of [-1, 1]) {
+        for (const side of run.kind === 'track' ? [1] : [-1, 1]) {
           const off = side * (run.width * 0.5 + 1.2);
           const x = p.x[i] - p.tz[i] * off, z = p.z[i] + p.tx[i] * off;
           // No pole where this edge opens onto another run: the pistes merge there.

@@ -693,8 +693,14 @@ describe('lift queues and gates', () => {
     expect(biggestStep).toBeLessThan(1.2);
     // Swapping columns when the row ahead leaves is the only time anyone is off the centre of their lane.
     expect(worstOff).toBeLessThan(1.6);
-    // Every pass was read at a turnstile, and the timing gates opened for each row let through.
-    expect(scanned).toBe(joined);
+    // Every pass was read at a turnstile (bar anyone still walking up to one when the clock
+    // stopped), and the timing gates opened for each row let through.
+    let walkingUp = 0;
+    for (const lift of game.lifts) {
+      if (lift.type.surface) continue;
+      for (const id of lift.queue) if (last.has(id) && game.skiers.get(id).qT > lift.scanLine) walkingUp++;
+    }
+    expect(scanned).toBe(joined - walkingUp);
     expect(gated).toBeGreaterThan(20);
   });
 

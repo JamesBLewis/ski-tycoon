@@ -8,7 +8,7 @@ import { nearestOnNetwork, planRoad, ROAD_MAX_GRADE, ROAD_SNAP, ROAD_WIDTH } fro
 import { insideLot, type LotSpec } from '../sim/lots';
 import { lotFromRoad, resizeLot, snapStructure } from '../sim/snap';
 import { CAR_SEATS } from '../sim/traffic';
-import { newRunSample, planRun, runCost, RUN_DEFAULT_WIDTH, RUN_MAX_WIDTH, RUN_MIN_WIDTH, type RunPlan } from '../sim/runs';
+import { newRunSample, planRun, runCost, RUN_DEFAULT_WIDTH, RUN_KINDS, type RunKind, type RunPlan } from '../sim/runs';
 import type { Ring, World } from '../render/world';
 import type { CameraRig } from './camera';
 
@@ -41,6 +41,9 @@ export class Tools {
   canConfirm = false;
   confirmLabel = 'Build';
   runWidth = RUN_DEFAULT_WIDTH;
+  runKind: RunKind = 'piste';
+  /** The last width chosen for each kind of run. */
+  private kindWidth: Partial<Record<RunKind, number>> = {};
   sculptMode: SculptMode = 'level';
   /** Line new buildings up with roads and their neighbours. */
   snap = true;
@@ -83,6 +86,10 @@ export class Tools {
     if (kind === 'lift' && sub) this.liftType = sub;
     if (kind === 'building' && sub) this.buildingType = sub;
     if (kind === 'terrain' && sub) this.sculptMode = sub as SculptMode;
+    if (kind === 'run' && sub && sub in RUN_KINDS) {
+      this.runKind = sub as RunKind;
+      this.runWidth = this.kindWidth[this.runKind] ?? RUN_KINDS[this.runKind].defaultWidth;
+    }
     if (kind !== 'select') this.select(null);
     this.world.ground.setBuildZones(kind === 'lift' || kind === 'run');
     this.refresh();
@@ -381,7 +388,9 @@ export class Tools {
   }
 
   setRunWidth(w: number) {
-    this.runWidth = Math.max(RUN_MIN_WIDTH, Math.min(RUN_MAX_WIDTH, w));
+    const def = RUN_KINDS[this.runKind];
+    this.runWidth = Math.max(def.minWidth, Math.min(def.maxWidth, w));
+    this.kindWidth[this.runKind] = this.runWidth;
     this.refresh();
   }
 
@@ -394,7 +403,7 @@ export class Tools {
       else g.toast(res.reason, 'bad');
       if (res.ok) this.reset();
     } else if (this.kind === 'run') {
-      const res = g.addRun(this.runPts, this.runWidth);
+      const res = g.addRun(this.runPts, this.runWidth, { kind: this.runKind });
       if (res.ok) g.toast(`${res.item!.name} is open (${DIFF_NAMES[res.item!.difficulty]})`, 'good');
       else g.toast(res.reason, 'bad');
       if (res.ok) this.reset();
@@ -544,13 +553,13 @@ export class Tools {
           : toRun ? { text: `Joins ${toRun.name}`, ok: true }
             : { text: 'Bottom is a dead end', ok: false },
     );
-    const plan = planRun(pts, this.runWidth, g.terrain);
+    const plan = planRun(pts, this.runWidth, g.terrain, this.runKind);
     this.runPlan = plan;
-    this.cost = runCost(plan, this.runWidth) + (plan.valid ? g.runTreeCost(plan, this.runWidth) : 0);
-    this.status = `${DIFF_NAMES[plan.difficulty]} run · ${m(plan.length)} · drops ${m(Math.max(0, plan.drop))} · steepest ${Math.round(plan.maxSlope)}°`;
+    this.cost = runCost(plan, this.runWidth, this.runKind) + (plan.valid ? g.runTreeCost(plan, this.runWidth, this.runKind) : 0);
+    this.status = `${DIFF_NAMES[plan.difficulty]} ${this.runKind === 'piste' ? 'run' : RUN_KINDS[this.runKind].name.toLowerCase()} · ${m(plan.length)} · drops ${m(Math.max(0, plan.drop))} · steepest ${Math.round(plan.maxSlope)}°`;
     this.problem = plan.valid ? '' : plan.reason;
     // Only the tapped points count; the hover point is a look-ahead.
-    const real = this.runPts.length >= 2 ? planRun(this.runPts, this.runWidth, g.terrain) : null;
+    const real = this.runPts.length >= 2 ? planRun(this.runPts, this.runWidth, g.terrain, this.runKind) : null;
     this.canConfirm = !!real?.valid;
     if (real && !this.runHover) this.problem = real.valid ? '' : real.reason;
     this.confirmLabel = 'Finish run';
