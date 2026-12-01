@@ -1,4 +1,5 @@
 import { Rng, clamp } from '../core/rng';
+import { Avalanches } from './avalanche';
 import {
   CLOSE_HOUR, DIFF_NAMES, DIFFICULTIES, GAME_MIN_PER_SEC, M_PER_UNIT, MAX_GUESTS, NIGHT_SPEEDUP, OPEN_HOUR, VILLAGE, VILLAGE_RADIUS, type Difficulty, type Vec2,
 } from '../config';
@@ -104,9 +105,9 @@ export const RED_DAYS = 3;
 export const AFTERNOON = 12.5;
 
 /** Why a guest was hurt. `conditions` is the one the resort could have prevented by looking after the snow. */
-export type InjuryCause = 'collision' | 'conditions' | 'terrain' | 'weather' | 'park';
-export const INJURY_CAUSES: InjuryCause[] = ['conditions', 'collision', 'terrain', 'weather', 'park'];
-const noInjuries = (): Record<InjuryCause, number> => ({ collision: 0, conditions: 0, terrain: 0, weather: 0, park: 0 });
+export type InjuryCause = 'collision' | 'conditions' | 'terrain' | 'weather' | 'park' | 'lift' | 'avalanche';
+export const INJURY_CAUSES: InjuryCause[] = ['conditions', 'collision', 'terrain', 'weather', 'park', 'lift', 'avalanche'];
+const noInjuries = (): Record<InjuryCause, number> => ({ collision: 0, conditions: 0, terrain: 0, weather: 0, park: 0, lift: 0, avalanche: 0 });
 /** Injuries per hundred guests that people shrug off as part of skiing; above it, word gets round. */
 export const SAFE_RATE = 1;
 
@@ -228,6 +229,8 @@ export class Game {
   readonly skiers: SkierSystem;
   readonly weather: Weather;
   readonly patrol: Patrol;
+  /** Slides coming down right now (and their debris), and today's tally. */
+  readonly avalanches: Avalanches;
   staff: Staff = { groomers: 1, mechanics: 0, patrol: 1, operators: 3 };
   /** Everyone who has worked each role, in hiring order. The first `staff[role]` are on the books. */
   roster: Roster = { groomers: [], mechanics: [], patrol: [], operators: [] };
@@ -308,6 +311,7 @@ export class Game {
     this.skiers = new SkierSystem(this);
     this.weather = new Weather(seed);
     this.patrol = new Patrol(this);
+    this.avalanches = new Avalanches(this);
     this.groomers = new Groomers(this);
     this.crew = new Crew(this);
     this.tickets = new Tickets(this);
@@ -489,6 +493,7 @@ export class Game {
     }
     this.skiers.update(dt);
     this.patrol.update(dt);
+    this.avalanches.update(dt);
     this.wildlife.update(dt);
     if (this.skiers.count > this.peakGuests) this.peakGuests = this.skiers.count;
 
@@ -939,7 +944,8 @@ export class Game {
     this.injuries[cause]++;
     run.injuriesToday++;
     if (cause === 'conditions') this.ratingEma = Math.max(0, this.ratingEma - 0.2);
-    if (run.injuriesToday === 3) {
+    // (Somebody hurt falling off a lift, or buried, is not a comment on the state of the run.)
+    if (run.injuriesToday === 3 && cause !== 'lift' && cause !== 'avalanche') {
       const h = run.hazards();
       const why = h.moguls + h.ice > 0.5 ? 'It is skied out: send a snowcat, or close it.'
         : h.thin > 0.15 ? 'The cover is too thin: close it, or make snow.'
@@ -1309,10 +1315,11 @@ export class Game {
     this.thoughts.clear();
     this.skiers.turnedAway = [0, 0, 0, 0];
     for (const lift of this.lifts) {
-      lift.ridersToday = 0;
+      lift.ridersToday = lift.tumblesToday = 0;
       lift.costToday = 0;
     }
-    for (const r of this.runs) r.visitsToday = r.fallsToday = r.injuriesToday = 0;
+    for (const r of this.runs) r.visitsToday = r.fallsToday = r.injuriesToday = r.slidesToday = 0;
+    this.avalanches.newDay();
     this.patrol.newDay();
     for (const b of this.buildings) {
       b.visitsToday = 0;

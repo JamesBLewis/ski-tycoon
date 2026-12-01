@@ -6,6 +6,7 @@ import { LOT_COST_PER_BAY } from '../sim/lots';
 import { DIFF_NAMES, DIFFICULTIES, DIFFICULTY_ORDER, M_PER_UNIT, SKILL_NAMES, type Difficulty } from '../config';
 import { BASE_LEVELS, BUILDING_ORDER, BUILDING_TYPES } from '../sim/buildings';
 import { FINE_ABANDONED, FINE_NIGHT } from '../sim/patrol';
+import { FINE_BURIED } from '../sim/avalanche';
 import type { Game } from '../sim/game';
 import { AFTERNOON, CAMPAIGN_ORDER, CAMPAIGNS, GOALS, LOAN_RATE, LOAN_STEP, RED_DAYS, SAFE_RATE, type SeasonReport } from '../sim/game';
 import { LIFT_ORDER, LIFT_TYPES, LIFT_UPGRADE_ORDER, LIFT_UPGRADES } from '../sim/lifts';
@@ -493,7 +494,7 @@ export class UI {
           comfortBar.className = c > 60 ? '' : c > 35 ? 'mid' : 'low';
           comfortVal.textContent = String(c);
           const exposed = l.shelter < 0.5 && c < l.comfort() - 6;
-          comfortText.textContent = l.steep > 0 ? `Built ${Math.round(l.steep)}° steeper than a ${l.type.name} is meant for. Riders hang on and hope.`
+          comfortText.textContent = l.steep > 0 ? `Built ${Math.round(l.steep)}° steeper than a ${l.type.name} is meant for. ${l.tumblesToday ? `${l.tumblesToday} of today's ${l.ridersToday} riders fell off.` : 'Most riders will fall off.'} Rescuing the injured from under it can set off an avalanche.`
             : exposed ? 'Riders are out in the cold. Bubbles would shelter them.'
             : c > 75 ? 'A ride guests look forward to.'
               : c > 45 ? 'A decent ride up.'
@@ -973,7 +974,7 @@ export class UI {
         const sweep = pt.sweeping ? `Sweeping now: ${pt.sweptCount} of ${pt.sweepTotal} runs clear.`
           : pt.sweepTotal && g.hour >= g.closeHour ? `Tonight's sweep: ${pt.sweptCount} of ${pt.sweepTotal} runs skied${pt.sweptCount < pt.sweepTotal ? ', the rest unchecked' : ''}.`
             : 'After last chair they ski every run, busiest first, looking for anyone left behind.';
-        patrolNote.textContent = `${kit.length ? `${kit.filter((k) => k === 'sled').length} with a rescue sled, ${kit.filter((k) => k === 'dog').length} with a dog. ` : 'Nobody to sweep the runs or bring the injured down. '}Today: ${pt.rescuedToday} rescued, ${pt.abandonedToday} left without help (${$(FINE_ABANDONED)} fine each). ${sweep} ${pt.foundToday ? `${pt.foundToday} found on the sweep. ` : ''}${pt.missedToday ? `${pt.missedToday} missed. ` : ''}A guest left out overnight is a ${$(FINE_NIGHT)} fine.`;
+        patrolNote.textContent = `${kit.length ? `${kit.filter((k) => k === 'sled').length} with a rescue sled, ${kit.filter((k) => k === 'dog').length} with a dog. ` : 'Nobody to sweep the runs or bring the injured down. '}Today: ${pt.rescuedToday} rescued, ${pt.abandonedToday} left without help (${$(FINE_ABANDONED)} fine each). ${sweep} ${pt.foundToday ? `${pt.foundToday} found on the sweep. ` : ''}${pt.missedToday ? `${pt.missedToday} missed. ` : ''}A guest left out overnight is a ${$(FINE_NIGHT)} fine.${g.avalanches.today ? ` ${g.avalanches.today} avalanche${g.avalanches.today === 1 ? '' : 's'} today buried ${g.avalanches.buriedToday} (${$(FINE_BURIED)} fine each).` : ''}`;
         const guns = g.runs.filter((r) => r.snowmaking).length;
         const thin = g.runs.filter((r) => r.depth < THIN_COVER).length;
         snowNote.textContent = `Natural base ${Math.round(g.weather.base)} cm (lower runs hold less). ${thin ? `${thin} run${thin > 1 ? 's have' : ' has'} thin cover. ` : ''}${guns ? `Snow guns on ${guns} run${guns > 1 ? 's' : ''}${g.snowmakingOn ? ', running now.' : ', waiting for a cold night.'}` : 'No runs have snowmaking yet.'}`;
@@ -994,7 +995,7 @@ export class UI {
       const safetyNote = h('div.hint');
       this.panelLive.push(() => {
         const i = g.injuries, n = g.injuriesToday;
-        const parts = [i.conditions ? `${i.conditions} on neglected snow` : '', i.collision ? `${i.collision} in collisions` : '', i.terrain ? `${i.terrain} on runs too hard for them` : '', i.weather ? `${i.weather} in bad weather` : '', i.park ? `${i.park} in the park` : ''].filter(Boolean);
+        const parts = [i.conditions ? `${i.conditions} on neglected snow` : '', i.collision ? `${i.collision} in collisions` : '', i.terrain ? `${i.terrain} on runs too hard for them` : '', i.weather ? `${i.weather} in bad weather` : '', i.park ? `${i.park} in the park` : '', i.lift ? `${i.lift} falling off a lift too steep to ride` : '', i.avalanche ? `${i.avalanche} buried by an avalanche` : ''].filter(Boolean);
         const worst = [...g.runs].sort((a, b) => b.injuriesToday - a.injuriesToday)[0];
         const rate = g.injuryRate;
         safetyNote.textContent = `${n ? `${n} guest${n === 1 ? '' : 's'} hurt today: ${parts.join(', ')}.` : 'Nobody hurt today.'}${worst && worst.injuriesToday >= 2 ? ` ${worst.name} is the worst (${worst.injuriesToday}).` : ''} Lately ${rate.toFixed(1)} in every 100 guests have been hurt. ${rate > SAFE_RATE + 1.5 ? 'Word has got round: it is keeping people away. Groom the runs they fall on, or close them.' : rate > SAFE_RATE ? 'More than skiers shrug off. Runs that ski harder than their grade are what hurts people.' : 'About what skiers expect.'}`;
@@ -1092,7 +1093,7 @@ export class UI {
       case St.Sleep: return `${sk.napping ? 'Resting' : 'Asleep'} at ${g.buildingById(sk.hotelId)?.name ?? 'their hotel'}`;
       case St.Ticket: return 'Queueing for a lift ticket';
       case St.Stuck: return `Stuck on ${g.runById(sk.runId)?.name ?? 'the hill'} after closing, waiting for ski patrol`;
-      case St.Hurt: return `Hurt on ${g.runById(sk.runId)?.name ?? 'the snow'}, waiting for ski patrol`;
+      case St.Hurt: return sk.buried ? `Buried by an avalanche on ${g.runById(sk.runId)?.name ?? 'the hill'}, waiting to be dug out` : `Hurt on ${g.runById(sk.runId)?.name ?? 'the snow'}, waiting for ski patrol`;
       default: return sk.then === 'bed' ? `Heading back to ${g.buildingById(sk.hotelId)?.name ?? 'their room'}` : sk.then === 'leave' ? 'Leaving the resort' : sk.then === 'enter' ? `Walking to ${g.buildingById(sk.buildingId)?.name ?? 'a building'}` : `On the move${home}`;
     }
   }

@@ -8,7 +8,10 @@ import { Game, type SaveData } from './sim/game';
 import { UI } from './ui/ui';
 import { Sound, type Cue } from './audio/sound';
 import { St } from './sim/skiers';
+import { newRunSample } from './sim/runs';
 import { DIFFICULTIES, type Difficulty } from './config';
+
+const slideAt = newRunSample();
 
 const SAVE_KEY = 'ski-tycoon-save-v1';
 const sound = new Sound();
@@ -206,6 +209,13 @@ function listen(game: Game, rig: CameraRig) {
   for (const s of game.skiers.pool) if (s.alive && s.state === St.Ski) crowd += near(s.x, s.z, 130) > 0 ? 1 : 0;
   for (const c of game.groomers.cats) if (c.state !== 'parked') engines = Math.max(engines, near(c.x, c.z, 260));
   for (const v of game.traffic.vehicles) engines = Math.max(engines, near(v.x, v.z, 170) * 0.5);
+  // An avalanche is the loudest thing on the mountain.
+  for (const sl of game.avalanches.slides) {
+    const run = sl.done ? undefined : game.runById(sl.runId);
+    if (!run) continue;
+    run.at(sl.front, slideAt);
+    engines = Math.max(engines, near(slideAt.x, slideAt.z, 520) * 2.4);
+  }
   const sky = game.weather.storming(h) ? 1 : game.weather.rate(h) > 0 || game.weather.raining ? 0.5 : 0.12;
   return {
     wind: Math.min(1, sky + (rig.target.y / game.terrain.maxHeight) * 0.3 + (1 - close) * 0.25),

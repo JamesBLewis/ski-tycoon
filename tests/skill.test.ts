@@ -16,7 +16,7 @@ const demo = () => {
 };
 /** Play some days and add up who got hurt, and why. */
 const season = (game: Game, days: number) => {
-  const hurt: Record<InjuryCause, number> = { collision: 0, conditions: 0, terrain: 0, weather: 0, park: 0 };
+  const hurt: Record<InjuryCause, number> = { collision: 0, conditions: 0, terrain: 0, weather: 0, park: 0, lift: 0, avalanche: 0 };
   let guests = 0, falls = 0;
   for (let d = 1; d <= days; d++) {
     until(game, 19.4, d);

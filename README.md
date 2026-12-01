@@ -38,6 +38,8 @@ bank will lend.
 
 1. **Lifts**: pick a type, tap the base station, tap the top station, then **Build**. A magic carpet, rope tow or
    T-bar can go up a slope steeper than it is meant for: the game warns you, and leaves the choice to you and your guests.
+   Most of them will fall off it. Some are hurt, ski patrol has to fetch them, and digging about under a lift like that
+   can set off an avalanche that buries everyone below, each of whom needs fetching too.
 2. **Runs**: pick a piste, cat track or glade, tap the top of the run (beside a lift's top station), tap more points
    down the hill, then **Finish run**. A run is rated green, blue, black or double black from its steepest sustained pitch.
 3. Everything has to connect: a lift needs a run leading down from its top, and a run needs to end at a
@@ -118,6 +120,9 @@ bank will lend.
   beside them). They ski to casualties and tow them down, and at closing they sweep the mountain, busiest runs first,
   riding the lifts back up for the next one. Too few and somebody is left out overnight, or lies hurt until they give
   up: both are fines.
+- **Avalanches**: a rescue under a surface lift built too steep can release the slope. The slide runs down the piste
+  until the ground flattens, burying skiers and sweeping riders off the lift. Every guest buried is a fine, the debris
+  wrecks the snow, and each of them is another risky rescue.
 - **Lifts that behave**: restraint bars come down once a chair is away and go up for the top station, bubbles shut
   for the whole trip, gondola doors open only in the stations, and bubble chairs and cabins are run off the rope at
   night and fed back on one by one in the morning. A tower standing on a piste gets a yellow crash pad, a station
@@ -186,6 +191,7 @@ src/
     crew.ts          Operators and their snowmobiles
     groomers.ts      Snowcat fleet and route finding over the pistes
     patrol.ts        Ski patrol: posts, rescues, the evening sweep, fines
+    avalanche.ts     Falling off lifts that are too steep, and the avalanches that follow
     weather.ts       Seasons, forecast, snowfall, rain, temperature
     wildlife.ts      Wombats, kangaroos, emus and birds
     demo.ts          The demo resort

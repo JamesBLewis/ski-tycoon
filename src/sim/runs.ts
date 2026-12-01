@@ -370,6 +370,8 @@ export class Run {
   /** Guests who have fallen, and who have been hurt, on the run today. */
   fallsToday = 0;
   injuriesToday = 0;
+  /** Avalanches down this run today: each one leaves less snow up there for the next. */
+  slidesToday = 0;
   /** About to close for the night: guests stop relying on it to get home. */
   closingSoon = false;
   features: ParkFeature[] = [];
@@ -656,6 +658,23 @@ export class Run {
     // Skiers pack the new snow down as they go.
     if (this.dusting > 0) this.dusting = Math.max(0, this.dusting - drop * 0.05);
     if (s !== undefined && drop > 0) this.moguls.deposit(s, off, drop, soft);
+    if (!this.rough && this.condition < ROUGH_BELOW) {
+      this.rough = true;
+      return true;
+    }
+    return false;
+  }
+
+  /** An avalanche has left its debris between `from` and `to`. Returns true if the run just became rough. */
+  debris(from: number, to: number, drop: number): boolean {
+    const lost = Math.min(this.condition, drop);
+    this.condition -= lost;
+    // Lumps all the way down the slide path, wall to wall.
+    const n = Math.max(4, Math.round((to - from) / 6));
+    for (let i = 0; i < n; i++) {
+      const s = from + ((i + 0.5) / n) * (to - from);
+      this.moguls.deposit(s, (((i * 7) % 9) / 8 - 0.5) * this.width * 0.8, lost / n, 1.5);
+    }
     if (!this.rough && this.condition < ROUGH_BELOW) {
       this.rough = true;
       return true;
