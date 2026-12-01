@@ -493,7 +493,8 @@ export class UI {
           comfortBar.className = c > 60 ? '' : c > 35 ? 'mid' : 'low';
           comfortVal.textContent = String(c);
           const exposed = l.shelter < 0.5 && c < l.comfort() - 6;
-          comfortText.textContent = exposed ? 'Riders are out in the cold. Bubbles would shelter them.'
+          comfortText.textContent = l.steep > 0 ? `Built ${Math.round(l.steep)}° steeper than a ${l.type.name} is meant for. Riders hang on and hope.`
+            : exposed ? 'Riders are out in the cold. Bubbles would shelter them.'
             : c > 75 ? 'A ride guests look forward to.'
               : c > 45 ? 'A decent ride up.'
                 : l.type.family === 'surface' ? 'Hard work: guests put up with it for a short hop.' : 'A long, bare ride. Upgrades would help.';

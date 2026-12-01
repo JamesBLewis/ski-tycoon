@@ -52,7 +52,8 @@ export function addNursery(game: Game): boolean {
           const b = { x: a.x + Math.cos(dir) * len, z: a.z + Math.sin(dir) * len };
           const mid = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
           const plan = planLift(type, a, b, game.terrain);
-          if (!plan.valid || (best && plan.rise <= best.rise)) continue;
+          // (A nursery slope: gentle enough for the carpet, not merely possible.)
+          if (!plan.valid || plan.steep > 0 || (best && plan.rise <= best.rise)) continue;
           if (game.lifts.some((l) => Math.hypot(l.a.x - mid.x, l.a.z - mid.z) < 70)) continue;
           if (game.runs.some((run) => [a, b, mid].some((p) => run.nearest(p.x, p.z).dist < run.width * 0.5 + 34))) continue;
           if (game.buildings.some((o) => Math.hypot(o.x - mid.x, o.z - mid.z) < 60)) continue;

@@ -67,6 +67,13 @@ export const LIFT_TYPES: Record<string, LiftType> = {
   },
 };
 export const LIFT_ORDER = ['carpet', 'rope', 'tbar', 'double', 'quad', 'gondola'];
+/**
+ * A surface lift can be built up a slope this many degrees steeper than it is meant for. Nobody
+ * will stop you; whether the riders stay on is their business.
+ */
+export const BRAVE = 18;
+/** A surface lift tolerates a short pitch this much steeper than its average. */
+const PITCH_SLACK = 9;
 
 /** Things that can be bolted on to a lift after it is built. */
 export type LiftUpgrade = 'seats' | 'detachable' | 'bubble' | 'heated' | 'footrests' | 'loader' | 'tunnel' | 'cafe';
@@ -215,13 +222,17 @@ export interface LiftPlan {
   cost: number;
   /** Length of level rope inside each terminal, from the bullwheel to the mouth. 0 for surface lifts. */
   terminal: number;
+  /** Degrees steeper than this kind of lift is meant for (surface lifts only; 0 when it is within its limits). */
+  steep: number;
+  /** Something the builder should know about a plan that is nevertheless allowed. */
+  warning: string;
 }
 
 /** Work out towers and cable for a proposed lift line and check it can be built. */
 export function planLift(type: LiftType, a: Vec2, b: Vec2, terrain: Terrain, detachable = false): LiftPlan {
   const dx = b.x - a.x, dz = b.z - a.z;
   const dist = Math.hypot(dx, dz);
-  const plan: LiftPlan = { valid: false, reason: '', supports: [], dist, length: dist, rise: 0, grade: 0, cost: 0, terminal: 0 };
+  const plan: LiftPlan = { valid: false, reason: '', supports: [], dist, length: dist, rise: 0, grade: 0, cost: 0, terminal: 0, steep: 0, warning: '' };
   if (dist < 1) {
     plan.reason = 'Pick the top station';
     return plan;
@@ -318,11 +329,19 @@ export function planLift(type: LiftType, a: Vec2, b: Vec2, terrain: Terrain, det
   else if (dist < type.minLen) plan.reason = `Too short (min ${Math.round(type.minLen * 2)} m)`;
   else if (dist > type.maxLen) plan.reason = `Too long for a ${type.name} (max ${Math.round(type.maxLen * 2)} m)`;
   else if (plan.rise < type.minRise) plan.reason = 'The top station must be higher than the base';
-  else if (plan.grade > type.maxSlope) plan.reason = `Too steep for a ${type.name}`;
-  else if (type.surface && steepest > type.maxSlope + 9) plan.reason = `A ${type.name} needs a smooth, gentle slope`;
-  else if (terrain.slopeAt(a.x, a.z) > 30 || terrain.slopeAt(b.x, b.z) > 34) plan.reason = 'Stations need flatter ground';
+  else if (!type.surface && plan.grade > type.maxSlope) plan.reason = `Too steep for a ${type.name}`;
+  else if (type.surface && (plan.grade > type.maxSlope + BRAVE || steepest > type.maxSlope + PITCH_SLACK + BRAVE)) {
+    plan.reason = `Too steep even for the brave (${Math.round(Math.max(plan.grade, steepest))}°): nobody could hold on to a ${type.name} up that`;
+  } else if (terrain.slopeAt(a.x, a.z) > 30 || terrain.slopeAt(b.x, b.z) > 34) plan.reason = 'Stations need flatter ground';
   else if (deckRise > MAX_DECK_RISE) plan.reason = `The ground is too steep for a ${Math.round(plan.terminal * 2)} m terminal`;
   else plan.valid = true;
+  if (plan.valid && type.surface) {
+    // Past what it is meant for, the line can still be built. It is the guests' choice to ride it.
+    plan.steep = Math.max(0, plan.grade - type.maxSlope, steepest - type.maxSlope - PITCH_SLACK);
+    if (plan.steep > 0) {
+      plan.warning = `${Math.round(Math.max(plan.grade, steepest - PITCH_SLACK))}°: steeper than a ${type.name} is meant for (${type.maxSlope}°). Riders will have to hang on`;
+    }
+  }
   return plan;
 }
 
@@ -676,9 +695,16 @@ export class Lift {
     return this.type.family === 'cabin' || this.has('tunnel') ? 1 : this.has('bubble') ? 0.85 : 0;
   }
 
+  /** Degrees steeper than this kind of lift is meant for (0 for one within its limits). */
+  get steep(): number {
+    return this.plan.steep;
+  }
+
   /** Comfort of a ride right now, 0 to 100: the hardware, less whatever the weather throws at an open seat. */
   comfort(temp = -3, snowing = false, storm = false): number {
     let c = this.type.comfort;
+    // Clinging to a belt or a bar up a slope it was never meant for is nobody's idea of a rest.
+    c -= Math.min(30, this.steep * 2.5);
     if (this.has('footrests')) c += 12;
     if (this.has('bubble')) c += 14;
     if (this.has('detachable')) c += 8;
