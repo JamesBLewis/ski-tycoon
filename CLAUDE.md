@@ -60,7 +60,7 @@ All building and demolition goes through its methods (`addLift`, `addRun`, `addB
   before opening, the patrol sweep `SWEEP_AFTER` last chair (deadline `SWEEP_BY`), grooming after closing, `closeDay`
   three hours after the last lift shuts. A fine after `closeDay` lands in the next day's ledger.
 - Events (`game.on(name, fn)`): `structures` (something was built, removed or upgraded), `terrain`, `toast`, `goal`,
-  `dayEnd`, `seasonEnd` (with a `SeasonReport`), `bankrupt`, `gate`, `saveable`. The renderer and UI subscribe; the sim
+  `dayEnd`, `seasonEnd` (with a `SeasonReport`), `bankrupt`, `gate`, `avalanche`, `saveable`. The renderer and UI subscribe; the sim
   never calls them directly.
 - After any structural change call `game.changed()`. It re-syncs crew and ticket desks, rebuilds the graph, recomputes
   issues and the fair ticket price, and emits `structures`.
@@ -183,6 +183,18 @@ the least travel, skis it top to bottom and finds anyone within `FIND_WITHIN`. `
 `Groomers.dispatch` leaves a run alone until it is `swept` or `patrol.sweepOver`. Stuck guests do not count as
 `skiers.awake`, so they never hold up the night. A run is closed (`'shut'`) while `awaitingCat` or being groomed in
 opening hours.
+
+### Steep surface lifts and avalanches (`sim/avalanche.ts`)
+
+A surface lift with `lift.steep > 0` throws riders off: `skiers.updateLifts` rolls `tumbleRate(steep, ability)` per
+unit of line travelled, and `tumble` puts the rider on the nearest open run (`putOnRun`) and calls `fall` with
+`tumbleInjury(steep)` and cause `'lift'` (or strands them if no run is near). `Patrol` marks calls caused by `'lift'` or
+`'avalanche'` as `risky`; when a patroller reaches a risky casualty it rolls `avalancheChance(slope, fresh, run.slidesToday)`
+once and may call `game.avalanches.trigger(run, s)`. A `Slide` releases a little above that point and its `front`
+travels at `SLIDE_SPEED` until the pitch eases; `skiers.bury` turns everyone it reaches on that run (and riders on
+any surface lift in its path) into a buried casualty (`sk.buried`, `St.Hurt`, a risky call of their own). When it
+stops, the run takes `debris` and the resort is fined `FINE_BURIED` a head. Slides are not saved. None of this draws
+from `game.rng` unless a steep surface lift exists, so every other resort plays out as before.
 
 ### Opening up each morning
 

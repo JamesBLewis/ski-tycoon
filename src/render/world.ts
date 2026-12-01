@@ -15,6 +15,7 @@ import type { Game } from '../sim/game';
 import type { Lift, LiftPlan } from '../sim/lifts';
 import { ROCK_SHAPES } from '../world/rocks';
 import { MADE_SNOW_MAX, mogulSpots, newRunSample, type RunPlan } from '../sim/runs';
+import { DEBRIS_TIME } from '../sim/avalanche';
 import { MOGUL_MAX_H, mogulProfile } from '../sim/moguls';
 import { St } from '../sim/skiers';
 import type { Terrain } from '../world/terrain';
@@ -69,6 +70,14 @@ export interface Ring {
 }
 
 /** Everything drawn in 3D: the mountain, structures, guests, lighting and build previews. */
+const DEBRIS_LUMPS = 260;
+const CLOUD_PUFFS = 66;
+/** A steady pseudo-random number in 0..1 for a whole-number key (the same lump lands in the same place every frame). */
+const hash01 = (n: number) => {
+  const v = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+  return v - Math.floor(v);
+};
+
 export class World {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(32, 1, 4, 14000);
@@ -102,6 +111,11 @@ export class World {
   private terrainMesh!: THREE.Mesh;
   private liftViews = new Map<number, { lift: Lift; group: THREE.Group; carriers: THREE.InstancedMesh; hoods: THREE.InstancedMesh | null; bars: THREE.InstancedMesh | null; doors: THREE.InstancedMesh | null; doorHalf: number; version: number }>();
   private dogMesh!: THREE.InstancedMesh;
+  /** Avalanches: lumps of debris left down the slide path, and the powder cloud boiling at the front. */
+  private debrisMesh!: THREE.InstancedMesh;
+  private cloudMesh!: THREE.InstancedMesh;
+  private cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6, depthWrite: false });
+  private slideSample = newRunSample();
   private structures = new THREE.Group();
   private treeMeshes: THREE.InstancedMesh[] = [];
   private rockMeshes: THREE.InstancedMesh[] = [];
@@ -453,6 +467,14 @@ export class World {
     this.patrolMesh = mkPatrol(pg.patroller);
     this.sledMesh = mkPatrol(pg.sled);
     this.dogMesh = mkPatrol(dogGeometry());
+    this.debrisMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), this.snowMat, DEBRIS_LUMPS);
+    this.cloudMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), this.cloudMat, CLOUD_PUFFS);
+    for (const m of [this.debrisMesh, this.cloudMesh]) {
+      m.frustumCulled = false;
+      m.count = 0;
+      this.scene.add(m);
+    }
+    this.debrisMesh.castShadow = true;
     // Traffic on the roads and the crew's snowmobiles.
     const fleet = (geo: THREE.BufferGeometry, n: number, tinted: boolean) => {
       const m = new THREE.InstancedMesh(geo, tinted ? new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }) : this.structMat, n);
@@ -890,7 +912,8 @@ export class World {
       // On foot guests carry their gear and bob along; otherwise they are on their skis or board.
       const walking = (sk.state === St.Walk && sk.onFoot) || sk.state === St.Ticket;
       const step = walking ? sk.stride * 1.45 : 0;
-      d.position.set(sk.x, sk.y + (fallen ? 0.5 : walking ? Math.abs(Math.sin(step)) * 0.26 : 0), sk.z);
+      // (Somebody under an avalanche shows as an arm and a ski tip, if that.)
+      d.position.set(sk.x, sk.y + (sk.buried ? -0.2 : fallen ? 0.5 : walking ? Math.abs(Math.sin(step)) * 0.26 : 0), sk.z);
       if (walking) d.rotation.set(0, sk.heading, Math.sin(step) * 0.07, 'YXZ');
       else if (sk.boarder) d.rotation.set(sk.state === St.Ski ? sk.lean : 0, sk.heading - Math.PI / 2 + (sk.state === St.Ski ? 0 : Math.PI / 2), fallen ? 1.35 : 0, 'YXZ');
       else d.rotation.set(fallen ? -1.35 : 0, sk.heading, sk.lean, 'YXZ');
@@ -1121,6 +1144,54 @@ export class World {
     this.sledMesh.count = sleds;
     this.dogMesh.count = dogs;
     for (const mesh of [this.patrolMesh, this.sledMesh, this.dogMesh]) mesh.instanceMatrix.needsUpdate = true;
+
+    // Avalanches: a boiling front coming down the run, and the lumps it leaves behind.
+    let lumps = 0, puffs = 0;
+    const smp = this.slideSample;
+    for (const sl of game.avalanches.slides) {
+      const run = game.runById(sl.runId);
+      if (!run) continue;
+      const span = Math.max(1, sl.to - sl.from);
+      // The debris melts back into the piste once the slide has stopped.
+      const left = sl.done ? Math.max(0, 1 - sl.settled / DEBRIS_TIME) : 1;
+      const n = Math.min(90, Math.round(span / 1.6));
+      for (let i = 0; i < n && lumps < DEBRIS_LUMPS; i++) {
+        const s = sl.from + ((i + 0.5) / n) * span;
+        if (s > sl.front) break;
+        const a = hash01(i * 3 + sl.id * 17), b = hash01(i * 7 + sl.id * 31 + 5);
+        run.at(s, smp);
+        const off = (a * 2 - 1) * sl.half * 0.92;
+        const x = smp.x - smp.tz * off, z = smp.z + smp.tx * off;
+        const size = (0.7 + b * 1.5) * (0.35 + 0.65 * left);
+        d.position.set(x, game.terrain.heightAt(x, z) + size * 0.25, z);
+        d.rotation.set(a * 6, b * 6, a * b * 6);
+        d.scale.set(size * 1.3, size * 0.8, size * 1.1);
+        d.updateMatrix();
+        this.debrisMesh.setMatrixAt(lumps++, d.matrix);
+      }
+      // The cloud rides the front, and hangs for a few seconds after it stops.
+      const cloud = sl.done ? Math.max(0, 1 - sl.settled / 4) : Math.min(1, sl.age * 1.5);
+      if (cloud <= 0) continue;
+      for (let j = 0; j < 22 && puffs < CLOUD_PUFFS; j++) {
+        const a = hash01(j * 13 + sl.id * 7), b = hash01(j * 29 + sl.id * 3 + 1);
+        const back = b * b * 26;
+        const s = Math.max(sl.from, sl.front - back);
+        run.at(s, smp);
+        const off = (a * 2 - 1) * sl.half;
+        const x = smp.x - smp.tz * off, z = smp.z + smp.tx * off;
+        const billow = Math.sin(now * (2.2 + a * 2) + j) * 0.5 + 0.5;
+        const size = (3.2 + b * 3.2 + billow * 1.4) * cloud * (1 - back / 60);
+        d.position.set(x, game.terrain.heightAt(x, z) + 1.2 + size * 0.55 + billow * 0.9, z);
+        d.rotation.set(now * 0.7 + j, now * 0.5 + a * 6, 0);
+        d.scale.set(size, size * 0.8, size);
+        d.updateMatrix();
+        this.cloudMesh.setMatrixAt(puffs++, d.matrix);
+      }
+    }
+    this.debrisMesh.count = lumps;
+    this.cloudMesh.count = puffs;
+    if (lumps) this.debrisMesh.instanceMatrix.needsUpdate = true;
+    if (puffs) this.cloudMesh.instanceMatrix.needsUpdate = true;
 
     // Snow guns throw a plume while they are making snow.
     if (this.plumes) this.plumes.visible = game.snowmakingOn && game.runs.some((r) => r.snowmaking && r.madeSnow < MADE_SNOW_MAX);

@@ -1,8 +1,9 @@
-import { GATE_OPEN, LOAD_AT, SCAN_OPEN, UNLOAD_AT } from './lifts';
+import { GATE_OPEN, LOAD_AT, SCAN_OPEN, UNLOAD_AT, type Carrier, type Lift } from './lifts';
 import { HIRE_SHARE, LESSON_GAIN, LESSON_SHARE, SERVICE_REACH, TOILET_FAIR, type Building } from './buildings';
 import { clamp, TAU } from '../core/rng';
 import { lotToWorld } from './lots';
 import { MAX_GUESTS, VILLAGE, type Vec2 } from '../config';
+import { tumbleInjury, tumbleRate } from './avalanche';
 import type { Game, InjuryCause } from './game';
 import { PREF, type GEdge, type GNode, type NodeKind } from './graph';
 import { guestName } from './names';
@@ -73,6 +74,8 @@ export class Skier {
   fellOnRun = false;
   /** Runs that turned out to be more than they could handle today: once bitten, twice shy. */
   wary = new Set<number>();
+  /** Under an avalanche, waiting to be dug out. */
+  buried = false;
   boarder = false;
   jacket = 0;
   hat = 0;
@@ -168,6 +171,8 @@ export class Skier {
 }
 
 const tmpSample = newRunSample();
+/** Scratch sample for placing somebody on a run (never held across a call that samples a run itself). */
+const tmp = newRunSample();
 const tmpV: Vec2 = { x: 0, z: 0 };
 const tmpP = { x: 0, y: 0, z: 0 };
 
@@ -1114,7 +1119,8 @@ export class SkierSystem {
     if (this.game.rng.chance(injuryChance)) {
       sk.state = St.Hurt;
       const h = run.hazards();
-      this.think(sk, cause === 'collision' ? `I was hurt in a collision on ${run.name}`
+      this.think(sk, cause === 'lift' ? `I came off the lift on to ${run.name} and I'm hurt`
+        : cause === 'collision' ? `I was hurt in a collision on ${run.name}`
         : cause === 'conditions' ? (h.thin > h.moguls && h.thin > h.ice ? `I hit a rock on ${run.name} and hurt myself` : h.moguls >= h.ice ? `The moguls on ${run.name} threw me and I'm hurt` : `${run.name} is sheet ice. I've hurt myself`)
           : cause === 'terrain' ? `${run.name} was beyond me, and now I'm hurt`
             : `I've hurt myself on ${run.name}`, -1);
@@ -1168,10 +1174,95 @@ export class SkierSystem {
     this.think(sk, 'Ski patrol swept me up at closing. Thank goodness for them', 1);
   }
 
+  /**
+   * Off a surface lift that is too steep to ride: on to the run beside it if there is one (where
+   * they may well be hurt), otherwise a long slide back to wherever the hill lets them stop.
+   */
+  private tumble(sk: Skier, lift: Lift, c: Carrier) {
+    const game = this.game;
+    const ri = c.riders.indexOf(sk.id);
+    if (ri >= 0) c.riders.splice(ri, 1);
+    sk.liftId = -1;
+    sk.hidden = false;
+    sk.stuck = 0;
+    lift.tumblesToday++;
+    this.joy(sk, -8);
+    this.think(sk, `I fell off ${lift.name}. It is far too steep to ride`, -1);
+    let run: Run | undefined, bs = 0, bd = Infinity;
+    for (const r of game.runs) {
+      if (r.out || !game.graph.nodesOfRun(r.id)) continue;
+      const near = r.nearest(sk.x, sk.z);
+      if (near.dist < r.width * 0.5 + 20 && near.dist < bd) {
+        bd = near.dist;
+        bs = near.s;
+        run = r;
+      }
+    }
+    if (!run) {
+      sk.state = St.Walk;
+      this.strand(sk, null);
+      return;
+    }
+    run.at(bs, tmp);
+    const half = run.width * 0.5;
+    this.putOnRun(sk, run, bs, clamp((sk.x - tmp.x) * -tmp.tz + (sk.z - tmp.z) * tmp.tx, -half, half));
+    this.fall(sk, run, tumbleInjury(lift.steep), 'lift');
+  }
+
+  /** Stand (or lie) a guest on a run part-way down it, heading for the next junction below. */
+  private putOnRun(sk: Skier, run: Run, s: number, off: number) {
+    if (sk.runId !== run.id) {
+      this.finishRun(sk);
+      sk.runId = run.id;
+      sk.skiedOnRun = 0;
+      sk.fellOnRun = false;
+      run.skiers++;
+      sk.phase = 0;
+    }
+    sk.s = s;
+    sk.off = off;
+    sk.v = 0;
+    sk.air = -1;
+    sk.lean = 0;
+    const next = this.game.graph.runNodeAt(run.id, s + 2);
+    sk.targetS = next && next.s > s ? next.s : run.length;
+    run.at(s, tmp);
+    sk.x = tmp.x - tmp.tz * off;
+    sk.z = tmp.z + tmp.tx * off;
+    sk.y = this.game.terrain.heightAt(sk.x, sk.z);
+    sk.heading = Math.atan2(tmp.tx, tmp.tz);
+  }
+
+  /** An avalanche has gone over them, `s` down `run`. They stay there until ski patrol digs them out. */
+  bury(sk: Skier, run: Run, s: number, off: number) {
+    const game = this.game;
+    const wasHurt = sk.state === St.Hurt;
+    if (sk.state === St.Ride) {
+      const lift = game.liftById(sk.liftId);
+      if (lift) for (const c of lift.carriers) {
+        const ri = c.riders.indexOf(sk.id);
+        if (ri >= 0) c.riders.splice(ri, 1);
+      }
+      sk.liftId = -1;
+      sk.hidden = false;
+    }
+    this.putOnRun(sk, run, s, off);
+    sk.buried = true;
+    sk.state = St.Hurt;
+    this.joy(sk, -18);
+    this.think(sk, `An avalanche on ${run.name} buried me`, -1);
+    // Somebody already lying hurt has a patroller coming; everyone else needs one now.
+    if (!wasHurt) {
+      game.injured(run, 'avalanche');
+      game.patrol.report(sk, run.id, 'avalanche');
+    } else game.patrol.endanger(sk);
+  }
+
   /** Nobody came: the casualty gets up and heads home, and tells everyone about it. */
   limpAway(sk: Skier, run: Run | null) {
     this.joy(sk, -28);
-    this.think(sk, run ? `I was hurt on ${run.name} and nobody came to help` : 'I was hurt and nobody came to help', -1);
+    this.think(sk, sk.buried ? `I was buried on ${run?.name ?? 'the hill'} and had to dig myself out` : run ? `I was hurt on ${run.name} and nobody came to help` : 'I was hurt and nobody came to help', -1);
+    sk.buried = false;
     this.game.ratingEma = Math.max(0, this.game.ratingEma - 1.2);
     sk.mode = 'home';
     sk.state = St.Ski;
@@ -1819,6 +1910,13 @@ export class SkierSystem {
             sk.y = type.surface ? game.terrain.heightAt(sk.x, sk.z) + (type.key === 'carpet' ? 0.3 : 0) : tmpP.y - type.hang - 0.8;
             sk.heading = Math.atan2(lift.dirX, lift.dirZ);
             sk.lean = 0;
+          }
+          // Built steeper than it is meant for: hanging on is the riders' problem, and they mostly fail.
+          if (lift.steep > 0 && type.surface && c.u > LOAD_AT + 4 && c.u < unloadAt - 2 && c.u > prev) {
+            for (let k = c.riders.length - 1; k >= 0; k--) {
+              const sk = this.pool[c.riders[k]];
+              if (game.rng.next() < (c.u - prev) * tumbleRate(lift.steep, sk.ability)) this.tumble(sk, lift, c);
+            }
           }
         }
       }

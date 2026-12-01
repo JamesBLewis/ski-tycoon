@@ -1,3 +1,4 @@
+import { avalancheChance } from './avalanche';
 import { VILLAGE, type Vec2 } from '../config';
 import type { Game } from './game';
 import type { GNode } from './graph';
@@ -52,6 +53,8 @@ interface Call {
   waited: number;
   /** The patroller on their way, or -1 while everybody is busy. */
   patId: number;
+  /** Lying on a slope that could go: under a lift too steep to ride, or in avalanche debris. */
+  risky: boolean;
 }
 
 /** How long an injured guest lies there with nobody even on the way before they give up. */
@@ -62,6 +65,8 @@ export const FINE_NIGHT = 1500;
 const GLIDE = 11;
 /** Skinning straight up the hill, when no lift will take them: slow, but a stopped lift does not strand the patrol. */
 const CLIMB = 4.5;
+/** Extra seconds to dig a buried guest out, or to dig yourself out. */
+const DIG_TIME = 4;
 /** A sweep may start this far below the top of a run. */
 const SWEEP_FROM = 40;
 const SKI = 27;
@@ -151,8 +156,14 @@ export class Patrol {
   get sweepTotal(): number { return this.sweepable().length; }
 
   /** A guest has been injured on a run. (`_cause` is for the books; the rescue is the same.) */
-  report(sk: Skier, runId: number, _cause?: string) {
-    this.calls.push({ skierId: sk.id, runId, at: sk.s, waited: 0, patId: -1 });
+  report(sk: Skier, runId: number, cause?: string) {
+    this.calls.push({ skierId: sk.id, runId, at: sk.s, waited: 0, patId: -1, risky: cause === 'lift' || cause === 'avalanche' });
+  }
+
+  /** A casualty already waiting has been buried where they lie: the rescue is now a risky one. */
+  endanger(sk: Skier) {
+    const call = this.calls.find((c) => c.skierId === sk.id);
+    if (call) call.risky = true;
   }
 
   // ---------------------------------------------------------------- the evening sweep
@@ -244,7 +255,7 @@ export class Patrol {
       if (c.patId < 0 && c.waited > GIVE_UP_AFTER) {
         this.abandonedToday++;
         this.finesToday += FINE_ABANDONED;
-        game.fine(FINE_ABANDONED, `${sk.name} lay hurt on ${run.name} and nobody came. ${game.staff.patrol ? 'Ski patrol is stretched: hire another patroller.' : 'Hire ski patrol.'}`);
+        game.fine(FINE_ABANDONED, `${sk.name} ${sk.buried ? 'was left buried' : 'lay hurt'} on ${run.name} and nobody came. ${game.staff.patrol ? 'Ski patrol is stretched: hire another patroller.' : 'Hire ski patrol.'}`);
         skiers.limpAway(sk, run);
         this.calls.splice(i, 1);
       }
@@ -604,6 +615,19 @@ export class Patrol {
       // With the casualty: strap them in, then down to the bottom of the run.
       p.state = 'attend';
       p.timer = LOAD_TIME[p.kit];
+      const sk = game.skiers.get(job.skierId);
+      const call = this.calls.find((c) => c.skierId === job.skierId);
+      const run = game.runById(job.runId);
+      // Digging somebody out of debris takes longer than strapping them to a sled.
+      if (sk.buried) p.timer += DIG_TIME;
+      if (call?.risky && run && !game.avalanches.running(run.id)) {
+        // Working on a loaded slope: every so often the whole thing lets go.
+        call.risky = false;
+        if (game.rng.chance(avalancheChance(game.terrain.slopeAt(sk.x, sk.z), game.weather.fresh, run.slidesToday))) {
+          game.avalanches.trigger(run, sk.s);
+          p.timer += DIG_TIME;
+        }
+      }
     }
   }
 
