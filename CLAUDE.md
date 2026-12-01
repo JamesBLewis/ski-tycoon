@@ -193,7 +193,10 @@ use it rather than `open` for anything guests interact with.
 
 ### Lifts
 
-`planLift` places supports, each with a `role`. An aerial lift has a terminal at each end: a `station` support at the
+`planLift` validates a line. A chairlift or gondola is refused above its `maxSlope`; a surface lift is allowed up to
+`BRAVE` degrees past it, with `plan.steep` (degrees over, also `lift.steep`) and a `plan.warning` the lift tool shows as
+a chip. Code that searches for a sensible surface-lift line (`addNursery`) must ask for `steep === 0`, not just `valid`.
+It places supports, each with a `role`. An aerial lift has a terminal at each end: a `station` support at the
 bullwheel and a `mouth` support `plan.terminal` further along, both at `stationHeight` above a level deck, so the rope
 runs level through the terminal and only climbs (to the first `tower`) from its mouth. A detachable terminal is long, so
 the plan depends on that upgrade and `rebuild` is called when any upgrade is fitted. On sloping ground the deck is raised

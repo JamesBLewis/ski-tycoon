@@ -3,7 +3,7 @@ import { DIFFICULTIES } from '../src/config';
 import { BASE_LEVELS } from '../src/sim/buildings';
 import { buildDemo, DEMO_SEED } from '../src/sim/demo';
 import { Game, SWEEP_AFTER, SWEEP_BY } from '../src/sim/game';
-import { LOAD_AT, UNLOAD_AT, type Carrier } from '../src/sim/lifts';
+import { BRAVE, LIFT_TYPES, LOAD_AT, planLift, UNLOAD_AT, type Carrier } from '../src/sim/lifts';
 import { FINE_ABANDONED, FINE_NIGHT, GIVE_UP_AFTER } from '../src/sim/patrol';
 import { St } from '../src/sim/skiers';
 import { GUESTS_PER_BUS, PARKING_MAX } from '../src/sim/traffic';
@@ -365,4 +365,61 @@ describe('runs that meet lifts', () => {
     expect(samples).toBeGreaterThan(20);
     expect(closest).toBeGreaterThan(-0.6);
   }, 60000);
+});
+
+describe('surface lifts on steep ground', () => {
+  /** Every carpet or T-bar line on a coarse grid over the mountain, as planned. */
+  const lines = (game: Game, key: string) => {
+    const type = LIFT_TYPES[key], out: { a: { x: number; z: number }; b: { x: number; z: number }; plan: ReturnType<typeof planLift> }[] = [];
+    const len = Math.min(type.maxLen, Math.max(type.minLen, 70));
+    for (let x = -420; x <= 420; x += 40) {
+      for (let z = -420; z <= 300; z += 40) {
+        for (let dir = 0; dir < Math.PI * 2; dir += Math.PI / 4) {
+          const a = { x, z }, b = { x: x + Math.cos(dir) * len, z: z + Math.sin(dir) * len };
+          out.push({ a, b, plan: planLift(type, a, b, game.terrain) });
+        }
+      }
+    }
+    return out;
+  };
+
+  it('can be built steeper than they are meant for, with a warning instead of a refusal', () => {
+    const game = new Game(DEMO_SEED);
+    game.money = 1e6;
+    for (const key of ['carpet', 'tbar']) {
+      const type = LIFT_TYPES[key], all = lines(game, key);
+      // Within its limits: no warning, as before.
+      const gentle = all.find((l) => l.plan.valid && l.plan.steep === 0)!;
+      expect(gentle).toBeDefined();
+      expect(gentle.plan.warning).toBe('');
+      expect(gentle.plan.grade).toBeLessThanOrEqual(type.maxSlope);
+      // Past them: still allowed. It is the guests' choice.
+      const steep = all.filter((l) => l.plan.valid && l.plan.steep > 3).sort((p, q) => q.plan.steep - p.plan.steep)[0];
+      expect(steep).toBeDefined();
+      expect(steep.plan.warning).toMatch(/steeper than a/);
+      expect(steep.plan.steep).toBeLessThanOrEqual(BRAVE + 1e-9);
+      const res = game.addLift(key, steep.a, steep.b);
+      expect(res.ok).toBe(true);
+      const lift = res.item!;
+      expect(lift.steep).toBeCloseTo(steep.plan.steep);
+      // Nobody enjoys it, and it is still that steep after a save.
+      expect(lift.comfort()).toBeLessThan(type.comfort);
+      expect(roundTrip(game).liftById(lift.id)!.steep).toBeCloseTo(lift.steep, 0);
+      // There is a limit, though.
+      const silly = all.find((l) => /even for the brave/.test(l.plan.reason));
+      expect(silly).toBeDefined();
+      expect(silly!.plan.valid).toBe(false);
+      expect(game.addLift(key, silly!.a, silly!.b).ok).toBe(false);
+    }
+  });
+
+  it('does not change what a chairlift will climb, or where the demo puts its nursery carpet', () => {
+    const game = new Game(DEMO_SEED);
+    const chairs = lines(game, 'double');
+    expect(chairs.every((l) => l.plan.steep === 0 && l.plan.warning === '')).toBe(true);
+    expect(chairs.every((l) => !l.plan.valid || l.plan.grade <= LIFT_TYPES.double.maxSlope)).toBe(true);
+    const built = demo();
+    expect(built.lifts.every((l) => l.steep === 0)).toBe(true);
+    expect(built.lifts.some((l) => l.type.key === 'carpet')).toBe(true);
+  });
 });

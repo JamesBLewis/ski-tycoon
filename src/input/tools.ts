@@ -520,6 +520,8 @@ export class Tools {
     this.cost = plan.cost + trees;
     this.status = `${type.name} · ${m(plan.length)} long · rises ${m(Math.max(0, plan.rise))} · ${Math.max(0, plan.supports.length - 2)} towers`;
     this.problem = plan.valid ? '' : plan.reason;
+    // Allowed, but they ought to know what they are building.
+    if (plan.valid && plan.warning) this.chips.push({ text: plan.warning, ok: false });
     this.canConfirm = plan.valid && this.liftPinned;
     if (plan.valid && !this.liftPinned) this.status += ' · tap to place the top';
     w.showLiftPreview(plan, a);

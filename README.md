@@ -36,7 +36,8 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
 Pick **Easy**, **Normal** or **Hard** on the title card: it sets the money a new resort starts with and how much the
 bank will lend.
 
-1. **Lifts**: pick a type, tap the base station, tap the top station, then **Build**.
+1. **Lifts**: pick a type, tap the base station, tap the top station, then **Build**. A magic carpet, rope tow or
+   T-bar can go up a slope steeper than it is meant for: the game warns you, and leaves the choice to you and your guests.
 2. **Runs**: pick a piste, cat track or glade, tap the top of the run (beside a lift's top station), tap more points
    down the hill, then **Finish run**. A run is rated green, blue, black or double black from its steepest sustained pitch.
 3. Everything has to connect: a lift needs a run leading down from its top, and a run needs to end at a
