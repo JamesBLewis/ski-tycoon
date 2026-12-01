@@ -25,7 +25,15 @@ export const OPEN_HOUR = 8;
 export const CLOSE_HOUR = 17;
 export const NIGHT_SPEEDUP = 14;
 
-export const START_MONEY = 80000;
+export const START_MONEY = 45000;
+/** How much the resort starts with and how far the bank will back it. That is the whole of the difficulty. */
+export type Difficulty = 'easy' | 'normal' | 'hard';
+export const DIFFICULTIES: Record<Difficulty, { name: string; blurb: string; money: number; credit: number }> = {
+  easy: { name: 'Easy', blurb: '$75,000 in the bank and a patient lender', money: 75000, credit: 40000 },
+  normal: { name: 'Normal', blurb: '$45,000 and an ordinary overdraft', money: START_MONEY, credit: 30000 },
+  hard: { name: 'Hard', blurb: '$28,000 and a bank that wants it back', money: 28000, credit: 18000 },
+};
+export const DIFFICULTY_ORDER: Difficulty[] = ['easy', 'normal', 'hard'];
 export const MAX_GUESTS = 600;
 
 export function slopeClass(deg: number): number {

@@ -251,6 +251,25 @@ export class GroundTexture {
       trace(run);
       ctx.stroke();
     }
+    // Where a piste runs past a lift terminal, the snow is packed wide round it: room to ski round
+    // the rope fence rather than through the station.
+    for (const lift of this.game.lifts) {
+      for (const top of [false, true]) {
+        if (!(top ? lift.fencedTop : lift.fencedBase)) continue;
+        const o = top ? lift.b : lift.a, sgn = top ? -1 : 1;
+        const reach = Math.max(8, lift.plan.terminal);
+        const ax = o.x + lift.dirX * sgn * -4, az = o.z + lift.dirZ * sgn * -4;
+        const bx = o.x + lift.dirX * sgn * (reach + 3), bz = o.z + lift.dirZ * sgn * (reach + 3);
+        for (const [extra, style] of [[9, 'rgba(126,150,190,0.07)'], [5, 'rgba(126,150,190,0.09)'], [0, 'rgb(243,246,252)']] as const) {
+          ctx.strokeStyle = style;
+          ctx.lineWidth = (lift.gauge + 26 + extra) * k;
+          ctx.beginPath();
+          ctx.moveTo(this.px(ax), this.px(az));
+          ctx.lineTo(this.px(bx), this.px(bz));
+          ctx.stroke();
+        }
+      }
+    }
     // A glade is not cut: only skiers' tracks show it, a faint wash that deepens as it gets skied
     // out and fades towards the trees. While building, a dashed grade-coloured edge marks it.
     for (const run of glades) {

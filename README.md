@@ -33,6 +33,9 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
 
 ## How to play
 
+Pick **Easy**, **Normal** or **Hard** on the title card: it sets the money a new resort starts with and how much the
+bank will lend.
+
 1. **Lifts**: pick a type, tap the base station, tap the top station, then **Build**.
 2. **Runs**: pick a piste, cat track or glade, tap the top of the run (beside a lift's top station), tap more points
    down the hill, then **Finish run**. A run is rated green, blue, black or double black from its steepest sustained pitch.
@@ -41,10 +44,15 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
 4. Guests only ride a lift if they can get home on runs they can handle. Use the **Slopes** overlay to find terrain for each grade.
 5. **Staff** (Mountain panel): every lift, ticket window, lodge and hut needs an operator. They ride out by snowmobile
    before first chair, and nothing opens until its operator arrives. Groomers drive the snowcats at night, mechanics fix
-   breakdowns, patrol rescues the injured.
-6. **Getting here** (Mountain panel): guests come by shuttle bus or by car. **Build → Car Park**: tap beside a road, then
-   tap the far corner; the bays, aisles, way in and way out lay themselves out to fit, and **Resize** repaints them.
-   Draw new roads with **Build → Road**. Everyone buys a ticket at a ticket window first, so put a kiosk wherever guests arrive.
+   breakdowns. Ski patrol waits at the top of the lifts, brings the injured down, and sweeps every run after last
+   chair. One or two guests a day are still out there at closing time: miss one and it is a fine, so hire a patroller
+   for every three runs or so.
+6. **Getting here** (Mountain panel): a new resort has two shuttle buses of 40 seats. Contract up to five, and after
+   that the only way to grow is a car park, which also earns a parking fee you set. **Build → Car Park**: tap beside a
+   road, then tap the far corner; the bays, aisles, way in and way out lay themselves out to fit, and **Resize**
+   repaints them. Draw new roads with **Build → Road**. Everyone buys a ticket first. The **Base Lodge** in the village
+   sells them (and food, and has the toilets): tap it to **extend** it when the morning queue gets long, and put a
+   kiosk wherever else guests arrive.
    Buildings snap to roads (facing them) and square up to their neighbours; turn **Snap** off to place them freely.
 7. Tap a lift for its hours, comfort score and **upgrades**. Tap a run for its snow, grooming and upgrades
    (snowmaking, floodlights, winch anchor, terrain park).
@@ -102,8 +110,17 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
   so does every clean run near the edge of it, so guests who stay a few nights move up a level. Injuries go on the
   resort's safety record by cause; a poor record, above all one caused by neglected snow, costs reputation and
   keeps people away. A run can be roped off until the snowcats have been.
-- **Grooming**: snowcats leave the shed after closing, drive up the pistes and groom each booked run lane by lane.
-  Too many runs for the fleet and some are not finished by morning.
+- **Grooming**: snowcats leave the shed after closing, drive up the pistes and groom each booked run lane by lane,
+  once ski patrol has swept it. A run with a cat on it is closed. Too many runs for the fleet and some are not
+  finished by morning.
+- **Ski patrol**: patrollers with a rescue toboggan or an avalanche dog (which runs ahead of them and rides the chair
+  beside them). They ski to casualties and tow them down, and at closing they sweep the mountain, busiest runs first,
+  riding the lifts back up for the next one. Too few and somebody is left out overnight, or lies hurt until they give
+  up: both are fines.
+- **Lifts that behave**: restraint bars come down once a chair is away and go up for the top station, bubbles shut
+  for the whole trip, gondola doors open only in the stations, and bubble chairs and cabins are run off the rope at
+  night and fed back on one by one in the morning. A tower standing on a piste gets a yellow crash pad, a station
+  gets a rope fence and a packed apron, and skiers go round both.
 - **Seasons**: each winter opens mild in June on thin cover, turns cold and snowy through July and August, and thaws
   through September. Crowds follow the calendar (the opening weekend, the July school holidays, a long tail into
   spring). Some winters are bumper years and some are lean ones where the lower runs struggle; the outlook is known
@@ -130,10 +147,11 @@ Every push to `main` is tested, built and published to GitHub Pages by `.github/
 - **Ski hire and ski school**: a share of guests arrive without gear, most of them beginners, and call at the hire
   shop on the way from the ticket window. Beginners book a lesson, and most come out a grade better and head for
   runs they could not ski that morning. Overcharge and they go without.
-- **Buildings**: lodge, café, cocoa hut, toilets (free, or not: your call), lookout, ski hire, ski school, chalet, hotel,
-  ticket kiosk, staff base; all of them snap to roads and to each other.
-- **Economy**: construction, lift running costs, wages, power, upkeep, the bus contract; lift tickets (full day,
-  afternoon and hotel passes), food, rooms, hire, lessons and toilet takings; a bank that lends against the resort
+- **Buildings**: the base lodge every resort starts with (tickets, canteen and toilets, extendable twice), lodge, café,
+  cocoa hut, toilets (free, or not: your call), lookout, ski hire, ski school, chalet, hotel, ticket kiosk, staff base;
+  all of them snap to roads and to each other.
+- **Economy**: construction, lift running costs, wages, power, upkeep, the bus contract and fines; lift tickets (full
+  day, afternoon and hotel passes), food, rooms, hire, lessons, parking and toilet takings; three difficulty levels; a bank that lends against the resort
   and forecloses on one that stays overdrawn; radio and TV campaigns; a resort rating that drives demand; thirteen
   goals with cash rewards.
 - **Day and night**: moving sun, dusk, glowing windows and floodlit pistes, and a clock that fast-forwards when the
@@ -166,7 +184,7 @@ src/
     tickets.ts       Ticket windows and their queues
     crew.ts          Operators and their snowmobiles
     groomers.ts      Snowcat fleet and route finding over the pistes
-    patrol.ts        Ski patrol rescues
+    patrol.ts        Ski patrol: posts, rescues, the evening sweep, fines
     weather.ts       Seasons, forecast, snowfall, rain, temperature
     wildlife.ts      Wombats, kangaroos, emus and birds
     demo.ts          The demo resort

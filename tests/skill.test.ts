@@ -200,7 +200,7 @@ describe('injuries', () => {
   it('can be headed off by closing a run: nobody starts down it until it reopens', () => {
     const game = demo();
     const run = game.runs.find((r) => r.plan.difficulty === 1)!;
-    until(game, 13);
+    until(game, 11.5);
     expect(run.skiers).toBeGreaterThan(0);
     const open = game.guestDemand;
     game.setRunShut(run.id, true);
@@ -212,12 +212,12 @@ describe('injuries', () => {
     expect(game.issues.filter((i) => i.kind === 'run' && i.id === run.id)).toEqual([]);
     // Whoever was on it skis it out; nobody new arrives.
     const visits = run.visitsToday;
-    until(game, 14.8);
+    until(game, 13.3);
     expect(run.skiers).toBe(0);
     expect(game.skiers.pool.filter((s) => s.alive && s.state === St.Ski && s.runId === run.id).length).toBe(0);
     expect(run.visitsToday).toBeLessThanOrEqual(visits + 12);
     const settled = run.visitsToday;
-    until(game, 15.3);
+    until(game, 13.8);
     expect(run.visitsToday).toBe(settled);
     // It stays shut through a save, and reopens on request.
     expect(Game.fromSave(JSON.parse(JSON.stringify(game.toSave()))).runById(run.id)!.shut).toBe(true);

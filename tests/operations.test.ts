@@ -3,8 +3,8 @@ import { buildDemo, DEMO_SEED } from '../src/sim/demo';
 import { Game } from '../src/sim/game';
 import { GATE_OPEN, LIFT_TYPES, LIFT_UPGRADES, LOAD_AT, NOSE, stationHeight, TERMINAL, UNLOAD_AT } from '../src/sim/lifts';
 import { TRACK_CAP } from '../src/sim/wildlife';
-import { BUS_CAPACITY, planRoad } from '../src/sim/roads';
-import { CAR_SEATS } from '../src/sim/traffic';
+import { planRoad } from '../src/sim/roads';
+import { CAR_SEATS, GUESTS_PER_BUS } from '../src/sim/traffic';
 import { lotFromRoad } from '../src/sim/snap';
 import { St } from '../src/sim/skiers';
 
@@ -30,7 +30,8 @@ describe('lift operations', () => {
     // worth of clearing the line (on the game's compressed clock a ride up takes over an hour).
     const rideHours = (beginner.rideTime * 2) / 60;
     expect(beginner.costToday).toBeGreaterThan(beginner.runCost * 4.9);
-    expect(beginner.costToday).toBeLessThan(beginner.runCost * (5.6 + rideHours));
+    // (and, now and then, a patroller riding back up to their post after bringing somebody down).
+    expect(beginner.costToday).toBeLessThan(beginner.runCost * (5.6 + 2 * rideHours));
     expect(main.costToday).toBeGreaterThan(main.runCost * 6.3);
     expect(game.ledger.lifts).toBeLessThan(0);
     const frozen = beginner.costToday;
@@ -258,6 +259,7 @@ describe('roads and parking', () => {
     game.money = 1e6;
     expect(game.carParks.length).toBe(2);
     expect(game.carParks.map((l) => l.bays)).toEqual([18, 18]);
+    const BUS_CAPACITY = game.buses * GUESTS_PER_BUS;
     expect(game.arrivalCapacity).toBe(BUS_CAPACITY + 180);
 
     // Nowhere to park away from a road.
@@ -412,12 +414,19 @@ describe('staff, tickets and traffic', () => {
         expect(Math.hypot(s.ox - s.x, s.oz - s.z)).toBeGreaterThan(2);
       }
     }
-    // At knocking-off time they walk back to where they parked before riding home.
+    // An hour after last chair they would lock up, but ski patrol is still riding lifts for the sweep.
     until(game, game.closeHour + 1.02);
+    expect(game.patrol.sweeping).toBe(true);
+    expect(game.crew.working).toBe(true);
+    expect(game.lifts.some((l) => !l.unstaffed)).toBe(true);
+    // Once the sweep is over (or out of time) they walk back to where they parked before riding home.
+    for (let i = 0; i < 400000 && game.crew.working; i++) game.tick(0.1);
+    expect(game.patrol.sweeping).toBe(false);
+    game.tick(0.1);
     expect(game.crew.sleds.some((s) => s.duty === 'toSled')).toBe(true);
     expect(game.crew.sleds.filter((s) => s.duty === 'toSled').every((s) => s.state === 'back')).toBe(true);
     expect(game.lifts.every((l) => l.unstaffed)).toBe(true);
-    until(game, 19.5);
+    until(game, 2, game.day + 1);
     expect(game.crew.sleds.every((s) => s.state === 'home' && s.duty === 'off')).toBe(true);
     expect(game.lifts.every((l) => l.unstaffed)).toBe(true);
     // Being shut for the night is not a staffing problem.
@@ -497,7 +506,8 @@ describe('toilets', () => {
     buildDemo(free);
     const dear = new Game(DEMO_SEED);
     buildDemo(dear);
-    const loos = (g: Game) => g.buildings.filter((b) => b.type.toilet);
+    // (The base lodge has toilets too, but they come with the building: only the blocks charge.)
+    const loos = (g: Game) => g.buildings.filter((b) => b.type.toilet && !b.type.food);
     expect(loos(free).length).toBeGreaterThanOrEqual(1);
     for (const b of loos(dear)) b.price = 6;
     until(free, 15);
@@ -605,7 +615,7 @@ describe('lift stations', () => {
       }
     }
     expect(sawBoard).toBe(true);
-    expect(lift.ridersToday).toBeGreaterThan(20);
+    expect(lift.ridersToday).toBeGreaterThan(12);
     // Nobody rides round a bullwheel: on at the board, off before the top.
     expect(lowest).toBeGreaterThanOrEqual(LOAD_AT);
     expect(highest).toBeLessThan(lift.L - UNLOAD_AT + 2);

@@ -21,10 +21,9 @@ import type { Terrain } from '../world/terrain';
 import { GroundTexture } from './ground';
 import { MeshBuilder } from './meshkit';
 import {
-  anchorGeometry, birdGeometry, operatorGeometry, riderGeometry, gatePaddles, paddleGeometry, trackGeometry, type GatePaddle, HOOD_HINGE, hoodGeometry, lotProps, boxGeometry, buildingModel, busGeometry, emuGeometry, kangarooGeometry, wombatGeometry, carGeometry, carrierGeometry, snowmobileGeometry, floodlightGeometry, kickerGeometry, liftStructure, markerGeometry, PAL, rockGeometry,
+  anchorGeometry, BAR_HINGE, barGeometry, birdGeometry, dogGeometry, DOOR_TRAVEL, doorGeometry, operatorGeometry, riderGeometry, gatePaddles, paddleGeometry, trackGeometry, type GatePaddle, HOOD_HINGE, hoodGeometry, lotProps, boxGeometry, buildingModel, busGeometry, emuGeometry, kangarooGeometry, wombatGeometry, carGeometry, carrierGeometry, snowmobileGeometry, floodlightGeometry, kickerGeometry, liftStructure, markerGeometry, PAL, rockGeometry,
   patrolGeometry, railGeometry, skierParts, snowcatModel, snowGunGeometry, treeGeometry, villageModel, type Model,
 } from './models';
-import type { PatrolSprite } from '../sim/patrol';
 
 interface LightKey {
   h: number;
@@ -101,7 +100,8 @@ export class World {
   private operators!: THREE.InstancedMesh;
   private paddleList: { lift: Lift; p: GatePaddle }[] = [];
   private terrainMesh!: THREE.Mesh;
-  private liftViews = new Map<number, { lift: Lift; group: THREE.Group; carriers: THREE.InstancedMesh; hoods: THREE.InstancedMesh | null; version: number }>();
+  private liftViews = new Map<number, { lift: Lift; group: THREE.Group; carriers: THREE.InstancedMesh; hoods: THREE.InstancedMesh | null; bars: THREE.InstancedMesh | null; doors: THREE.InstancedMesh | null; doorHalf: number; version: number }>();
+  private dogMesh!: THREE.InstancedMesh;
   private structures = new THREE.Group();
   private treeMeshes: THREE.InstancedMesh[] = [];
   private rockMeshes: THREE.InstancedMesh[] = [];
@@ -129,7 +129,6 @@ export class World {
   private plumeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide });
   private patrolMesh!: THREE.InstancedMesh;
   private sledMesh!: THREE.InstancedMesh;
-  private patrolSprites: PatrolSprite[] = [];
   private terrainMat!: THREE.MeshLambertMaterial;
   private guestMat!: THREE.MeshLambertMaterial;
   private snowfall!: THREE.Points;
@@ -422,7 +421,12 @@ export class World {
 
   private buildSkiers() {
     const parts = skierParts();
-    const tint = (this.guestMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, emissive: 0x6d7fa8, emissiveIntensity: 0 }));
+    // After dark guests carry a little light of their own so they can be seen, in the colour of
+    // what they are wearing: a flat grey glow washed every jacket out to the same ghostly blue.
+    const tint = (this.guestMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, emissive: 0xffffff, emissiveIntensity: 0 }));
+    tint.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance *= vColor.rgb;');
+    };
     const mk = (geo: THREE.BufferGeometry) => {
       const m = new THREE.InstancedMesh(geo, tint, MAX_GUESTS);
       m.frustumCulled = false;
@@ -448,6 +452,7 @@ export class World {
     };
     this.patrolMesh = mkPatrol(pg.patroller);
     this.sledMesh = mkPatrol(pg.sled);
+    this.dogMesh = mkPatrol(dogGeometry());
     // Traffic on the roads and the crew's snowmobiles.
     const fleet = (geo: THREE.BufferGeometry, n: number, tinted: boolean) => {
       const m = new THREE.InstancedMesh(geo, tinted ? new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }) : this.structMat, n);
@@ -558,7 +563,20 @@ export class World {
         hoods.frustumCulled = false;
         group.add(hoods);
       }
-      this.liftViews.set(lift.id, { lift, group, carriers, hoods, version: lift.version });
+      // Chairs have a restraint bar that swings; gondola cabins have a pair of sliding doors.
+      let bars: THREE.InstancedMesh | null = null, doors: THREE.InstancedMesh | null = null, doorHalf = 0;
+      if (lift.type.family === 'chair') {
+        bars = new THREE.InstancedMesh(barGeometry(lift), this.structMat, lift.carriers.length);
+        bars.frustumCulled = false;
+        group.add(bars);
+      } else if (lift.type.family === 'cabin') {
+        const door = doorGeometry(lift);
+        doorHalf = door.half;
+        doors = new THREE.InstancedMesh(door.leaf, this.structMat, lift.carriers.length * 2);
+        doors.frustumCulled = false;
+        group.add(doors);
+      }
+      this.liftViews.set(lift.id, { lift, group, carriers, hoods, bars, doors, doorHalf, version: lift.version });
     }
 
     this.paddleList = game.lifts.flatMap((lift) => gatePaddles(lift).map((p) => ({ lift, p })));
@@ -567,7 +585,7 @@ export class World {
     while (this.structures.children.length) this.disposeGroup(this.structures.children[0] as THREE.Group);
     for (const b of game.buildings) {
       const lift = Math.abs(b.id * 2654435761) % 6;
-      const g = this.addModel(this.structures, buildingModel(b.type.key, [0xd94a3d, 0xf2a03d, 0x2f9c95, 0x3d7dd9, 0xe06c9f, 0x6aa84f][lift]));
+      const g = this.addModel(this.structures, buildingModel(b.type.key, [0xd94a3d, 0xf2a03d, 0x2f9c95, 0x3d7dd9, 0xe06c9f, 0x6aa84f][lift], b.level));
       g.position.set(b.x, b.y, b.z);
       g.rotation.y = b.rot;
     }
@@ -718,10 +736,17 @@ export class World {
     m.castShadow = true;
     const d = this.dummy;
     d.rotation.order = 'YXZ';
+    const t = this.terrain;
     spots.forEach((s, i) => {
-      // Tilted to lie on the slope (local +Z runs downhill), sunk a touch so the edges blend in.
-      d.position.set(s.x, this.terrain.heightAt(s.x, s.z) - 0.05, s.z);
-      d.rotation.set(s.pitch, s.angle, 0);
+      // Lie each bump on the ground it is actually on: the terrain is faceted, so the slope under a
+      // bump is rarely the run's average pitch, and a bump tilted to that digs one edge in and
+      // leaves the other hanging. Fit it to the heights at its own four edges instead.
+      const fx = Math.sin(s.angle), fz = Math.cos(s.angle);
+      const front = t.heightAt(s.x + fx * s.halfL, s.z + fz * s.halfL), back = t.heightAt(s.x - fx * s.halfL, s.z - fz * s.halfL);
+      const right = t.heightAt(s.x + fz * s.halfW, s.z - fx * s.halfW), left = t.heightAt(s.x - fz * s.halfW, s.z + fx * s.halfW);
+      const y = Math.min(t.heightAt(s.x, s.z), (front + back + left + right) / 4);
+      d.position.set(s.x, y - 0.04, s.z);
+      d.rotation.set(Math.atan2(back - front, 2 * s.halfL), s.angle, Math.atan2(right - left, 2 * s.halfW));
       d.scale.set(s.halfW, s.h * MOGUL_MAX_H + 0.05, s.halfL);
       d.updateMatrix();
       m.setMatrixAt(i, d.matrix);
@@ -789,9 +814,19 @@ export class World {
     // Chairs and cabins.
     const d = this.dummy;
     const p: { x: number; y: number; z: number; heading?: number } = { x: 0, y: 0, z: 0 };
-    for (const { lift, carriers, hoods } of this.liftViews.values()) {
+    for (const { lift, carriers, hoods, bars, doors, doorHalf } of this.liftViews.values()) {
       for (let i = 0; i < lift.carriers.length; i++) {
-        const u = lift.carriers[i].u;
+        const c = lift.carriers[i];
+        if (c.parked) {
+          // In the barn for the night.
+          carriers.setMatrixAt(i, this.zero);
+          hoods?.setMatrixAt(i, this.zero);
+          bars?.setMatrixAt(i, this.zero);
+          doors?.setMatrixAt(i * 2, this.zero);
+          doors?.setMatrixAt(i * 2 + 1, this.zero);
+          continue;
+        }
+        const u = c.u;
         lift.cablePoint(u, p);
         const yaw = p.heading ?? 0;
         d.position.set(p.x, p.y, p.z);
@@ -800,21 +835,34 @@ export class World {
         d.scale.setScalar(lift.type.key === 'carpet' && u > lift.L ? 0 : 1);
         d.updateMatrix();
         carriers.setMatrixAt(i, d.matrix);
+        d.scale.setScalar(1);
+        const open = bars || hoods ? lift.barOpen(c) : 0;
         if (hoods) {
           // Bubbles lift as the chair comes into a terminal and close again on the way out.
-          const open = Math.min(1, lift.inStation(u) * 1.6);
           d.position.set(p.x + Math.sin(yaw) * HOOD_HINGE.z, p.y - lift.type.hang + HOOD_HINGE.y, p.z + Math.cos(yaw) * HOOD_HINGE.z);
           d.rotation.set(-open * 1.7, yaw, 0, 'YXZ');
-          d.scale.setScalar(1);
           d.updateMatrix();
           hoods.setMatrixAt(i, d.matrix);
         }
+        if (bars) {
+          // The restraint bar comes down over the riders once they are away, and goes up before the top.
+          d.position.set(p.x + Math.sin(yaw) * BAR_HINGE.z, p.y - lift.type.hang + BAR_HINGE.y, p.z + Math.cos(yaw) * BAR_HINGE.z);
+          d.rotation.set(-open * 1.75, yaw, 0, 'YXZ');
+          d.updateMatrix();
+          bars.setMatrixAt(i, d.matrix);
+        }
+        if (doors) {
+          // Two leaves, shut edge to edge out on the line and slid apart in the stations.
+          const slide = doorHalf + lift.doorOpen(c) * DOOR_TRAVEL;
+          d.rotation.set(0, yaw, 0);
+          for (const sgn of [-1, 1]) {
+            d.position.set(p.x + Math.sin(yaw) * slide * sgn, p.y, p.z + Math.cos(yaw) * slide * sgn);
+            d.updateMatrix();
+            doors.setMatrixAt(i * 2 + (sgn > 0 ? 1 : 0), d.matrix);
+          }
+        }
       }
-      // With the lift stopped, bubble chairs are in the barn rather than out on the rope.
-      carriers.count = lift.garaged ? 0 : lift.carriers.length;
-      if (hoods) hoods.count = carriers.count;
-      carriers.instanceMatrix.needsUpdate = true;
-      if (hoods) hoods.instanceMatrix.needsUpdate = true;
+      for (const mesh of [carriers, hoods, bars, doors]) if (mesh) mesh.instanceMatrix.needsUpdate = true;
     }
 
     // Guests.
@@ -838,7 +886,7 @@ export class World {
         this.hatMesh.setColorAt(i, this.tmpC.setHex(sk.hat));
         colorDirty = true;
       }
-      const fallen = sk.state === St.Fallen || sk.state === St.Hurt;
+      const fallen = sk.state === St.Fallen || sk.state === St.Hurt || sk.state === St.Stuck;
       // On foot guests carry their gear and bob along; otherwise they are on their skis or board.
       const walking = (sk.state === St.Walk && sk.onFoot) || sk.state === St.Ticket;
       const step = walking ? sk.stride * 1.45 : 0;
@@ -1041,21 +1089,38 @@ export class World {
       this.fauna[k].instanceMatrix.needsUpdate = true;
     }
 
-    // Ski patrol at work.
-    const sprites = game.patrol.sprites(this.patrolSprites);
-    let sleds = 0;
-    sprites.slice(0, 12).forEach((sp, i) => {
-      d.position.set(sp.x, sp.y, sp.z);
-      d.rotation.set(0, sp.heading, 0);
+    // Ski patrol: each patroller with the rescue sled they tow, or the dog that works with them.
+    let pats = 0, sleds = 0, dogs = 0;
+    const now = performance.now() / 1000;
+    for (const pt of game.patrol.team) {
+      if (pt.state === 'off' || pats >= 12) continue;
+      const riding = pt.state === 'ride';
+      d.position.set(pt.x, pt.y, pt.z);
+      d.rotation.set(0, pt.heading, 0);
       d.scale.setScalar(1.22);
       d.updateMatrix();
-      this.patrolMesh.setMatrixAt(i, d.matrix);
-      if (sp.towing) this.sledMesh.setMatrixAt(sleds++, d.matrix);
-    });
-    this.patrolMesh.count = Math.min(12, sprites.length);
+      this.patrolMesh.setMatrixAt(pats++, d.matrix);
+      const fx = Math.sin(pt.heading), fz = Math.cos(pt.heading);
+      if (pt.kit === 'sled') {
+        // The sled hangs on the back of the chair for the ride up; otherwise it is always in tow.
+        if (!riding) this.sledMesh.setMatrixAt(sleds++, d.matrix);
+      } else {
+        // The dog runs a few lengths ahead, sits at heel when they stop, and rides the chair beside them.
+        const moving = pt.state === 'ski' || pt.state === 'walk' || pt.state === 'tow';
+        const lead = moving ? 5.5 : 0, side = moving ? 0 : 2.1;
+        const dx = pt.x + fx * lead + fz * side, dz = pt.z + fz * lead - fx * side;
+        const bound = moving ? Math.abs(Math.sin(now * 11 + pt.id)) : 0;
+        d.position.set(dx, (riding ? pt.y + 0.15 : game.surfaceAt(dx, dz)) + bound * 0.45, dz);
+        d.rotation.set(moving ? -0.25 + bound * 0.35 : riding || pt.state === "post" ? -0.28 : 0, pt.heading, 0, "YXZ");
+        d.scale.setScalar(1.25);
+        d.updateMatrix();
+        this.dogMesh.setMatrixAt(dogs++, d.matrix);
+      }
+    }
+    this.patrolMesh.count = pats;
     this.sledMesh.count = sleds;
-    this.patrolMesh.instanceMatrix.needsUpdate = true;
-    this.sledMesh.instanceMatrix.needsUpdate = true;
+    this.dogMesh.count = dogs;
+    for (const mesh of [this.patrolMesh, this.sledMesh, this.dogMesh]) mesh.instanceMatrix.needsUpdate = true;
 
     // Snow guns throw a plume while they are making snow.
     if (this.plumes) this.plumes.visible = game.snowmakingOn && game.runs.some((r) => r.snowmaking && r.madeSnow < MADE_SNOW_MAX);
@@ -1080,7 +1145,7 @@ export class World {
       this.snowUniforms.uTint.value.setHex(rain ? 0x5f7aa6 : 0xffffff);
     }
     this.terrainMat.emissiveIntensity = this.glow * 0.95;
-    this.guestMat.emissiveIntensity = this.glow * 0.55;
+    this.guestMat.emissiveIntensity = this.glow * 0.32;
     this.poolMat.opacity = 0.2 + this.glow * 0.65;
     this.beamMat.opacity = this.glow * 0.16;
 
@@ -1378,6 +1443,23 @@ function mogulGeometry(): THREE.BufferGeometry {
           pos.push(v[0], v[1], v[2]);
           col.push(c.r, c.g, c.b);
         }
+      }
+    }
+  }
+  // A skirt round the rim, dropping below the base: where a crease in the ground runs under a
+  // bump, the low side is filled with snow rather than showing daylight.
+  const rim: (readonly [number, number, number])[] = [];
+  for (let i = 0; i <= NA; i++) rim.push(vert(i, 0));
+  for (let j = 1; j <= NB; j++) rim.push(vert(NA, j));
+  for (let i = NA - 1; i >= 0; i--) rim.push(vert(i, NB));
+  for (let j = NB - 1; j >= 0; j--) rim.push(vert(0, j));
+  for (let k = 0; k < rim.length - 1; k++) {
+    const a = rim[k], b = rim[k + 1];
+    const lo = (v: readonly [number, number, number]) => [v[0] * 1.04, -0.9, v[2] * 1.04] as const;
+    for (const tri of [[a, b, lo(b)], [a, lo(b), lo(a)]]) {
+      for (const v of tri) {
+        pos.push(v[0], v[1], v[2]);
+        col.push(loose.r, loose.g, loose.b);
       }
     }
   }

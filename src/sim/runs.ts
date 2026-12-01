@@ -358,6 +358,15 @@ export class Run {
   closed: '' | 'snow' | 'dark' | 'shut' = '';
   /** Roped off by the resort until it is reopened. */
   shut = false;
+  /**
+   * Lift towers and terminals standing on the piste, in the run's own frame (distance down, offset
+   * across, radius). Skiers steer round them. Set by `Game.changed`.
+   */
+  obstacles: { s: number; off: number; r: number }[] = [];
+  /** Ski patrol has skied it since the lifts closed: nobody is left on it, and the snowcats may start. */
+  swept = false;
+  /** A snowcat has been called out to it in the daytime: closed until the cat has finished. */
+  awaitingCat = false;
   /** Guests who have fallen, and who have been hurt, on the run today. */
   fallsToday = 0;
   injuriesToday = 0;
@@ -436,6 +445,35 @@ export class Run {
       if (Math.abs(off) < this.width * 0.5 + 1) this.trees.push({ s: near.s, off });
     }
     this.trees.sort((a, b) => a.s - b.s);
+  }
+
+  /**
+   * Steer a line round whatever is standing on the piste: a padded lift tower, or a terminal behind
+   * its rope fence. Like `dodgeTrees`, but the berth depends on the size of the thing.
+   */
+  dodge(s: number, off: number, from = off): number {
+    // The stretch of the run's width that is blocked around `off`. A terminal is a row of
+    // overlapping circles, so the blocked stretches are merged: stepping out of one must not
+    // mean stepping into the next.
+    let a = off, b = off, blocked = false;
+    for (let grown = true; grown;) {
+      grown = false;
+      for (const o of this.obstacles) {
+        const reach = o.r + 10;
+        const ds = Math.abs(o.s - s);
+        if (ds >= reach) continue;
+        const berth = (o.r + 1.4) * Math.sqrt(1 - ds / reach);
+        const lo = o.off - berth, hi = o.off + berth;
+        if (lo < b && hi > a && (lo < a || hi > b)) {
+          a = Math.min(a, lo);
+          b = Math.max(b, hi);
+          grown = blocked = true;
+        }
+      }
+    }
+    if (!blocked) return off;
+    // Round it on whichever side they are already on.
+    return from >= (a + b) / 2 ? b : a;
   }
 
   /**
@@ -539,6 +577,7 @@ export class Run {
   /** The cat has finished every pass. Returns true if the run stopped being rough. */
   finishGrooming(): boolean {
     this.grooming = false;
+    this.awaitingCat = false;
     this.dusting = 0;
     this.groomed = this.groomLanes;
     this.moguls.clear();
@@ -550,6 +589,7 @@ export class Run {
     // Passes always go in the same order, so the corduroy now covers whichever reached further.
     this.groomed = Math.max(this.groomed, this.groomDone);
     this.grooming = false;
+    this.awaitingCat = false;
     this.restore(this.condition);
   }
 

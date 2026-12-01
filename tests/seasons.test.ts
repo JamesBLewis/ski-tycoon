@@ -128,7 +128,7 @@ describe('seasons', () => {
     expect(r.stars).toBe(r.hit.filter(Boolean).length);
     // A resort this size, run sensibly, pleases its guests even if the money target gets away.
     expect(r.hit[2]).toBe(true);
-    expect(r.bonus).toBe(r.stars * 5000);
+    expect(r.bonus).toBe(r.stars * 3000);
     expect(game.stars).toBe(r.stars);
     expect(game.money).toBeGreaterThan(before + r.bonus - 20000);
     // Everyone has gone home for the summer, hotel guests included.
@@ -287,11 +287,17 @@ describe('staying, hiring and learning', () => {
     expect(asleep.some((s) => s.napping)).toBe(false);
     expect(asleep.every((s) => s.hidden)).toBe(true);
     expect(game.skiers.asleep).toBe(asleep.length);
+    // Besides the sleepers, only anyone ski patrol's sweep has yet to find, or has just sent on their way.
+    const others = game.skiers.pool.filter((s) => s.alive && s.state !== St.Sleep);
+    expect(others.length).toBeLessThanOrEqual(2);
+    expect(others.every((s) => s.state === St.Stuck || s.mode === 'home')).toBe(true);
+    expect(chalet.asleep).toBe(asleep.length);
+    expect(game.history.length).toBe(1);
+    // In the small hours there is nobody about, and the night can race by.
+    until(game, 2, 2);
     expect(game.skiers.count).toBe(asleep.length);
     expect(game.skiers.awake).toBe(0);
     expect(game.idle).toBe(true);
-    expect(chalet.asleep).toBe(asleep.length);
-    expect(game.history.length).toBe(1);
     const lastNight = asleep.filter((s) => s.nights === 0).length;
 
     // Morning: up before the lifts open, lift pass on the bill, straight to the snow with no ticket queue.

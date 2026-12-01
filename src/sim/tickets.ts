@@ -15,12 +15,15 @@ export interface Desk {
   timer: number;
   staffed: boolean;
   soldToday: number;
+  /** Sellers working at once. */
+  windows: number;
 }
 
-/** Seconds one seller takes over one guest. */
-const SERVICE = 0.8;
-/** Sellers per desk. */
-export const DESK_WINDOWS = 2;
+/**
+ * Seconds one seller takes over one guest. Slow enough that a busload at two windows is a real
+ * queue: that is what a second kiosk, or a bigger base lodge, is for.
+ */
+export const SERVICE = 1.5;
 const COLS = 4;
 
 /** Where the village ticket office hands out passes: the south wall of the welcome centre, facing the bus stop. */
@@ -42,17 +45,21 @@ export class Tickets {
   /** Rebuild the list of desks from what is standing, keeping the queues at ones that are still there. */
   sync() {
     const old = new Map(this.desks.map((d) => [d.id, d]));
-    const make = (id: number, name: string, x: number, z: number, qx: number, qz: number): Desk => {
-      const d = old.get(id) ?? { id, name, x, z, qx, qz, queue: [], timer: 0, staffed: false, soldToday: 0 };
+    const make = (id: number, name: string, x: number, z: number, qx: number, qz: number, windows: number): Desk => {
+      const d = old.get(id) ?? { id, name, x, z, qx, qz, queue: [], timer: 0, staffed: false, soldToday: 0, windows };
       old.delete(id);
-      Object.assign(d, { name, x, z, qx, qz });
+      Object.assign(d, { name, x, z, qx, qz, windows });
       return d;
     };
-    const desks = [make(-1, 'Village ticket office', VILLAGE_DESK.x, VILLAGE_DESK.z, 0, 1)];
+    const desks: Desk[] = [];
     for (const b of this.game.buildings) {
       if (!b.type.tickets || !b.open) continue;
-      const fx = Math.sin(b.rot), fz = Math.cos(b.rot);
-      desks.push(make(b.id, b.name, b.x + fx * b.type.radius * 0.6, b.z + fz * b.type.radius * 0.6, fx, fz));
+      // The base lodge sells from its south wall, facing the bus stop; a kiosk from its front.
+      if (b.type.fixed) desks.push(make(b.id, `${b.name} ticket windows`, VILLAGE_DESK.x, VILLAGE_DESK.z, 0, 1, b.windows));
+      else {
+        const fx = Math.sin(b.rot), fz = Math.cos(b.rot);
+        desks.push(make(b.id, b.name, b.x + fx * b.type.radius * 0.6, b.z + fz * b.type.radius * 0.6, fx, fz, b.windows));
+      }
     }
     this.desks = desks;
     for (const d of desks) d.staffed = this.game.crew.isStaffed('desk', d.id);
@@ -64,7 +71,8 @@ export class Tickets {
   pick(x: number, z: number): Desk | null {
     let best: Desk | null = null, bc = Infinity;
     for (const d of this.desks) {
-      const cost = Math.hypot(d.x - x, d.z - z) + d.queue.length * 4 + (d.staffed ? 0 : 500);
+      // A place in the queue is worth the ground a guest covers in the time it takes to serve it.
+      const cost = Math.hypot(d.x - x, d.z - z) + (d.queue.length * SERVICE * 5.5) / d.windows + (d.staffed ? 0 : 500);
       if (cost < bc) {
         bc = cost;
         best = d;
@@ -98,7 +106,7 @@ export class Tickets {
     for (const d of this.desks) {
       d.staffed = this.game.crew.isStaffed('desk', d.id);
       if (!d.staffed) continue;
-      d.timer = Math.min(d.timer + dt * DESK_WINDOWS, SERVICE * DESK_WINDOWS);
+      d.timer = Math.min(d.timer + dt * d.windows, SERVICE * d.windows);
       while (d.timer >= SERVICE && d.queue.length) {
         // Only people who have actually reached the front get served.
         const sk = skiers.get(d.queue[0]);
