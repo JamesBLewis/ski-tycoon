@@ -1,10 +1,11 @@
 import { TOILET_FAIR, TOILET_MAX } from '../sim/buildings';
 import { MAX_GUESTS } from '../config';
 import { ROAD_COST_PER_UNIT } from '../sim/roads';
-import { BUS_COST_PER_DAY, CAR_SEATS, GUESTS_PER_BUS } from '../sim/traffic';
+import { BUS_COST_PER_DAY, CAR_SEATS, GUESTS_PER_BUS, MAX_BUSES, PARKING_FAIR, PARKING_MAX } from '../sim/traffic';
 import { LOT_COST_PER_BAY } from '../sim/lots';
-import { DIFF_NAMES, M_PER_UNIT, SKILL_NAMES } from '../config';
-import { BUILDING_ORDER, BUILDING_TYPES } from '../sim/buildings';
+import { DIFF_NAMES, DIFFICULTIES, DIFFICULTY_ORDER, M_PER_UNIT, SKILL_NAMES, type Difficulty } from '../config';
+import { BASE_LEVELS, BUILDING_ORDER, BUILDING_TYPES } from '../sim/buildings';
+import { FINE_ABANDONED, FINE_NIGHT } from '../sim/patrol';
 import type { Game } from '../sim/game';
 import { AFTERNOON, CAMPAIGN_ORDER, CAMPAIGNS, GOALS, LOAN_RATE, LOAN_STEP, RED_DAYS, SAFE_RATE, type SeasonReport } from '../sim/game';
 import { LIFT_ORDER, LIFT_TYPES, LIFT_UPGRADE_ORDER, LIFT_UPGRADES } from '../sim/lifts';
@@ -79,7 +80,7 @@ const temp = (t: number) => `${t > 0 ? '+' : ''}${Math.round(t)}°`;
 const STAFF_INFO: Record<StaffRole, [string, string]> = {
   groomers: ['Groomers', 'Each drives one snowcat through the night.'],
   mechanics: ['Lift mechanics', 'Fewer breakdowns, and much faster repairs.'],
-  patrol: ['Ski patrol', 'Reach injured guests and sled them down.'],
+  patrol: ['Ski patrol', 'Wait at the top of the lifts, sled the injured down, and sweep every run after last chair. They alternate: one tows a rescue sled, the next works a dog.'],
   operators: ['Operators', 'Run the lifts, ticket windows, lodges and huts. Each rides out by snowmobile to open up.'],
 };
 
@@ -476,7 +477,7 @@ export class UI {
         const toggle = h('button.btn.light.small', { onclick: () => g.setLiftOpen(l.id, !l.open) }, l.open ? 'Switch off' : 'Switch on');
         const status = h('span');
         this.panelLive.push(() => {
-          status.textContent = `${l.type.name} · ${!l.open ? 'Switched off' : l.unstaffed ? (g.crew.working ? 'Waiting for its operator' : 'Operator off duty') : l.broken ? 'Broken down' : l.windHold ? 'On wind hold' : l.accepting ? (l.closingSoon ? 'Last chair soon' : 'Running') : l.running ? 'Clearing the line' : `Closed until ${l.openHour}:00`}`;
+          status.textContent = `${l.type.name} · ${!l.open ? 'Switched off' : l.unstaffed ? (g.crew.working ? 'Waiting for its operator' : 'Operator off duty') : l.broken ? 'Broken down' : l.windHold ? 'On wind hold' : l.cycle === 'launching' ? `Bringing the ${l.type.family === 'cabin' ? 'cabins' : 'chairs'} out of the barn` : l.accepting ? (l.closingSoon ? 'Last chair soon' : 'Running') : l.cycle === 'stowing' ? `Putting the ${l.type.family === 'cabin' ? 'cabins' : 'chairs'} away for the night` : l.reserved > 0 && l.running ? 'Turning for ski patrol' : l.running ? 'Clearing the line' : `Closed until ${l.openHour}:00${l.garaged ? ` · ${l.type.family === 'cabin' ? 'cabins' : 'chairs'} in the barn` : ''}`}`;
         });
         const stepper = (label: string, get: () => number, set: (v: number) => void) => {
           const val = h('b.num');
@@ -550,6 +551,7 @@ export class UI {
           snowVal.textContent = String(c);
           snowText.textContent = r.closed === 'snow' ? 'Closed: there is not enough snow to ski on.'
             : r.shut ? 'Roped off. Nobody skis it until you reopen it.'
+            : r.awaitingCat || (r.grooming && g.isOpen) ? 'Closed to guests while the snowcat works on it.'
             : r.grooming ? 'A snowcat is grooming it now.'
               : r.rough ? (r.groomable ? `Skied into moguls: it skis like a ${DIFF_NAMES[r.rating]} run until it is groomed.` : 'Skied into moguls. The next good snowfall will fill them in.')
                 : r.depth < THIN_COVER ? 'Thin cover: rocks are showing and the snow wears fast.'
@@ -638,6 +640,45 @@ export class UI {
         const b = g.buildingById(sel.id);
         if (!b) return;
         body.append(head(nameInput(b.name, (v) => (b.name = v)), `${b.type.name} · ${!b.open ? 'Closed' : b.staffed ? 'Open' : 'Waiting for staff'}`), h('div.hint', b.type.blurb));
+        if (b.type.fixed) {
+          const desk = () => g.tickets.desk(b.id);
+          const val = h('b.num', $(b.price));
+          const up = h('button.upgrade', { onclick: () => g.upgradeBase() }) as HTMLButtonElement;
+          const tag = h('em'), what = h('span');
+          up.append(h('b', 'Extend the lodge'), tag, what);
+          this.panelLive.push(() => {
+            const next = BASE_LEVELS[b.level];
+            tag.textContent = next ? $(next.cost) : 'As big as it gets';
+            what.textContent = next ? `${next.windows} ticket windows instead of ${b.windows}, and room for ${next.capacity} in the canteen and toilets instead of ${b.capacity}.` : 'Six ticket windows and a canteen for forty.';
+            up.disabled = !next;
+            up.classList.toggle('on', !next);
+          });
+          body.append(...issues('building', b.id),
+            h('h3', `Level ${b.level} of ${BASE_LEVELS.length} · ${BASE_LEVELS[b.level - 1].name}`), up,
+            h('h3', 'Tickets'), kv([
+              ['Windows', () => `${b.windows}`],
+              ['In the queue', () => `${desk()?.queue.length ?? 0}`],
+              ['Sold today', () => `${desk()?.soldToday ?? 0}`],
+              ['Typical wait', () => `${Math.round(g.tickets.waitAvg)} s`],
+            ]),
+            h('div.hint', 'Every guest buys a ticket before anything else. When the queue here gets long, extend the lodge or build a ticket kiosk where guests arrive.'),
+            h('h3', 'Canteen meal'), h('div.slider',
+              h('input', { type: 'range', min: 2, max: b.type.price * 3, step: 1, value: b.price, oninput: (e: Event) => {
+                b.price = +(e.target as HTMLInputElement).value;
+                val.textContent = $(b.price);
+              } }), val),
+            h('div.hint', `Plain food, and free toilets. Guests grumble above ${$(b.type.price * 1.6)}. A proper lodge or a hut up the hill feeds people better.`),
+            h('h3', 'Today'), kv([
+              ['Guests inside', () => `${b.occupants} / ${b.capacity}`],
+              ['Visits', () => `${b.visitsToday}`],
+              ['Canteen income', () => $(b.incomeToday)],
+              ['Upkeep', () => `${$(b.type.upkeep)}/hr`],
+            ]));
+          this.panelEl = body;
+          this.root.append(body);
+          for (const fn of this.panelLive) fn();
+          return;
+        }
         if (b.type.toilet) {
           const show = (v: number) => (v === 0 ? 'Free' : `$${v.toFixed(2)}`);
           const val = h('b.num', show(b.price));
@@ -675,7 +716,7 @@ export class UI {
           ['Room income', () => $(b.incomeToday)],
           ['Upkeep', () => `${$(b.type.upkeep)}/hr`],
         ] : [
-          ['Guests inside', () => `${b.occupants} / ${b.type.capacity}`],
+          ['Guests inside', () => `${b.occupants} / ${b.capacity}`],
           [b.type.school ? 'Lessons' : b.type.hire ? 'Hires' : 'Visits', () => `${b.visitsToday}`],
           ['Income', () => $(b.incomeToday)],
           ['Upkeep', () => `${$(b.type.upkeep)}/hr`],
@@ -872,6 +913,7 @@ export class UI {
           ['Food and drink', () => $(g.ledger.food)],
           ['Rooms', () => $(g.ledger.lodging)],
           ['Ski hire and lessons', () => $(g.ledger.services)],
+          ['Parking', () => $(g.ledger.parking)],
           ['Rewards and bonuses', () => $(g.ledger.rewards)],
           ['Running the lifts', () => $(g.ledger.lifts)],
           ['Staff wages', () => $(g.ledger.wages)],
@@ -880,6 +922,7 @@ export class UI {
           ['Building upkeep', () => $(g.ledger.upkeep)],
           ['Marketing', () => $(g.ledger.marketing)],
           ['Loan interest', () => $(g.ledger.interest)],
+          ['Fines', () => $(g.ledger.fines)],
           ['Construction', () => $(g.ledger.construction)],
           ['Cash', () => $(g.money)],
         ]),
@@ -924,7 +967,12 @@ export class UI {
         const pct = load.available > 0 ? Math.round((load.needed / load.available) * 100) : load.needed > 0 ? 999 : 0;
         groomNote.textContent = !g.staff.groomers ? 'Nobody to drive the snowcats: runs will turn to moguls.'
           : `Tonight's grooming list needs about ${Math.min(pct, 999)}% of the night.${pct > 100 ? ' Not everything will get done: hire another groomer or groom fewer runs.' : ''}${load.tooSteep ? ` ${load.tooSteep} steep run${load.tooSteep > 1 ? 's need' : ' needs'} a winch anchor.` : ''}`;
-        patrolNote.textContent = `Today: ${g.patrol.rescuedToday} rescued, ${g.patrol.abandonedToday} left without help.`;
+        const pt = g.patrol;
+        const kit = pt.team.map((p) => (p.kit === 'dog' ? 'dog' : 'sled'));
+        const sweep = pt.sweeping ? `Sweeping now: ${pt.sweptCount} of ${pt.sweepTotal} runs clear.`
+          : pt.sweepTotal && g.hour >= g.closeHour ? `Tonight's sweep: ${pt.sweptCount} of ${pt.sweepTotal} runs skied${pt.sweptCount < pt.sweepTotal ? ', the rest unchecked' : ''}.`
+            : 'After last chair they ski every run, busiest first, looking for anyone left behind.';
+        patrolNote.textContent = `${kit.length ? `${kit.filter((k) => k === 'sled').length} with a rescue sled, ${kit.filter((k) => k === 'dog').length} with a dog. ` : 'Nobody to sweep the runs or bring the injured down. '}Today: ${pt.rescuedToday} rescued, ${pt.abandonedToday} left without help (${$(FINE_ABANDONED)} fine each). ${sweep} ${pt.foundToday ? `${pt.foundToday} found on the sweep. ` : ''}${pt.missedToday ? `${pt.missedToday} missed. ` : ''}A guest left out overnight is a ${$(FINE_NIGHT)} fine.`;
         const guns = g.runs.filter((r) => r.snowmaking).length;
         const thin = g.runs.filter((r) => r.depth < THIN_COVER).length;
         snowNote.textContent = `Natural base ${Math.round(g.weather.base)} cm (lower runs hold less). ${thin ? `${thin} run${thin > 1 ? 's have' : ' has'} thin cover. ` : ''}${guns ? `Snow guns on ${guns} run${guns > 1 ? 's' : ''}${g.snowmakingOn ? ', running now.' : ', waiting for a cold night.'}` : 'No runs have snowmaking yet.'}`;
@@ -974,10 +1022,21 @@ export class UI {
           ['Would like to come', () => `${g.guestDemand} guests`],
         ]),
         arriveNote,
-        h('div.staff', h('div', h('b', 'Shuttle buses'), h('span', `Each brings ${GUESTS_PER_BUS} guests a day and keeps their cars off the road. ${$(BUS_COST_PER_DAY)}/day each.`)),
+        h('div.staff', h('div', h('b', 'Shuttle buses'), h('span', `Each brings ${GUESTS_PER_BUS} guests a day, for ${$(BUS_COST_PER_DAY)} a day. The contractor has ${MAX_BUSES} to spare: past that, guests need somewhere to park.`)),
           h('div.stepper.tight',
             h('button', { title: 'One fewer', onclick: () => g.setBuses(g.buses - 1) }, '−'), busVal,
             h('button', { title: 'One more', onclick: () => g.setBuses(g.buses + 1) }, '+'))),
+        (() => {
+          const val = h('b.num');
+          const show = () => (val.textContent = g.parkingFee ? $(g.parkingFee) : 'Free');
+          show();
+          return h('div.slider.sub', h('span', 'Parking'),
+            h('input', { type: 'range', min: 0, max: PARKING_MAX, step: 1, value: g.parkingFee, oninput: (e: Event) => {
+              g.setParkingFee(+(e.target as HTMLInputElement).value);
+              show();
+            } }), val);
+        })(),
+        h('div.hint', `What each car pays. A car park costs once to build and then earns; drivers grumble above ${$(PARKING_FAIR)}.`),
         trafficNote,
         h('h3', 'Tickets'), ticketNote,
         h('h3', 'Safety'), safetyNote,
@@ -1031,6 +1090,8 @@ export class UI {
       }
       case St.Sleep: return `${sk.napping ? 'Resting' : 'Asleep'} at ${g.buildingById(sk.hotelId)?.name ?? 'their hotel'}`;
       case St.Ticket: return 'Queueing for a lift ticket';
+      case St.Stuck: return `Stuck on ${g.runById(sk.runId)?.name ?? 'the hill'} after closing, waiting for ski patrol`;
+      case St.Hurt: return `Hurt on ${g.runById(sk.runId)?.name ?? 'the snow'}, waiting for ski patrol`;
       default: return sk.then === 'bed' ? `Heading back to ${g.buildingById(sk.hotelId)?.name ?? 'their room'}` : sk.then === 'leave' ? 'Leaving the resort' : sk.then === 'enter' ? `Walking to ${g.buildingById(sk.buildingId)?.name ?? 'a building'}` : `On the move${home}`;
     }
   }
@@ -1192,8 +1253,17 @@ export class UI {
   }
 
   /** Title card with the three ways to start. */
-  static start(root: HTMLElement, hasSave: boolean, choose: (kind: 'demo' | 'empty' | 'random' | 'continue') => void) {
+  static start(root: HTMLElement, hasSave: boolean, difficulty: Difficulty, setDifficulty: (d: Difficulty) => void, choose: (kind: 'demo' | 'empty' | 'random' | 'continue') => void) {
     const el = h('div.start');
+    const blurb = h('small.diffnote', DIFFICULTIES[difficulty].blurb);
+    const levels = h('div.levels', ...DIFFICULTY_ORDER.map((d) => {
+      const b = h(`button${d === difficulty ? '.on' : ''}`, { onclick: () => {
+        setDifficulty(d);
+        for (const o of levels.children) o.classList.toggle('on', o === b);
+        blurb.textContent = DIFFICULTIES[d].blurb;
+      } }, DIFFICULTIES[d].name);
+      return b;
+    }));
     const pick = (kind: 'demo' | 'empty' | 'random' | 'continue') => () => {
       el.remove();
       choose(kind);
@@ -1205,6 +1275,7 @@ export class UI {
       h(`button.choice${hasSave ? '' : '.primary'}`, { onclick: pick('demo') }, h('b', 'Demo resort'), h('span', 'A small working resort to watch and expand')),
       h('button.choice', { onclick: pick('empty') }, h('b', 'Empty mountain'), h('span', 'Start from the village with goals to guide you')),
       h('button.choice', { onclick: pick('random') }, h('b', 'Random mountain'), h('span', 'A brand new peak every time')),
+      h('div.diffrow', h('span', 'New resorts start on'), levels), blurb,
       h('small', 'Prototype. Drag to move, right-drag or twist to rotate, scroll or pinch to zoom.')));
     root.append(el);
   }

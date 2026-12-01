@@ -47,7 +47,8 @@ the frame loop, and saves to `localStorage`.
 
 ### `Game` (`sim/game.ts`) is the hub
 
-`Game` owns the clock, money and ledger, the entity lists (`lifts`, `runs`, `buildings`, `roads`, `lots`) and one instance of
+`Game` (`new Game(seed, difficulty)`; `DIFFICULTIES` in `config.ts` sets starting money and the bank's base facility)
+owns the clock, money and ledger, the entity lists (`lifts`, `runs`, `buildings`, `roads`, `lots`) and one instance of
 each subsystem: `skiers`, `weather`, `patrol`, `groomers`, `crew`, `tickets`, `traffic`, `wildlife`, plus `terrain` and `forest`.
 All building and demolition goes through its methods (`addLift`, `addRun`, `addBuilding`, `addRoad`, `addLot`, `resizeLot`, `sculpt`,
 `setLiftUpgrade`, `setRunUpgrade`, ...), which validate, charge, and return `{ ok, reason, item }`.
@@ -56,7 +57,8 @@ All building and demolition goes through its methods (`addLift`, `addRun`, `addB
   Tests drive the game by calling `tick(0.1)` in a loop.
 - Time: `GAME_MIN_PER_SEC = 2`, so 30 real seconds is one game hour. `time` is in game minutes; `hour` and `day` derive from it.
   A new game starts at 06:36. Daily events fire inside `step` with `crossed(hour)`: weather at 05:00, crew dispatch
-  before opening, grooming after closing, `closeDay` three hours after the last lift shuts.
+  before opening, the patrol sweep `SWEEP_AFTER` last chair (deadline `SWEEP_BY`), grooming after closing, `closeDay`
+  three hours after the last lift shuts. A fine after `closeDay` lands in the next day's ledger.
 - Events (`game.on(name, fn)`): `structures` (something was built, removed or upgraded), `terrain`, `toast`, `goal`,
   `dayEnd`, `seasonEnd` (with a `SeasonReport`), `bankrupt`, `gate`, `saveable`. The renderer and UI subscribe; the sim
   never calls them directly.
@@ -99,7 +101,7 @@ as `thenKind/thenLift/thenRun/thenLot` and re-resolve it.
 ### Guests (`sim/skiers.ts`)
 
 A fixed pool of `Skier` objects driven by a state machine (`St`: Walk, Queue, Ride, Ski, Inside, Fallen, Hurt, Ticket,
-Load, Sleep).
+Load, Sleep, Stuck).
 Decisions happen only when a guest arrives at a graph node (`arriveAt` then `choose`): mode (`free`, `food`, `loo`,
 `home`) picks a field to follow, otherwise edges are weighted by the `PREF` skill-versus-difficulty matrix. Mood changes
 go through `joy()` and are explained with `think()`, which feeds the Guests panel.
@@ -160,6 +162,28 @@ reputation directly. `closeDay` folds the day into `game.injuryRate` (per 100 gu
 `safetyFactor`. `Run.shut` is the player's rope: `closed` becomes `'shut'`, and `Run.out` (no snow, or shut) is what
 "not part of the mountain" means everywhere (the graph, demand, the ground paint).
 
+### The base lodge and tickets
+
+Every game has one `fixed` building, `game.base` (`BUILDING_TYPES.base` at `BASE_SPOT`): ticket windows, a canteen and
+toilets. It cannot be demolished or shut; `upgradeBase()` raises `Building.level` through `BASE_LEVELS` (windows,
+capacity, cost), and `fromSave` gives one to saves from before it existed. `Tickets` builds its desks only from
+buildings with `type.tickets`; a desk serves `windows` guests every `SERVICE` seconds, which is what makes the
+morning queue. Things that count "extra" amenities (goals, fair price, demand) skip `type.fixed`.
+
+### Ski patrol (`sim/patrol.ts`)
+
+`Patrol.team` is one `Patroller` per hire (odd hires bring a sled, even ones a dog), a small state machine
+(`off`, `post`, `walk`, `ski`, `wait`, `ride`, `attend`, `tow`) following `legs` planned by Dijkstra over `dayGraph`
+using only lifts that are `rideable`. With no lift route they climb (`CLIMB`), so a breakdown does not strand them.
+By day they stand at the tops of the highest lifts and answer `report()` calls; a casualty nobody is assigned to
+within `GIVE_UP_AFTER` is `FINE_ABANDONED`. At `lastChair()` every run is marked unswept; `startSweep()` first runs
+`catchOut()` (one or two skiing guests become `St.Stuck`), then each free patroller takes the busiest unswept run for
+the least travel, skis it top to bottom and finds anyone within `FIND_WITHIN`. `endSweep()` at `SWEEP_BY` fines
+`FINE_NIGHT` per guest still stuck. Lifts stay staffed and turning while `patrol.sweeping` (`lift.reserved`), and
+`Groomers.dispatch` leaves a run alone until it is `swept` or `patrol.sweepOver`. Stuck guests do not count as
+`skiers.awake`, so they never hold up the night. A run is closed (`'shut'`) while `awaitingCat` or being groomed in
+opening hours.
+
 ### Opening up each morning
 
 A lift is `accepting` only if it is switched on, inside its hours, not broken, not on wind hold, and staffed. Staffing
@@ -182,6 +206,16 @@ and only guests who have reached the wait line are let on to the board.
 `speedAt(u)` is constant for fixed grips; detachable lifts and gondolas crawl inside `TERMINAL`, and carriers are kept an
 equal time apart (`respace`), which is what makes them bunch in stations. Upgrades can declare a prerequisite (`needs`).
 
+`lift.barOpen(c)` and `lift.doorOpen(c)` are pure functions of where a carrier is and whether it is loaded; the
+renderer only reads them. A lift that `stows` (gondolas, and detachable chairs with bubbles) runs the `StowCycle` in
+`lift.turn(dt, wanted, soon)`, called from `skiers.updateLifts`: `stowing` parks each empty carrier as it comes home
+(`Carrier.parked`), `launching` puts one back on the rope every `loopTime / carriers.length`. Anything that walks
+`lift.carriers` must skip parked ones.
+
+`Game.markObstacles` (in `changed`) finds towers and terminals standing on a piste: `lift.pads` (tower indices that get
+a crash pad), `lift.fencedBase/fencedTop`, and `run.obstacles` in the run's `s`/`off` frame, which `run.dodge` steers
+guests round (overlapping obstacles are merged, so leaving one never means entering the next).
+
 ### Car parks and snapping
 
 Car parks are not buildings. A `Lot` (`sim/lots.ts`) is a rotated rectangle of sealed ground whose local +z faces the
@@ -189,7 +223,8 @@ road it hangs off; `lotLayout(w, d)` paints bays, aisles, an in lane (left) and 
 `fitWidth`/`fitDepth` round sizes to whole bays and rows. `Game.planLot` validates (both driveways within
 `LOT_ROAD_REACH` of a road, no road through it, slope, overlaps). `Traffic` keeps per-bay occupancy (`traffic.bays`);
 each car is routed to a specific bay via `lot.pathIn(bay)` and leaves via `lot.pathOut(bay)`, and pauses in the aisle
-(`MANOEUVRE`) while it swings in, which is what makes a single busy car park jam.
+(`MANOEUVRE`) while it swings in, which is what makes a single busy car park jam. Each car that parks pays
+`game.parkingFee` (ledger `parking`). A resort with no car park holds only `game.buses * GUESTS_PER_BUS` arrivals.
 
 `sim/snap.ts` is the placement grid: `snapStructure` faces a building to a nearby road on the road's own `GRID`, or
 squares it up flush against / on the grid of the nearest footprint (`game.footprints()`); `lotFromRoad` and `resizeLot`
@@ -230,8 +265,12 @@ taps into previews and then `Game` calls.
   `buildDemo` places things by searching for valid spots rather than fixed coordinates, so terrain changes do not break it.
 - Tuning numbers live beside the code they affect (`sim/game.ts`, `sim/lifts.ts`, `sim/buildings.ts`, `sim/traffic.ts`,
   `sim/skiers.ts`, `sim/weather.ts`), not only in `config.ts`. Balance was last checked by simulating whole seasons of
-  the demo (about 4,500 guests and $190k operating profit a winter, left alone) and of one beginner chair with one
-  green run (about 900 guests and a loss of $600 a day: enough pressure to build, not enough to sink a new player).
+  the demo (about 4,750 guests and $125k operating profit a winter, left alone, down from $230k before the rebalance),
+  of one beginner chair with one or two green runs (about 1,100 guests and a loss of $200 to $400 a day: enough
+  pressure to build, not enough to sink a new player) and of two double chairs with five runs and no amenities (about
+  break-even). The fair ticket price grows with the square root of lifts and runs, so a big resort earns through
+  numbers: buses cap out at `MAX_BUSES * GUESTS_PER_BUS`, and after that it takes car parks.
+  The demo's three patrollers sweep about six of its ten runs but, taking the busy ones first, rarely miss anybody.
   Injuries: the demo as built hurts under 1 guest in 100; with grooming switched off that reaches 3 to 9 within
   three days, the rating drops about fifteen points and patrol cannot keep up. On the game's clock a guest fits in
   about two descents a day, which is why a single descent teaches (and risks) as much as it does.

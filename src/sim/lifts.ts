@@ -38,32 +38,32 @@ export const LIFT_TYPES: Record<string, LiftType> = {
   carpet: {
     key: 'carpet', name: 'Magic Carpet', blurb: 'A conveyor belt for first-timers. Short and very gentle.',
     seats: 1, speed: 2.8, spacing: 5, cableH: 0.3, minClear: -99, maxSpan: 7, minLen: 18, maxLen: 110, maxSlope: 12,
-    baseCost: 2200, costPerUnit: 16, upkeep: 8, upkeepPerUnit: 0.08, surface: true, hang: 0, family: 'surface', comfort: 58, minRise: 3,
+    baseCost: 2200, costPerUnit: 16, upkeep: 9, upkeepPerUnit: 0.08, surface: true, hang: 0, family: 'surface', comfort: 58, minRise: 3,
   },
   rope: {
     key: 'rope', name: 'Rope Tow', blurb: 'The cheapest way up a short hill. Hard work on the arms.',
     seats: 1, speed: 5.4, spacing: 8, cableH: 2.3, minClear: 1.5, maxSpan: 26, minLen: 30, maxLen: 170, maxSlope: 16,
-    baseCost: 1500, costPerUnit: 9, upkeep: 9, upkeepPerUnit: 0.07, surface: true, hang: 1.3, family: 'surface', comfort: 24, minRise: 5,
+    baseCost: 1500, costPerUnit: 9, upkeep: 10, upkeepPerUnit: 0.07, surface: true, hang: 1.3, family: 'surface', comfort: 24, minRise: 5,
   },
   tbar: {
     key: 'tbar', name: 'T-Bar', blurb: 'Cheap and short. Great for a beginner area.',
     seats: 2, speed: 8, spacing: 15, cableH: 5, minClear: 3.2, maxSpan: 45, minLen: 40, maxLen: 260, maxSlope: 20,
-    baseCost: 3500, costPerUnit: 14, upkeep: 18, upkeepPerUnit: 0.1, surface: true, hang: 3.6, family: 'surface', comfort: 36, minRise: 8,
+    baseCost: 3500, costPerUnit: 14, upkeep: 20, upkeepPerUnit: 0.1, surface: true, hang: 3.6, family: 'surface', comfort: 36, minRise: 8,
   },
   double: {
     key: 'double', name: 'Double Chair', blurb: 'A slow, affordable workhorse.',
     seats: 2, speed: 8.5, spacing: 15, cableH: 11, minClear: 6, maxSpan: 75, minLen: 60, maxLen: 520, maxSlope: 38,
-    baseCost: 9000, costPerUnit: 26, upkeep: 45, upkeepPerUnit: 0.16, surface: false, hang: 4.2, family: 'chair', comfort: 50, minRise: 8,
+    baseCost: 9000, costPerUnit: 26, upkeep: 50, upkeepPerUnit: 0.14, surface: false, hang: 4.2, family: 'chair', comfort: 50, minRise: 8,
   },
   quad: {
     key: 'quad', name: 'Quad Chair', blurb: 'Twice the seats on a heavier rope. No faster than a double until it is made detachable.',
     seats: 4, speed: 8, spacing: 15, cableH: 12, minClear: 6.5, maxSpan: 85, minLen: 80, maxLen: 700, maxSlope: 40,
-    baseCost: 22000, costPerUnit: 48, upkeep: 95, upkeepPerUnit: 0.24, surface: false, hang: 4.4, family: 'chair', comfort: 55, minRise: 8,
+    baseCost: 22000, costPerUnit: 48, upkeep: 108, upkeepPerUnit: 0.22, surface: false, hang: 4.4, family: 'chair', comfort: 55, minRise: 8,
   },
   gondola: {
     key: 'gondola', name: 'Gondola', blurb: 'Long, high and fast. Reaches the summits.',
     seats: 8, speed: 15, spacing: 46, cableH: 17, minClear: 9, maxSpan: 130, minLen: 150, maxLen: 1100, maxSlope: 46,
-    baseCost: 48000, costPerUnit: 82, upkeep: 170, upkeepPerUnit: 0.3, surface: false, hang: 5.2, family: 'cabin', comfort: 86, minRise: 8,
+    baseCost: 48000, costPerUnit: 82, upkeep: 195, upkeepPerUnit: 0.3, surface: false, hang: 5.2, family: 'cabin', comfort: 86, minRise: 8,
   },
 };
 export const LIFT_ORDER = ['carpet', 'rope', 'tbar', 'double', 'quad', 'gondola'];
@@ -330,7 +330,20 @@ export interface Carrier {
   /** Position on the loop: 0..L going up, L..2L coming back down. */
   u: number;
   riders: number[];
+  /** Off the rope and in the barn for the night. */
+  parked?: boolean;
 }
+
+/**
+ * Where a lift that stores its carriers overnight is in that routine: every carrier out on the
+ * `line`; `stowing` them one at a time as they come round to the bottom station; all `stowed`; or
+ * `launching` them back on to the rope, evenly spaced, before the first guests.
+ */
+export type StowCycle = 'line' | 'stowing' | 'stowed' | 'launching';
+const ease = (t: number) => {
+  const k = Math.min(1, Math.max(0, t));
+  return k * k * (3 - 2 * k);
+};
 
 /** A built lift: geometry, moving carriers, and the queue at the base. */
 export class Lift {
@@ -349,6 +362,16 @@ export class Lift {
   closingSoon = false;
   /** Carriers are moving (accepting, or still clearing the last riders after closing). */
   running = false;
+  /** Ski patrollers riding, or about to: the lift keeps turning for them after hours. */
+  reserved = 0;
+  /** Supports standing on a piste (they get a crash pad), and stations a piste runs past (a rope fence). */
+  pads = new Set<number>();
+  fencedBase = false;
+  fencedTop = false;
+  padKey = '';
+  cycle: StowCycle = 'line';
+  /** Seconds since the last carrier was launched. */
+  private launchT = 0;
   /** Broken down and waiting for the mechanics. */
   broken = false;
   /** Game hours of repair work still to do. */
@@ -432,9 +455,115 @@ export class Lift {
     this.respace();
   }
 
-  /** Bubble chairs are run into a barn when the lift is not turning, out of the weather. */
+  /**
+   * Detachable chairs with bubbles, and gondola cabins, do not spend the night out on the rope:
+   * at shutdown each one is run off into the barn as it comes round, and at startup they are fed
+   * back on one by one.
+   */
+  get stows(): boolean {
+    return this.type.family === 'cabin' || (this.has('detachable') && this.has('bubble'));
+  }
+
+  /** Every carrier is in the barn. */
   get garaged(): boolean {
-    return this.has('bubble') && !this.running && !this.carriers.some((c) => c.riders.length);
+    return this.cycle === 'stowed';
+  }
+
+  /** Carriers out on the rope right now. */
+  get onLine(): number {
+    let n = 0;
+    for (const c of this.carriers) if (!c.parked) n++;
+    return n;
+  }
+
+  /** Put every carrier away at once (a lift built or loaded outside its working day). */
+  stowAll() {
+    if (!this.stows) return;
+    for (const c of this.carriers) if (!c.riders.length) c.parked = true;
+    this.cycle = this.onLine ? 'stowing' : 'stowed';
+  }
+
+  /**
+   * Run the storage routine for `dt` seconds. `wanted`: there are riders to carry right now.
+   * `soon`: there will be shortly (staffed, and about to open). Returns whether the rope turns.
+   */
+  turn(dt: number, wanted: boolean, soon: boolean): boolean {
+    if (!this.stows) {
+      if (this.cycle !== 'line') {
+        for (const c of this.carriers) c.parked = false;
+        this.cycle = 'line';
+      }
+      return wanted;
+    }
+    switch (this.cycle) {
+      case 'line':
+        if (wanted || soon) return wanted;
+        // Nothing left to carry: start taking them off.
+        this.cycle = 'stowing';
+        return true;
+      case 'stowing':
+        if (wanted || soon) {
+          this.cycle = 'launching';
+          this.launchT = Infinity;
+          return true;
+        }
+        if (!this.onLine) {
+          this.cycle = 'stowed';
+          return false;
+        }
+        return true;
+      case 'stowed':
+        if (!wanted && !soon) return false;
+        this.cycle = 'launching';
+        this.launchT = Infinity;
+        return true;
+      default: {
+        if (!wanted && !soon) {
+          this.cycle = 'stowing';
+          return true;
+        }
+        // One carrier on to the rope every slot, so they end up an equal time apart.
+        this.launchT += dt;
+        const slot = this.loopTime / this.carriers.length;
+        if (this.launchT >= slot) {
+          const next = this.carriers.find((c) => c.parked);
+          if (next) {
+            next.parked = false;
+            next.u = 0;
+            this.launchT = this.launchT === Infinity ? 0 : this.launchT - slot;
+          }
+        }
+        if (this.onLine === this.carriers.length) this.cycle = 'line';
+        return true;
+      }
+    }
+  }
+
+  /** Bring every carrier out at once (a resort loaded in the middle of its day). */
+  unstowAll() {
+    for (const c of this.carriers) c.parked = false;
+    this.cycle = 'line';
+  }
+
+  /** A carrier has come round to the bottom station: during shutdown, that is where it leaves the rope. */
+  home(c: Carrier) {
+    if (this.cycle === 'stowing' && !c.riders.length) c.parked = true;
+  }
+
+  /**
+   * How far a chair's restraint bar is raised: 0 down across the riders' laps, 1 right up. It comes
+   * down once they are clear of the load board and goes up on the approach to the top. An empty
+   * chair travels with it up; a bubble chair shuts everything outside the stations, both ways.
+   */
+  barOpen(c: Carrier): number {
+    if (this.has('bubble')) return Math.min(1, this.inStation(c.u) * 1.6);
+    if (!c.riders.length || c.u >= this.L) return 1;
+    return 1 - ease((c.u - LOAD_AT - 1.5) / 8) * (1 - ease((c.u - (this.L - UNLOAD_AT - 14)) / 9));
+  }
+
+  /** How far a gondola cabin's doors are open: wide in the stations, shut for the whole of the line. */
+  doorOpen(c: Carrier): number {
+    return ease(this.inStation(c.u) * 2.2 - 0.7);
   }
 
   /** Grips let go of the rope in the stations, so carriers crawl through them (gondolas, and chairs once upgraded). */

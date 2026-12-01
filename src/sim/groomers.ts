@@ -87,6 +87,7 @@ export class Groomers {
 
   /** Send a cat out for one run straight away, ahead of anything else. */
   callOut(run: Run) {
+    run.awaitingCat = true;
     this.queue = [run.id, ...this.queue.filter((id) => id !== run.id)];
     this.working = true;
   }
@@ -202,10 +203,15 @@ export class Groomers {
   /** Take the queued run whose bottom is closest to this cat and drive there. */
   private dispatch(cat: Cat) {
     const game = this.game;
-    let best = -1, bd = Infinity;
+    let best = -1, bd = Infinity, waiting = false;
     this.queue.forEach((id, i) => {
       const r = game.runById(id);
       if (!r) return;
+      // Not until ski patrol has swept it (or run out of time): there may still be guests on it.
+      if (!r.swept && !r.awaitingCat && !game.patrol.sweepOver) {
+        waiting = true;
+        return;
+      }
       const p = r.plan;
       // A called-out run at the head of the queue jumps the line.
       const d = Math.hypot(p.x[p.n - 1] - cat.x, p.z[p.n - 1] - cat.z) + i * 40;
@@ -215,7 +221,7 @@ export class Groomers {
       }
     });
     if (best < 0) {
-      this.queue = [];
+      if (!waiting) this.queue = [];
       return;
     }
     const run = game.runById(this.queue.splice(best, 1)[0])!;

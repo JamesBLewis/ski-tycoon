@@ -77,14 +77,16 @@ export class Crew {
   /** Every job that wants an operator, most important first. */
   posts(): Post[] {
     const g = this.game;
-    const out: Post[] = [{ kind: 'desk', id: -1, name: 'the village ticket office', x: VILLAGE.x + 46, z: VILLAGE.z + 44 }];
+    // The base lodge comes first: without tickets nothing else matters.
+    const out: Post[] = [];
+    for (const b of g.buildings) if (b.type.fixed && b.open) out.push({ kind: 'desk', id: b.id, name: b.name, x: VILLAGE.x + 46, z: VILLAGE.z + 44 });
     for (const l of g.lifts) {
       if (!l.open) continue;
       const side = l.gauge * 0.5 + 8;
       out.push({ kind: 'lift', id: l.id, name: l.name, x: l.a.x + l.dirZ * side - l.dirX * 4, z: l.a.z - l.dirX * side - l.dirZ * 4 });
     }
     for (const b of g.buildings) {
-      if (!b.open || !b.type.staffed) continue;
+      if (!b.open || !b.type.staffed || b.type.fixed) continue;
       const r = b.type.radius + 3;
       out.push({ kind: b.type.tickets ? 'desk' : 'building', id: b.id, name: b.name, x: b.x + Math.cos(b.rot) * r, z: b.z - Math.sin(b.rot) * r });
     }

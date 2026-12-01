@@ -8,6 +8,7 @@ import { Game, type SaveData } from './sim/game';
 import { UI } from './ui/ui';
 import { Sound, type Cue } from './audio/sound';
 import { St } from './sim/skiers';
+import { DIFFICULTIES, type Difficulty } from './config';
 
 const SAVE_KEY = 'ski-tycoon-save-v1';
 const sound = new Sound();
@@ -78,6 +79,25 @@ function fail(message: string) {
 
 type StartKind = 'demo' | 'empty' | 'random' | 'continue';
 
+const DIFFICULTY_KEY = 'ski-tycoon-difficulty';
+/** The difficulty new resorts start at: whatever was last picked on the title card. */
+function readDifficulty(): Difficulty {
+  try {
+    const v = localStorage.getItem(DIFFICULTY_KEY) as Difficulty | null;
+    if (v && DIFFICULTIES[v]) return v;
+  } catch {
+    /* private browsing: keep the default */
+  }
+  return 'normal';
+}
+function writeDifficulty(d: Difficulty) {
+  try {
+    localStorage.setItem(DIFFICULTY_KEY, d);
+  } catch {
+    /* ignore */
+  }
+}
+
 function makeGame(kind: StartKind, resume?: SaveData): Game {
   const save = resume ?? (kind === 'continue' ? readSave() : null);
   if (save) {
@@ -87,13 +107,15 @@ function makeGame(kind: StartKind, resume?: SaveData): Game {
       console.warn('Could not load the saved resort', err);
     }
   }
-  if (kind === 'random') return new Game(1 + Math.floor(Math.random() * 99999));
-  const game = new Game(DEMO_SEED);
+  const difficulty = readDifficulty();
+  if (kind === 'random') return new Game(1 + Math.floor(Math.random() * 99999), difficulty);
+  const game = new Game(DEMO_SEED, difficulty);
   if (kind === 'demo') {
     buildDemo(game);
     // Open on a busy mid-morning rather than an empty mountain at dawn.
+    const cash = game.money;
     for (let i = 0; i < 1100; i++) game.tick(0.1);
-    game.money = 60000;
+    game.money = cash;
   }
   return game;
 }
@@ -246,7 +268,7 @@ function boot(data: { save?: SaveData } = {}) {
       start('empty');
       session!.game.speed = 0;
       session!.game.time = 10.5 * 60;
-      UI.start(uiRoot, !!readSave(), (kind) => {
+      UI.start(uiRoot, !!readSave(), readDifficulty(), writeDifficulty, (kind) => {
         try {
           choose(kind);
         } catch (err) {

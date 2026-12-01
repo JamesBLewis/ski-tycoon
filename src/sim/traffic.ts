@@ -38,9 +38,14 @@ export interface Vehicle {
 export const BUS_SEATS = 30;
 export const CAR_SEATS = 5;
 /** Guests one contracted bus can bring up in a day. */
-export const GUESTS_PER_BUS = 45;
-export const BUS_COST_PER_DAY = 120;
-export const MAX_BUSES = 10;
+export const GUESTS_PER_BUS = 40;
+/** A shuttle contract is the quick way to bring guests, not the cheap one: a car park pays for itself. */
+export const BUS_COST_PER_DAY = 300;
+export const MAX_BUSES = 5;
+/** What a car is charged to park, to start with, and the most guests take without a grumble. */
+export const PARKING_FEE = 8;
+export const PARKING_FAIR = 14;
+export const PARKING_MAX = 30;
 /** Where the shuttle pulls in. */
 export const BUS_BAY = { x: 34, z: 524 };
 const MAIN_SPEED = 32, SIDE_SPEED = 18, CRAWL = 8;
@@ -457,7 +462,11 @@ export class Traffic {
       if (v.kind === 'car') {
         const bays = this.bays.get(v.lotId);
         if (bays && v.bay >= 0 && v.bay < bays.length) bays[v.bay] = 2;
-        for (let k = 0; k < v.riders; k++) g.skiers.spawn(v.lotId, delay, v);
+        if (g.parkingFee > 0) g.earn(g.parkingFee, 'parking');
+        for (let k = 0; k < v.riders; k++) {
+          const sk = g.skiers.spawn(v.lotId, delay, v);
+          if (sk && k === 0 && g.parkingFee > PARKING_FAIR) g.skiers.grumble(sk, 2 + (g.parkingFee - PARKING_FAIR) * 0.25, `$${g.parkingFee} just to park the car!`);
+        }
         list.splice(i, 1);
       } else {
         // The empty bus heads back down the valley.

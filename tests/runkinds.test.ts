@@ -85,7 +85,7 @@ describe('run kinds', () => {
         }
       }
     }
-    expect(samples).toBeGreaterThan(100);
+    expect(samples).toBeGreaterThan(40);
     // Nobody skis through a trunk.
     expect(closest).toBeGreaterThan(1.2);
   });

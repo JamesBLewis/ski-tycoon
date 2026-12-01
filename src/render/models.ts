@@ -94,10 +94,61 @@ function fence(b: MeshBuilder, x0: number, z0: number, x1: number, z1: number) {
   b.beam([x0, 0.45, z0], [x1, 0.45, z1], 0.2, PAL.wood);
 }
 
-export function buildingModel(type: string, accent = 0xd94a3d): Model {
+export function buildingModel(type: string, accent = 0xd94a3d, level = 1): Model {
   const m = newModel();
   const { body: b, glow: w } = m;
-  if (type === 'lodge') {
+  if (type === 'base') {
+    // The resort's own lodge. Front (+Z) faces the slopes; the ticket windows are round the back,
+    // facing the bus stop. Each upgrade adds a wing.
+    const red = 0xd94a3d;
+    chalet(m, { sx: 22, sz: 12, wallH: 8, roofH: 6, storeys: 2 });
+    b.box(0, 4.4, 6.3, 7, 1.4, 0.25, red);
+    b.cyl(9.5, 0.9, 0, 0.2, 17, 5, PAL.steelDark);
+    b.box(8, 15.6, 0, 3, 1.8, 0.12, red);
+    // Ticket windows under a striped awning, with rope lanes for the queue.
+    for (let i = 0; i < level * 2; i++) w.box(10.2 - i * 2.1, 2.1, -6.1, 1.5, 1.5, 0.16, 0xffffff);
+    const span = level * 4.2 + 0.6;
+    for (let i = 0; i < Math.ceil(span / 1.4); i++) b.box(10.9 - i * 1.4, 4, -7.2, 1.4, 0.22, 2.2, i % 2 ? PAL.snow : red);
+    b.box(11 - span / 2, 1.2, -6.4, span, 0.25, 0.7, PAL.woodLight);
+    for (const sx of [8.2, 11.4, 14.6]) {
+      for (const sz of [-9, -12, -15]) b.box(sx, -1, sz, 0.2, 2.3, 0.2, PAL.steelDark, red);
+      b.beam([sx, 1.15, -9], [sx, 1.15, -15], 0.1, red);
+    }
+    // Toilets round the side.
+    for (const [sz, col] of [[-2.2, 0x3d7dd9], [2.2, 0xe06c9f]] as [number, number][]) {
+      b.box(-11.1, 0.9, sz, 0.16, 2.7, 1.6, PAL.woodDark);
+      b.box(-11.15, 3.75, sz, 0.12, 0.9, 1.1, col);
+    }
+    if (level >= 2) {
+      // A canteen wing with a sun deck out front.
+      b.at(-15.5, 0, 2.5, Math.PI / 2);
+      w.at(-15.5, 0, 2.5, Math.PI / 2);
+      chalet(m, { sx: 13, sz: 10, wallH: 5.4, roofH: 4.2, chimney: true });
+      b.at(0, 0, 0);
+      w.at(0, 0, 0);
+      b.box(-2, -8, 10, 18, 9, 7, PAL.woodLight);
+      fence(b, -11, 13.4, 7, 13.4);
+      fence(b, 7, 13.4, 7, 6.6);
+      for (const tx of [-7, -1, 4]) {
+        b.box(tx, 1, 10, 2.4, 1.1, 1.3, PAL.wood, PAL.snow);
+        b.box(tx, 1, 8.7, 2.4, 0.6, 0.5, PAL.woodDark);
+        b.box(tx, 1, 11.3, 2.4, 0.6, 0.5, PAL.woodDark);
+      }
+    }
+    if (level >= 3) {
+      // A second wing and a clock tower.
+      b.at(15.5, 0, 3, -Math.PI / 2);
+      w.at(15.5, 0, 3, -Math.PI / 2);
+      chalet(m, { sx: 14, sz: 10, wallH: 8, roofH: 5, storeys: 2, chimney: false });
+      b.at(0, 0, 0);
+      w.at(0, 0, 0);
+      b.box(-5, 0.9, 0, 4, 19, 4, PAL.wood);
+      b.gable(-5, 19.8, 0, 5.4, 3.6, 5.4, PAL.snow, PAL.woodDark);
+      for (const [dx, dz, sx, sz] of [[0, 2.06, 2.2, 0.1], [0, -2.06, 2.2, 0.1], [2.06, 0, 0.1, 2.2], [-2.06, 0, 0.1, 2.2]]) w.box(-5 + dx, 16, dz, sx, 2.2, sz, 0xffffff);
+      for (const tx of [-9, 9]) lamp(m, tx, 15);
+      firePit(m, 11.5, 11);
+    }
+  } else if (type === 'lodge') {
     b.at(0, 0, -2);
     chalet(m, { sx: 24, sz: 13, wallH: 8.5, roofH: 6.5, storeys: 2 });
     b.at(-9.5, 0, 5, Math.PI / 2);
@@ -303,13 +354,7 @@ export function villageModel(place: (x: number, z: number) => number, cx: number
     m.body.at(cx + dx, y, cz + dz, rot);
     m.glow.at(cx + dx, y, cz + dz, rot);
   };
-  // Welcome centre faces the slopes (north = -Z).
-  put(34, 52, Math.PI);
-  chalet(m, { sx: 22, sz: 12, wallH: 8, roofH: 6, storeys: 2 });
-  b.box(0, 4.4, -6.3, 7, 1.4, 0.25, 0xd94a3d);
-  b.cyl(-9.5, 0.9, 0, 0.2, 17, 5, PAL.steelDark);
-  b.box(-8, 15.6, 0, 3, 1.8, 0.12, 0xd94a3d);
-
+  // (The base lodge at the heart of the village is a building in its own right: see `buildingModel`.)
   const cottages: [number, number, number, number][] = [
     [-52, 58, 2.6, 0x8c5b3e], [-70, 34, 2.1, 0x5c7d99], [-36, 78, 3.0, 0x9a4a3f], [66, 30, -2.2, 0xa9803a],
     [62, 70, -2.8, 0x8c5b3e], [-78, 66, 2.4, 0x6f8f6a], [8, 92, 3.14, 0x5c7d99],
@@ -816,6 +861,35 @@ function queueFences(b: MeshBuilder, lift: Lift, height: (x: number, z: number) 
   }
 }
 
+/**
+ * Where a piste runs past a terminal: bamboo poles and a rope down both sides and round the mouth,
+ * with a pennant on every other pole, so skiers go round the machinery rather than through it.
+ */
+function terminalRope(b: MeshBuilder, lift: Lift, top: boolean, height: (x: number, z: number) => number) {
+  b.at(0, 0, 0);
+  const sideX = -lift.dirZ, sideZ = lift.dirX;
+  const o = top ? lift.b : lift.a, sgn = top ? -1 : 1;
+  const half = lift.gauge * 0.5 + 3.4, reach = Math.max(8, lift.plan.terminal) + 2.5;
+  const at = (along: number, side: number): [number, number, number] => {
+    const x = o.x + lift.dirX * sgn * along + sideX * side, z = o.z + lift.dirZ * sgn * along + sideZ * side;
+    return [x, height(x, z), z];
+  };
+  // Down one side, across the mouth, and back up the other.
+  const line: [number, number, number][] = [];
+  const n = Math.max(2, Math.round((reach + 3) / 4));
+  for (let i = 0; i <= n; i++) line.push(at(-3 + ((reach + 3) * i) / n, half));
+  line.push(at(reach + 1.6, half * 0.45), at(reach + 1.6, -half * 0.45));
+  for (let i = n; i >= 0; i--) line.push(at(-3 + ((reach + 3) * i) / n, -half));
+  line.forEach((p, i) => {
+    b.box(p[0], p[1] - 0.6, p[2], 0.16, 2.5, 0.16, 0xd9b36a, 0xe5484d);
+    if (i % 2 === 0) b.box(p[0], p[1] + 1.35, p[2], 0.5, 0.42, 0.06, 0xe5484d);
+    if (i > 0) {
+      const q = line[i - 1];
+      b.beam([q[0], q[1] + 1.25, q[2]], [p[0], p[1] + 1.25, p[2]], 0.09, 0xe5484d);
+    }
+  });
+}
+
 /** Towers, stations, queue fences and cables for one lift, in world coordinates. */
 export function liftStructure(lift: Lift, height: (x: number, z: number) => number): Model {
   const m = newModel();
@@ -838,6 +912,12 @@ export function liftStructure(lift: Lift, height: (x: number, z: number) => numb
     b.at(t.x, t.ground, t.z, yaw);
     const r = (heavy ? 0.85 : lift.type.surface ? 0.32 : 0.55) * (h > 24 ? 1.35 : 1);
     b.cyl(0, -6, 0, r * 1.25, h + 6.3, 6, PAL.steel, r * 0.8);
+    if (lift.pads.has(i)) {
+      // Standing in a run: wrapped in a yellow foam pad to above head height, strapped on.
+      const pad = r * 1.25 + 0.85;
+      b.cyl(0, 0, 0, pad, 4.6, 8, 0xf5c518, pad, 0xf5c518);
+      for (const y of [1.1, 3.4]) b.cyl(0, y, 0, pad + 0.05, 0.2, 8, 0x2a2e36, pad + 0.05);
+    }
     b.box(0, h - 0.1, 0, g + 1.8, 0.5, 0.75, PAL.steelDark);
     // The first tower out of each terminal holds the rope down as much as up, so it carries longer trains.
     const end = s[i - 1].role === 'mouth' || s[i + 1].role === 'mouth';
@@ -856,6 +936,8 @@ export function liftStructure(lift: Lift, height: (x: number, z: number) => numb
     }
   }
   queueFences(b, lift, height);
+  if (lift.fencedBase) terminalRope(b, lift, false, height);
+  if (lift.fencedTop) terminalRope(b, lift, true, height);
   b.at(0, 0, 0);
   const sideX = -lift.dirZ, sideZ = lift.dirX;
   for (let i = 0; i < s.length - 1; i++) {
@@ -914,11 +996,13 @@ export function carrierGeometry(lift: Lift): THREE.BufferGeometry {
     b.box(0, y0 + 3.1, 0, wx, 0.4, wz, lift.color);
     b.box(0, y0 + 3.5, 0, wx - 0.6, 0.3, wz - 0.6, PAL.snow);
     for (const sx of [-1, 1]) {
-      // Door frames, and skis standing in the rack outside.
-      for (const sz of [-0.05, 0.05]) b.box(sx * (wx / 2 + 0.05), y0 + 0.5, sz * 10, 0.08, 2.9, 0.08, PAL.steelDark);
       for (const sz of [-wz / 2 + 0.3, wz / 2 - 0.3]) b.box(sx * (wx / 2 + 0.05), y0 + 0.5, sz, 0.08, 2.9, 0.1, lift.color);
-      for (let k = 0; k < 3; k++) b.box(sx * (wx / 2 + 0.2), y0 + 0.7, -0.9 + k * 0.3, 0.1, 2.5, 0.12, [0xe5484d, 0xf7d046, 0x2fa3d9][k]);
     }
+    // The doorway, on the platform side: dark inside until the doors (drawn separately) slide over it.
+    b.box(wx / 2 + 0.04, y0 + 0.45, 0, 0.06, 2.7, DOOR_LEAF * 2, 0x14171c);
+    b.box(wx / 2 + 0.08, y0 + 0.3, 0, 0.3, 0.12, DOOR_LEAF * 2 + 0.3, PAL.steelDark);
+    // Skis standing in the rack on the other side.
+    for (let k = 0; k < 3; k++) b.box(-(wx / 2 + 0.2), y0 + 0.7, -0.9 + k * 0.3, 0.1, 2.5, 0.12, [0xe5484d, 0xf7d046, 0x2fa3d9][k]);
   } else if (key === 'carpet') {
     // A tread plate riding the belt.
     b.box(0, 0.02, 0, 1.9, 0.06, 0.9, 0x2b3038);
@@ -945,15 +1029,49 @@ export function carrierGeometry(lift: Lift): THREE.BufferGeometry {
     for (let k = 1; k < lift.seats; k++) b.box(-width / 2 + (k * width) / lift.seats, -hang + 0.56, -0.47, 0.06, 1.2, 0.06, PAL.steelDark);
     if (lift.has('heated')) b.box(0, -hang + 0.52, 0.02, width - 0.3, 0.06, 0.9, 0x3a2f2b);
     for (const sx of [-1, 1]) b.box((sx * width) / 2, -hang + 0.5, 0, 0.12, 0.5, 1.1, PAL.steelDark);
-    // Restraint bar, drawn down across the riders' laps, with footrests hanging from it if fitted.
-    b.box(0, -hang + 1.3, 0.72, width, 0.12, 0.12, PAL.steelDark);
-    for (const sx of [-1, 1]) b.beam([(sx * width) / 2, -hang + 1.3, 0.72], [(sx * width) / 2, -hang + 1.9, -0.5], 0.1, PAL.steelDark);
-    if (lift.has('footrests')) {
-      for (let k = 0; k < lift.seats; k += 2) b.beam([(k + 1 - lift.seats / 2) * 1.15, -hang + 1.3, 0.72], [(k + 1 - lift.seats / 2) * 1.15, -hang - 0.7, 1.1], 0.1, PAL.steelDark);
-      b.box(0, -hang - 0.8, 1.1, width - 0.4, 0.1, 0.3, PAL.steelDark);
-    }
+    // (The restraint bar is `barGeometry`: it swings up in the stations.)
   }
   return b.build();
+}
+
+/** Half the width of a gondola doorway: each of the two leaves is this wide. */
+const DOOR_LEAF = 0.95;
+/** Where a chair's restraint bar pivots, relative to the seat: above and behind the riders' shoulders. */
+export const BAR_HINGE = { y: 1.9, z: -0.5 };
+
+/**
+ * A chair's restraint bar, modelled down across the riders' laps with its origin on the hinge.
+ * Footrests hang from it if fitted. The renderer swings it up and back over their heads.
+ */
+export function barGeometry(lift: Lift): THREE.BufferGeometry {
+  const b = new MeshBuilder();
+  const width = lift.seats * 1.15 + 0.4;
+  const y = -0.6, z = 1.22;
+  b.box(0, y, z, width, 0.12, 0.12, PAL.steelDark);
+  for (const sx of [-1, 1]) b.beam([(sx * width) / 2, y, z], [(sx * width) / 2, 0, 0], 0.1, PAL.steelDark);
+  if (lift.has('footrests')) {
+    for (let k = 0; k < lift.seats; k += 2) b.beam([(k + 1 - lift.seats / 2) * 1.15, y, z], [(k + 1 - lift.seats / 2) * 1.15, y - 2, z + 0.38], 0.1, PAL.steelDark);
+    b.box(0, y - 2.1, z + 0.38, width - 0.4, 0.1, 0.3, PAL.steelDark);
+  }
+  return b.build();
+}
+
+/** How far each gondola door leaf slides to open. */
+export const DOOR_TRAVEL = DOOR_LEAF * 0.92;
+
+/**
+ * One leaf of a gondola's sliding doors, centred on its own middle: the renderer places two per
+ * cabin, shut edge to edge over the doorway or slid apart along the cabin's side.
+ */
+export function doorGeometry(lift: Lift): { leaf: THREE.BufferGeometry; half: number } {
+  const b = new MeshBuilder();
+  const big = lift.has('seats') ? 1.25 : 1;
+  const wx = 3.3 * big, y0 = -lift.type.hang - 0.9;
+  const x = wx / 2 + 0.13;
+  b.box(x, y0 + 0.5, 0, 0.09, 1.1, DOOR_LEAF - 0.04, lift.color);
+  b.box(x, y0 + 1.6, 0, 0.09, 1.5, DOOR_LEAF - 0.04, 0x33415a);
+  b.box(x + 0.02, y0 + 0.5, 0, 0.1, 2.6, 0.08, PAL.steelDark);
+  return { leaf: b.build(), half: DOOR_LEAF / 2 };
 }
 
 /** Height of a bubble's hinge below the grip, and how far behind it. */
@@ -1193,11 +1311,40 @@ export function patrolGeometry(): { patroller: THREE.BufferGeometry; sled: THREE
   p.box(0, 3.25, 0, 0.82, 0.42, 0.82, 0x20242e);
   p.box(-0.32, 0, 0.25, 0.26, 0.1, 3.5, 0x39414f);
   p.box(0.32, 0, 0.25, 0.26, 0.1, 3.5, 0x39414f);
-  // The sled rides behind on two rigid handles.
-  for (const sx of [-1, 1]) sled.beam([sx * 0.5, 1.3, -0.6], [sx * 0.6, 0.6, -2.4], 0.1, PAL.steel);
-  sled.box(0, 0.05, -4.3, 1.5, 0.5, 4.2, 0xf2a03d);
-  sled.box(0, 0.55, -4.3, 1.2, 0.5, 3.6, 0xf7d046);
+  // The rescue toboggan rides behind on two long rigid handles: a red fibreglass shell with a
+  // lashed-down pack, its nose turned up, and orange grips at the patroller's hands.
+  for (const sx of [-1, 1]) {
+    sled.beam([sx * 0.55, 1.35, -0.3], [sx * 0.6, 0.55, -2.5], 0.09, 0xb9c0c9);
+    sled.box(sx * 0.55, 1.3, -0.15, 0.14, 0.14, 0.4, 0xf2a03d);
+  }
+  sled.box(0, 0.05, -4.5, 1.5, 0.42, 4.2, 0xc22f2a);
+  sled.box(0, 0.2, -2.25, 1.3, 0.5, 0.5, 0xc22f2a);
+  sled.box(0, 0.47, -4.7, 1.15, 0.46, 3.0, 0xd8433b);
+  for (const z of [-3.6, -4.7, -5.8]) sled.box(0, 0.94, z, 1.2, 0.05, 0.1, 0xf2a03d);
   return { patroller: p.build(), sled: sled.build() };
+}
+
+/**
+ * An avalanche dog: black and tan, in a red patrol vest with a white cross. Origin under its
+ * belly on the snow; +Z is forward. It runs ahead of its handler and rides the chair beside them.
+ */
+export function dogGeometry(): THREE.BufferGeometry {
+  const b = new MeshBuilder();
+  const coat = 0x23201d, tan = 0xb07a45, red = 0xd3382f;
+  b.box(0, 0.75, 0, 0.75, 0.75, 1.9, coat);
+  b.box(0, 0.86, 0.05, 0.82, 0.68, 1.0, red);
+  b.box(0, 1.56, 0.05, 0.3, 0.02, 0.6, 0xffffff);
+  b.box(0, 1.56, 0.05, 0.6, 0.02, 0.24, 0xffffff);
+  b.box(0, 1.25, 1.05, 0.6, 0.62, 0.62, coat);
+  b.box(0, 1.2, 1.5, 0.36, 0.3, 0.5, tan);
+  b.box(0, 1.32, 1.76, 0.16, 0.14, 0.1, 0x111111);
+  for (const sx of [-1, 1]) {
+    b.box(sx * 0.24, 1.82, 0.92, 0.16, 0.34, 0.14, coat);
+    b.box(sx * 0.26, 0, 0.7, 0.2, 0.8, 0.22, tan);
+    b.box(sx * 0.26, 0, -0.7, 0.2, 0.8, 0.22, tan);
+  }
+  b.beam([0, 1.35, -0.9], [0, 1.95, -1.55], 0.16, coat);
+  return b.build();
 }
 
 export function markerGeometry(): THREE.BufferGeometry {

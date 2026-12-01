@@ -1,4 +1,4 @@
-import { VILLAGE, type Vec2 } from '../config';
+import { DIFFICULTIES, VILLAGE, type Vec2 } from '../config';
 import type { Game } from './game';
 import { LIFT_TYPES, planLift } from './lifts';
 import { lotToWorld } from './lots';
@@ -266,7 +266,7 @@ export function buildDemo(game: Game) {
   }
   // A working crew: two snowcats, a mechanic and a patroller. The first steep run gets a winch
   // anchor so the cats can groom it; any other stays a bumps run.
-  game.staff = { groomers: 2, mechanics: 1, patrol: 1, operators: 3 };
+  game.staff = { groomers: 2, mechanics: 1, patrol: 3, operators: 3 };
   game.groomers.syncFleet(2);
   const steep = game.runs.find((r) => r.needsWinch);
   if (steep) {
@@ -282,8 +282,12 @@ export function buildDemo(game: Game) {
   game.ticketPrice = Math.round((game.fairPrice * 0.85) / 5) * 5;
   game.crew.settle();
   game.staffingChanged();
-  game.money = 60000;
+  // A resort this size has already extended its base lodge once.
+  if (game.base) game.base.level = 2;
+  game.tickets.sync();
+  game.patrol.settle();
+  game.money = Math.round(DIFFICULTIES[game.difficulty].money * 0.9);
   // A going concern is held to a higher standard than a bare mountain: left alone it pleases its guests
   // but falls a little short on numbers and on profit.
-  game.targets = { guests: 4600, profit: 200000, rating: 80 };
+  game.targets = { guests: 4600, profit: 110000, rating: 80 };
 }
