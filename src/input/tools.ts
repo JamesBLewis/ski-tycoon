@@ -480,7 +480,7 @@ export class Tools {
       else {
         const name = d.kind === 'road' ? 'this road' : d.kind === 'lift' ? g.liftById(d.id)?.name : d.kind === 'run' ? g.runById(d.id)?.name
           : d.kind === 'lot' ? g.lotById(d.id)?.name : g.buildingById(d.id)?.name;
-        this.status = `Demolish ${name}? You get 30% of its cost back.`;
+        this.status = `Demolish ${name}? Clearing it away will cost ${money(d.kind === 'skier' ? 0 : g.demolitionCostOf(d.kind, d.id))}.`;
         this.canConfirm = true;
         this.confirmLabel = 'Demolish';
       }

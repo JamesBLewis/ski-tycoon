@@ -293,7 +293,7 @@ describe('staying, hiring and learning', () => {
     expect(others.every((s) => s.state === St.Stuck || s.mode === 'home')).toBe(true);
     expect(chalet.asleep).toBe(asleep.length);
     expect(game.history.length).toBe(1);
-    // In the small hours there is nobody about, and the night can race by.
+    // In the small hours there is nobody about.
     until(game, 2, 2);
     expect(game.skiers.count).toBe(asleep.length);
     expect(game.skiers.awake).toBe(0);

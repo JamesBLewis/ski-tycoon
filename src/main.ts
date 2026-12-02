@@ -190,6 +190,7 @@ addEventListener('keydown', (e) => {
   } else if (e.key === '1') game.speed = 1;
   else if (e.key === '2') game.speed = 2;
   else if (e.key === '3') game.speed = 4;
+  else if (e.key === '4') game.speed = 8;
   else if (e.key === 'Escape') tools.cancel();
   else if (e.key === 'Enter') tools.confirm();
   else if (e.key.toLowerCase() === 'z') tools.undo();

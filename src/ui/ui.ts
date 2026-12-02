@@ -8,7 +8,7 @@ import { BASE_LEVELS, BUILDING_ORDER, BUILDING_TYPES } from '../sim/buildings';
 import { FINE_ABANDONED, FINE_NIGHT } from '../sim/patrol';
 import { FINE_BURIED } from '../sim/avalanche';
 import type { Game } from '../sim/game';
-import { AFTERNOON, CAMPAIGN_ORDER, CAMPAIGNS, GOALS, LOAN_RATE, LOAN_STEP, RED_DAYS, SAFE_RATE, type SeasonReport } from '../sim/game';
+import { AFTERNOON, CAMPAIGN_ORDER, CAMPAIGNS, GOALS, LOAN_RATE, LOAN_STEP, RED_DAYS, SAFE_RATE, type SeasonReport, type Notice, demolitionCost } from '../sim/game';
 import { LIFT_ORDER, LIFT_TYPES, LIFT_UPGRADE_ORDER, LIFT_UPGRADES } from '../sim/lifts';
 import { runCost, RUN_KIND_ORDER, RUN_KINDS } from '../sim/runs';
 import { St, type Skier } from '../sim/skiers';
@@ -75,7 +75,7 @@ export interface AppHooks {
   setSound: (on: boolean) => void;
 }
 
-type PanelKind = 'none' | 'inspect' | 'guests' | 'finance' | 'ops' | 'menu';
+type PanelKind = 'none' | 'inspect' | 'guests' | 'finance' | 'ops' | 'menu' | 'inbox';
 const SKY_ICON: Record<Sky, string> = { clear: '☀', cloudy: '☁', snow: '❄', storm: '🌨', rain: '🌧' };
 const temp = (t: number) => `${t > 0 ? '+' : ''}${Math.round(t)}°`;
 const STAFF_INFO: Record<StaffRole, [string, string]> = {
@@ -94,6 +94,8 @@ export class UI {
   private leftcol = h('div.leftcol');
   private labelsEl = h('div.labels');
   private toasts = h('div.toasts');
+  /** The newest notice the player has had the inbox open for. */
+  private seenNotice = 0;
   private labelEls = new Map<string, HTMLElement>();
   private slopeKey: HTMLElement | null = null;
   private showLabels = true;
@@ -108,7 +110,7 @@ export class UI {
     root.innerHTML = '';
     root.append(this.labelsEl, this.buildTopBar(), this.leftcol, this.dock, this.toasts);
     tools.onChange = () => this.onToolChange();
-    game.on('toast', (text: string, kind: string) => this.toast(text, kind));
+    game.on('toast', (text: string, kind: string, notice?: Notice) => this.toast(text, kind, notice));
     game.on('structures', () => {
       tools.validate();
       this.syncLabels();
@@ -221,7 +223,7 @@ export class UI {
       meter.style.width = `${Math.round(g.rating)}%`;
       meter.style.background = g.rating > 66 ? 'var(--good)' : g.rating > 45 ? 'var(--warn)' : 'var(--bad)';
     });
-    const speeds: [number, string][] = [[0, '❚❚'], [1, '▶'], [2, '▶▶'], [4, '▶▶▶']];
+    const speeds: [number, string][] = [[0, '❚❚'], [1, '▶'], [2, '▶▶'], [4, '▶▶▶'], [8, '▶▶▶▶']];
     const speedBtns = speeds.map(([s, label]) => {
       const b = h(`button${s === 2 ? '.hide-s' : ''}`, { title: s ? `${s}x speed` : 'Pause', onclick: () => (g.speed = s) }, label);
       this.live.push(() => b.classList.toggle('on', g.speed === s));
@@ -265,6 +267,19 @@ export class UI {
       ),
       h('div.spacer'),
       h('div.pill.speed', ...speedBtns),
+      (() => {
+        // The inbox: everything that has popped up lately, with a count of what has not been looked at.
+        const count = h('span.badge');
+        const btn = h('button.pill.iconbtn.bell', { title: 'Notifications', onclick: () => this.togglePanel('inbox') }, '🔔', count);
+        this.live.push(() => {
+          const last = g.notices[g.notices.length - 1]?.id ?? 0;
+          if (this.panel === 'inbox') this.seenNotice = last;
+          const unread = g.notices.filter((n) => n.id > this.seenNotice).length;
+          count.textContent = unread ? String(Math.min(99, unread)) : '';
+          count.style.display = unread ? '' : 'none';
+        });
+        return btn;
+      })(),
       h('button.pill.iconbtn', { title: 'Menu', onclick: () => this.togglePanel('menu') }, '☰'),
     );
   }
@@ -541,7 +556,7 @@ export class UI {
           ]),
           h('div.rowbtns', toggle,
             h('button.btn.light.small', { onclick: () => this.rig.focusOn((l.a.x + l.b.x) / 2, (l.a.z + l.b.z) / 2, Math.max(260, l.L * 1.5)) }, 'Show'),
-            h('button.btn.danger.small', { onclick: () => this.tools.demolish(sel) }, `Demolish (+${$(l.plan.cost * 0.3)})`)));
+            h('button.btn.danger.small', { onclick: () => this.tools.demolish(sel) }, `Demolish (-${$(demolitionCost(l.plan.cost))})`)));
       } else if (sel.kind === 'run') {
         const r = g.runById(sel.id);
         if (!r) return;
@@ -725,7 +740,7 @@ export class UI {
         ]),
           h('div.rowbtns',
             h('button.btn.light.small', { onclick: () => g.setBuildingOpen(b.id, !b.open) }, b.open ? 'Close' : 'Open'),
-            h('button.btn.danger.small', { onclick: () => this.tools.demolish(sel) }, `Demolish (+${$(b.type.cost * 0.3)})`)));
+            h('button.btn.danger.small', { onclick: () => this.tools.demolish(sel) }, `Demolish (-${$(demolitionCost(b.type.cost))})`)));
       } else if (sel.kind === 'lot') {
         const l = g.lotById(sel.id);
         if (!l) return;
@@ -742,7 +757,7 @@ export class UI {
           h('div.rowbtns',
             h('button.btn.light.small', { onclick: () => this.tools.resizeLot(l.id) }, 'Resize'),
             h('button.btn.light.small', { onclick: () => g.setLotOpen(l.id, !l.open) }, l.open ? 'Close' : 'Open'),
-            h('button.btn.danger.small', { onclick: () => this.tools.demolish(sel) }, `Demolish (+${$(l.cost * 0.3)})`)));
+            h('button.btn.danger.small', { onclick: () => this.tools.demolish(sel) }, `Demolish (-${$(demolitionCost(l.cost))})`)));
       } else {
         const sk = g.skiers.get(sel.id);
         const gauge = (label: string, fn: () => number, invert = false) => {
@@ -995,7 +1010,7 @@ export class UI {
       const safetyNote = h('div.hint');
       this.panelLive.push(() => {
         const i = g.injuries, n = g.injuriesToday;
-        const parts = [i.conditions ? `${i.conditions} on neglected snow` : '', i.collision ? `${i.collision} in collisions` : '', i.terrain ? `${i.terrain} on runs too hard for them` : '', i.weather ? `${i.weather} in bad weather` : '', i.park ? `${i.park} in the park` : '', i.lift ? `${i.lift} falling off a lift too steep to ride` : '', i.avalanche ? `${i.avalanche} buried by an avalanche` : ''].filter(Boolean);
+        const parts = [i.conditions ? `${i.conditions} on neglected snow` : '', i.collision ? `${i.collision} in collisions` : '', i.terrain ? `${i.terrain} on runs too hard for them` : '', i.weather ? `${i.weather} in bad weather` : '', i.park ? `${i.park} in the park` : '', i.lift ? `${i.lift} falling off a lift too steep to ride` : '', i.avalanche ? `${i.avalanche} buried by an avalanche` : '', i.vehicle ? `${i.vehicle} hit by a snowcat or a snowmobile` : ''].filter(Boolean);
         const worst = [...g.runs].sort((a, b) => b.injuriesToday - a.injuriesToday)[0];
         const rate = g.injuryRate;
         safetyNote.textContent = `${n ? `${n} guest${n === 1 ? '' : 's'} hurt today: ${parts.join(', ')}.` : 'Nobody hurt today.'}${worst && worst.injuriesToday >= 2 ? ` ${worst.name} is the worst (${worst.injuriesToday}).` : ''} Lately ${rate.toFixed(1)} in every 100 guests have been hurt. ${rate > SAFE_RATE + 1.5 ? 'Word has got round: it is keeping people away. Groom the runs they fall on, or close them.' : rate > SAFE_RATE ? 'More than skiers shrug off. Runs that ski harder than their grade are what hurts people.' : 'About what skiers expect.'}`;
@@ -1043,6 +1058,18 @@ export class UI {
         h('h3', 'Tickets'), ticketNote,
         h('h3', 'Safety'), safetyNote,
         h('h3', 'Staff'), staffRow('operators'), crewNote, staffRow('groomers'), groomNote, staffRow('mechanics'), staffRow('patrol'), patrolNote);
+    } else if (this.panel === 'inbox') {
+      const list = h('div.inbox');
+      let shown = -1;
+      const fill = () => {
+        const last = g.notices[g.notices.length - 1]?.id ?? 0;
+        if (last === shown) return;
+        shown = last;
+        list.replaceChildren(...(g.notices.length ? [...g.notices].reverse().map((n) => this.noticeRow(n)) : [h('div.hint', 'Nothing yet. Whatever the game tells you will be kept here.')]));
+      };
+      fill();
+      this.panelLive.push(fill);
+      body.append(head('Notifications', 'Tap one to go and look'), list);
     } else if (this.panel === 'menu') {
       body.classList.add('menu');
       body.append(head('Menu'),
@@ -1227,8 +1254,31 @@ export class UI {
     chip.classList.toggle('quiet', !urgent);
   }
 
-  toast(text: string, kind = 'info') {
+  /** One line of the inbox: when, what, and (if it happened somewhere) a tap to go there. */
+  private noticeRow(n: Notice): HTMLElement {
+    const day = Math.floor(n.time / 1440) + 1, mins = Math.floor(n.time % 1440);
+    const when = `Day ${day} · ${Math.floor(mins / 60)}:${String(mins % 60).padStart(2, '0')}`;
+    const there = n.x !== undefined && n.z !== undefined;
+    return h(`button.notice.${n.kind}${there ? '.there' : ''}`, {
+      title: there ? 'Go there' : '',
+      onclick: () => this.goTo(n),
+    }, h('small', when, there ? ' · 📍' : ''), h('span', n.text));
+  }
+
+  /** Swing the camera round to where a notice happened. */
+  private goTo(n: Notice) {
+    if (n.x === undefined || n.z === undefined) return;
+    this.rig.follow = null;
+    this.rig.focusOn(n.x, n.z, Math.min(this.rig.dist, 320));
+  }
+
+  toast(text: string, kind = 'info', notice?: Notice) {
     const el = h(`div.toast.${kind}`, text);
+    // A toast about somewhere can be tapped while it is up, as well as later from the inbox.
+    if (notice && notice.x !== undefined) {
+      el.classList.add('there');
+      el.onclick = () => this.goTo(notice);
+    }
     this.toasts.append(el);
     while (this.toasts.children.length > 3) this.toasts.firstChild!.remove();
     setTimeout(() => el.classList.add('out'), 3800);

@@ -204,20 +204,21 @@ export class Patrol {
     this.sweeping = false;
     this.sweepOver = true;
     const where = new Set<string>();
-    let left = 0;
+    let left = 0, spot: Vec2 | undefined;
     for (const sk of game.skiers.pool) {
       if (!sk.alive || sk.state !== St.Stuck) continue;
       left++;
       const run = game.runById(sk.runId);
       if (run) where.add(run.name);
-      // Found in the end, by a search party in the small hours.
-      game.skiers.remove(sk);
+      // Found in the end, by a search party in the small hours. The snowman stays.
+      spot ??= { x: sk.x, z: sk.z };
+      game.skiers.freeze(sk);
     }
     if (left) {
       this.missedToday += left;
       const fine = FINE_NIGHT * left;
       this.finesToday += fine;
-      game.fine(fine, `${left === 1 ? 'A guest was' : `${left} guests were`} left out on ${[...where].join(' and ') || 'the mountain'} after dark: nobody swept the run. ${game.staff.patrol ? 'Hire more ski patrol to cover every run.' : 'Hire ski patrol to sweep the runs at closing.'}`);
+      game.fine(fine, `${left === 1 ? 'A guest was' : `${left} guests were`} left out on ${[...where].join(' and ') || 'the mountain'} after dark: nobody swept the run. ${game.staff.patrol ? 'Hire more ski patrol to cover every run.' : 'Hire ski patrol to sweep the runs at closing.'}`, spot);
       game.ratingEma = Math.max(0, game.ratingEma - 1.5 * left);
     }
     // Whoever is still working packs it in.
@@ -255,8 +256,8 @@ export class Patrol {
       if (c.patId < 0 && c.waited > GIVE_UP_AFTER) {
         this.abandonedToday++;
         this.finesToday += FINE_ABANDONED;
-        game.fine(FINE_ABANDONED, `${sk.name} ${sk.buried ? 'was left buried' : 'lay hurt'} on ${run.name} and nobody came. ${game.staff.patrol ? 'Ski patrol is stretched: hire another patroller.' : 'Hire ski patrol.'}`);
-        skiers.limpAway(sk, run);
+        game.fine(FINE_ABANDONED, `${sk.name} ${sk.buried ? 'was left buried' : 'lay hurt'} on ${run.name} and nobody came. ${game.staff.patrol ? 'Ski patrol is stretched: hire another patroller.' : 'Hire ski patrol.'}`, { x: sk.x, z: sk.z });
+        skiers.freeze(sk);
         this.calls.splice(i, 1);
       }
     }

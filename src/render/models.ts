@@ -1171,7 +1171,7 @@ export function treeGeometry(old: boolean): THREE.BufferGeometry {
 }
 
 /** Guests are drawn as four instanced parts so jackets and hats can be tinted per person. */
-export function skierParts(): Record<'jacket' | 'hat' | 'skis' | 'board' | 'skisCarried' | 'boardCarried', THREE.BufferGeometry> {
+export function skierParts(): Record<'jacket' | 'hat' | 'skis' | 'board' | 'skisCarried' | 'boardCarried' | 'bare' | 'oneSki', THREE.BufferGeometry> {
   const white = 0xffffff;
   const jacket = new MeshBuilder();
   jacket.box(0, 1.3, 0, 1.25, 1.5, 0.85, white);
@@ -1204,7 +1204,58 @@ export function skierParts(): Record<'jacket' | 'hat' | 'skis' | 'board' | 'skis
   const boardCarried = new MeshBuilder();
   body(boardCarried);
   boardCarried.box(1.12, 0.7, 0, 0.16, 2.9, 0.85, 0x3a3f8f);
-  return { jacket: jacket.build(), hat: hat.build(), skis: skis.build(), board: board.build(), skisCarried: skisCarried.build(), boardCarried: boardCarried.build() };
+  // After a crash: both skis gone, or one ski and one pole still attached.
+  const bare = new MeshBuilder();
+  body(bare);
+  const oneSki = new MeshBuilder();
+  body(oneSki);
+  oneSki.box(-0.32, 0, 0.25, 0.26, 0.1, 3.5, 0x39414f);
+  oneSki.beam([-0.95, 1.9, 0.3], [-1.05, 0.1, -0.5], 0.08, PAL.steelDark);
+  return {
+    jacket: jacket.build(), hat: hat.build(), skis: skis.build(), board: board.build(), skisCarried: skisCarried.build(), boardCarried: boardCarried.build(),
+    bare: bare.build(), oneSki: oneSki.build(),
+  };
+}
+
+/**
+ * A snowman, for a guest nobody came for: three lumps of snow with coal eyes, a carrot and stick
+ * arms, their skis planted behind. The hat and the scarf are separate so that they can be tinted
+ * with what the guest was wearing.
+ */
+export function snowmanParts(): { body: THREE.BufferGeometry; hat: THREE.BufferGeometry; scarf: THREE.BufferGeometry } {
+  const snow = 0xf4f7fc, shade = 0xdfe6f0, coal = 0x1d2433;
+  const body = new MeshBuilder();
+  body.cyl(0, 0, 0, 1.15, 1.5, 7, shade, 0.9, snow);
+  body.cyl(0, 1.35, 0, 0.88, 1.15, 7, shade, 0.66, snow);
+  body.cyl(0, 2.35, 0, 0.6, 0.9, 7, shade, 0.46, snow);
+  // Face (looking down +Z), buttons and arms.
+  body.box(-0.22, 2.9, 0.56, 0.14, 0.14, 0.1, coal);
+  body.box(0.22, 2.9, 0.56, 0.14, 0.14, 0.1, coal);
+  body.beam([0, 2.72, 0.55], [0, 2.66, 1.15], 0.13, 0xf2893d);
+  for (const y of [1.65, 2.0]) body.box(0, y, 0.86, 0.14, 0.14, 0.1, coal);
+  body.beam([-0.8, 2.0, 0], [-1.9, 2.6, 0.2], 0.09, 0x6b4a2f);
+  body.beam([0.8, 2.0, 0], [1.9, 2.5, -0.1], 0.09, 0x6b4a2f);
+  // Their skis, stuck upright in the snow behind them, crossed.
+  body.beam([-0.5, 0, -1.1], [0.35, 3.6, -1.25], 0.22, 0x39414f);
+  body.beam([0.5, 0, -1.1], [-0.35, 3.6, -1.25], 0.22, 0x39414f);
+  const hat = new MeshBuilder();
+  hat.box(0, 3.2, 0, 0.9, 0.42, 0.9, 0xffffff);
+  hat.box(0, 3.62, 0, 0.32, 0.28, 0.32, 0xffffff);
+  const scarf = new MeshBuilder();
+  scarf.cyl(0, 2.22, 0, 0.74, 0.26, 7, 0xffffff);
+  scarf.box(0.45, 1.5, 0.62, 0.3, 0.8, 0.12, 0xffffff);
+  return { body: body.build(), hat: hat.build(), scarf: scarf.build() };
+}
+
+/** A ski and a pole on their own, lying flat with their length along +Z: what a crash leaves on the snow. */
+export function looseGear(): { ski: THREE.BufferGeometry; pole: THREE.BufferGeometry } {
+  const ski = new MeshBuilder();
+  ski.box(0, 0, 0, 0.26, 0.1, 3.5, 0x39414f);
+  ski.box(0, 0.1, -0.2, 0.22, 0.14, 0.5, 0x8a93a0);
+  const pole = new MeshBuilder();
+  pole.box(0, 0, 0, 0.09, 0.09, 2.3, PAL.steelDark);
+  pole.box(0, 0, 1.05, 0.3, 0.06, 0.3, 0x2b3038);
+  return { ski: ski.build(), pole: pole.build() };
 }
 
 /**

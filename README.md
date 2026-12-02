@@ -115,7 +115,8 @@ bank will lend.
   resort's safety record by cause; a poor record, above all one caused by neglected snow, costs reputation and
   keeps people away. A run can be roped off until the snowcats have been.
 - **Grooming**: snowcats leave the shed after closing, drive up the pistes and groom each booked run lane by lane,
-  once ski patrol has swept it. A run with a cat on it is closed. Too many runs for the fleet and some are not
+  once ski patrol has swept it. They swing round in a half-circle at the end of each lane, go round lift towers and
+  terminals, and slow down and steer round anybody still on the hill (with a small chance of clipping them). A run with a cat on it is closed. Too many runs for the fleet and some are not
   finished by morning.
 - **Ski patrol**: patrollers with a rescue toboggan or an avalanche dog (which runs ahead of them and rides the chair
   beside them). They ski to casualties and tow them down, and at closing they sweep the mountain, busiest runs first,
@@ -127,6 +128,10 @@ bank will lend.
 - **Queues**: each ticket window serves one guest at a time and a sale takes a few minutes, so a busload at a
   two-window lodge is a long line until you extend it or add a kiosk. Lift queues are a fenced switchback from the
   turnstiles to the wait line, with a singles lane and a ski school lane beside it on lifts that have them.
+- **Crashes**: a collision can knock a skier out of one or both skis, which lie in the snow with their poles until
+  they have been fetched. Snowboarders keep their boards on, and skate side-on through the lift queues.
+- **Snowmen**: a guest left out overnight, or hurt and never fetched, is remembered by a snowman in their hat and
+  scarf where they were left. It stays until the next winter.
 - **Lifts that behave**: restraint bars come down once a chair is away and go up for the top station, bubbles shut
   for the whole trip, gondola doors open only in the stations, and bubble chairs and cabins are run off the rope at
   night and fed back on one by one in the morning. A tower standing on a piste gets a yellow crash pad, a station
@@ -164,10 +169,12 @@ bank will lend.
   day, afternoon and hotel passes), food, rooms, hire, lessons, parking and toilet takings; three difficulty levels; a bank that lends against the resort
   and forecloses on one that stays overdrawn; radio and TV campaigns; a resort rating that drives demand; thirteen
   goals with cash rewards.
-- **Day and night**: moving sun, dusk, glowing windows and floodlit pistes, and a clock that fast-forwards when the
-  mountain is empty.
+- **Day and night**: moving sun, dusk, glowing windows and floodlit pistes. The clock only ever runs at the speed
+  you set (pause, 1, 2, 4 or 8 times; keys 1 to 4).
 - **Sound**: synthesised wind, lift machinery, carving skis and engines near the camera, and interface cues. Mute it in the menu.
-- **Tools**: slope-difficulty overlay, labels, inspector panels, demolish with partial refund, save to browser storage.
+- **Notifications**: everything the game tells you is kept behind the bell, newest first. Tap one (or the pop-up
+  itself) and the camera goes to the lift, run, building or spot it is about.
+- **Tools**: slope-difficulty overlay, labels, inspector panels, demolition (which costs money: think before you build), save to browser storage.
 - **Demo resort** to watch straight away, plus empty and random mountains.
 
 ## Code map

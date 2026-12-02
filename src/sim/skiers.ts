@@ -76,6 +76,8 @@ export class Skier {
   wary = new Set<number>();
   /** Under an avalanche, waiting to be dug out. */
   buried = false;
+  /** Skis knocked off in a crash (0, 1 or 2), lying in the snow with a pole each until they are collected. */
+  lostSkis = 0;
   boarder = false;
   jacket = 0;
   hat = 0;
@@ -443,6 +445,7 @@ export class SkierSystem {
           if (sk.timer <= 0) {
             sk.state = St.Ski;
             sk.v = 2;
+            sk.lostSkis = 0;
           }
           break;
         case St.Hurt:
@@ -1114,10 +1117,24 @@ export class SkierSystem {
           const hurt = crashInjury(sk.v - o.v);
           this.think(o, `Someone crashed into me on ${run.name}`, -1);
           this.think(sk, margin > 0.3 ? `I couldn't stop on ${run.name} and hit someone` : `It's so crowded on ${run.name} that I hit someone`, -1);
-          for (const who of [sk, o]) this.fall(who, run, hurt, 'collision');
+          for (const who of [sk, o]) {
+            this.fall(who, run, hurt, 'collision');
+            // A proper yard sale: bindings release, and one or both skis end up down the hill.
+            this.shed(who, 0.75);
+          }
           return;
         }
       }
+    }
+    // A snowcat working this run is hard to miss: give it room and take it slowly past.
+    for (const cat of game.groomers.cats) {
+      if (cat.state !== 'groom' || cat.runId !== run.id) continue;
+      const ahead = cat.s - sk.s;
+      if (ahead < -2 || ahead > 22) continue;
+      const side = run.laneOffset(cat.lane) - sk.off;
+      if (Math.abs(side) > 7) continue;
+      sk.bias = clamp(sk.bias - (side >= 0 ? 1 : -1) * dt * 1.4, -0.9, 0.9);
+      target *= 0.6;
     }
     sk.v += (target - sk.v) * Math.min(1, dt * 1.4);
     const ds = sk.v * dt;
@@ -1199,6 +1216,75 @@ export class SkierSystem {
     }
     sk.state = St.Fallen;
     sk.timer = 2.6;
+  }
+
+  /**
+   * Somebody who has just gone down loses a ski or two (a snowboard stays strapped on). Getting
+   * up takes longer for every one that has to be fetched.
+   */
+  private shed(sk: Skier, chance: number) {
+    if (sk.boarder || !this.game.rng.chance(chance)) return;
+    sk.lostSkis = this.game.rng.chance(0.45) ? 2 : 1;
+    if (sk.state === St.Fallen) sk.timer += 1.4 * sk.lostSkis;
+  }
+
+  /**
+   * People in the way of a vehicle at (x, z) heading `heading` and `half` wide. Fills `out` with how
+   * much of its speed it can keep (`slow`, 1 when the way is clear), how far to swing sideways to go
+   * round them (`swing`, positive to its left-hand normal (-fz, fx)), and whoever it is touching.
+   */
+  inTheWay(x: number, z: number, heading: number, half: number, out: { slow: number; swing: number; touching: Skier[] }) {
+    const fx = Math.sin(heading), fz = Math.cos(heading);
+    out.slow = 1;
+    out.swing = 0;
+    out.touching.length = 0;
+    const wide = half + 2.6;
+    for (const sk of this.pool) {
+      if (!sk.alive || sk.hidden) continue;
+      if (sk.state === St.Ride || sk.state === St.Inside || sk.state === St.Sleep || sk.state === St.Load) continue;
+      const dx = sk.x - x, dz = sk.z - z;
+      if (dx > 20 || dx < -20 || dz > 20 || dz < -20) continue;
+      const along = dx * fx + dz * fz, lat = -dx * fz + dz * fx;
+      if (dx * dx + dz * dz < half * half) out.touching.push(sk);
+      if (along < -1 || along > 18 || Math.abs(lat) > wide) continue;
+      // Swing out to the side they are not on, harder the nearer they are.
+      const near = 1 - Math.max(0, along) / 18;
+      out.swing += (lat >= 0 ? -1 : 1) * (wide - Math.abs(lat)) * near;
+      // And ease off to a crawl when they are right under the front of it.
+      if (along < 7 && Math.abs(lat) < half + 1) out.slow = Math.min(out.slow, Math.max(0.15, along / 7));
+    }
+    out.swing = clamp(out.swing, -wide * 1.5, wide * 1.5);
+  }
+
+  /**
+   * A snowcat or a snowmobile has clipped a guest. On a run that is an injury and a call for ski
+   * patrol; anywhere else they jump clear and tell everyone about it.
+   */
+  hitBy(sk: Skier, what: string): boolean {
+    const game = this.game;
+    const run = sk.runId >= 0 ? game.runById(sk.runId) : undefined;
+    if (!run || (sk.state !== St.Ski && sk.state !== St.Fallen && sk.state !== St.Stuck)) {
+      this.joy(sk, -10);
+      this.think(sk, `A ${what} nearly ran me over`, -1);
+      return false;
+    }
+    sk.air = -1;
+    sk.v = 0;
+    sk.state = St.Hurt;
+    if (!sk.boarder) sk.lostSkis = 2;
+    this.joy(sk, -22);
+    this.think(sk, `A ${what} hit me on ${run.name}`, -1);
+    run.fallsToday++;
+    game.injured(run, 'vehicle');
+    game.patrol.report(sk, run.id, 'vehicle');
+    game.toast(`A ${what} has hit ${sk.name} on ${run.name}. Ski patrol is on the way.`, 'bad', { x: sk.x, z: sk.z });
+    return true;
+  }
+
+  /** It got close enough to touch, and no closer. */
+  nearMiss(sk: Skier, what: string) {
+    this.joy(sk, -5);
+    this.think(sk, `A ${what} only just missed me`, -1);
   }
 
   /** A guest has got better: maybe enough to move up a level. */
@@ -1325,6 +1411,20 @@ export class SkierSystem {
       game.injured(run, 'avalanche');
       game.patrol.report(sk, run.id, 'avalanche');
     } else game.patrol.endanger(sk);
+  }
+
+  /**
+   * Nobody came at all. They are found in the end, but what the mountain remembers is a snowman
+   * in their hat and scarf, standing where they were left.
+   */
+  freeze(sk: Skier) {
+    const game = this.game;
+    game.addSnowman({ x: sk.x, z: sk.z, hat: sk.hat, jacket: sk.jacket, name: sk.name, day: game.day });
+    this.joy(sk, -30);
+    game.ratingEma = Math.max(0, game.ratingEma - 1.2);
+    sk.buried = false;
+    sk.lostSkis = 0;
+    this.remove(sk);
   }
 
   /** Nobody came: the casualty gets up and heads home, and tells everyone about it. */

@@ -23,7 +23,6 @@ export const SKILL_NAMES = ['Beginner', 'Intermediate', 'Advanced', 'Expert'] as
 export const GAME_MIN_PER_SEC = 2;
 export const OPEN_HOUR = 8;
 export const CLOSE_HOUR = 17;
-export const NIGHT_SPEEDUP = 14;
 
 export const START_MONEY = 45000;
 /** How much the resort starts with and how far the bank will back it. That is the whole of the difficulty. */

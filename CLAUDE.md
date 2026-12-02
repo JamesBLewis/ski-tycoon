@@ -53,7 +53,8 @@ each subsystem: `skiers`, `weather`, `patrol`, `groomers`, `crew`, `tickets`, `t
 All building and demolition goes through its methods (`addLift`, `addRun`, `addBuilding`, `addRoad`, `addLot`, `resizeLot`, `sculpt`,
 `setLiftUpgrade`, `setRunUpgrade`, ...), which validate, charge, and return `{ ok, reason, item }`.
 
-- `tick(realDt)` scales by game speed and by the idle fast-forward, then calls `step(dt)` in slices of at most 0.1 s.
+- `tick(realDt)` scales by the player's speed setting and nothing else (the night does not fast-forward by
+  itself), then calls `step(dt)` in slices of at most 0.1 s.
   Tests drive the game by calling `tick(0.1)` in a loop.
 - Time: `GAME_MIN_PER_SEC = 2`, so 30 real seconds is one game hour. `time` is in game minutes; `hour` and `day` derive from it.
   A new game starts at 06:36. Daily events fire inside `step` with `crossed(hour)`: weather at 05:00, crew dispatch
@@ -62,6 +63,10 @@ All building and demolition goes through its methods (`addLift`, `addRun`, `addB
 - Events (`game.on(name, fn)`): `structures` (something was built, removed or upgraded), `terrain`, `toast`, `goal`,
   `dayEnd`, `seasonEnd` (with a `SeasonReport`), `bankrupt`, `gate`, `avalanche`, `saveable`. The renderer and UI subscribe; the sim
   never calls them directly.
+- `game.toast(text, kind, at?)` is how the player is told anything. Each one is kept in `game.notices` (the inbox,
+  `NOTICES_KEPT`) with a place: `at` if given, otherwise `game.locate(text)`, which finds the first lift, run, building
+  or car park named in the message. `game.fine(amount, why, at?)` charges and toasts.
+- Demolition costs money: every `remove*` spends `demolitionCost(built)` (`DEMOLISH_SHARE` of the build price).
 - After any structural change call `game.changed()`. It re-syncs crew and ticket desks, rebuilds the graph, recomputes
   issues and the fair ticket price, and emits `structures`.
 
@@ -119,7 +124,7 @@ Staying the night: `book` (in `spawn`) gives some arrivals `hotelId` and `nights
 `home`, and from any base walks straight to the door. `checkIn` charges the room and sets `St.Sleep` until `wakeAt`;
 before mid-afternoon it is only a rest (`napping`) and nothing is charged. `wake` resets their needs, charges
 `ticketFor(true)` and marks them `resident`, which is what lets `targetGuests` exceed the road's capacity.
-`skiers.awake` (not `count`) decides whether the night can fast-forward, and the end-of-day sweep puts booked guests
+`skiers.awake` (not `count`) is what "the mountain is empty" means (`game.idle`), and the end-of-day sweep puts booked guests
 to bed rather than removing them. Guests who are at a junction before the lifts open wait there (`early`).
 
 ### Run kinds
@@ -197,6 +202,22 @@ travels at `SLIDE_SPEED` until the pitch eases; `skiers.bury` turns everyone it 
 any surface lift in its path) into a buried casualty (`sk.buried`, `St.Hurt`, a risky call of their own). When it
 stops, the run takes `debris` and the resort is fined `FINE_BURIED` a head. Slides are not saved. None of this draws
 from `game.rng` unless a steep surface lift exists, so every other resort plays out as before.
+
+### Vehicles on the snow (`sim/groomers.ts`, `sim/crew.ts`)
+
+A grooming cat follows `run.laneOffset(lane)` up and down, but `Groomers.around` bends that line round anything in
+`run.obstacles` (`run.dodge` with `CAT_CLEAR` of extra room), keeping to one side of a cluster (`cat.side`) and to the
+piste where it can. At a lane end it drives a half-circle into the next lane (`cat.uturn`), and `steer` caps how fast
+it can shift sideways. Travelling (`drive`) it moves where its nose points and slows while turning, so corners are
+driven round. `route(..., clear)` samples extra points near obstacles on a piste and `avoid` bends any leg that would
+pass a lift tower; the crew's snowmobiles use both with `SLED_CLEAR`.
+
+People: `skiers.inTheWay(x, z, heading, half, out)` tells a vehicle how much to slow, which way to swing and whom it
+is touching; `Groomers.brush` judges each new touch once (`HIT_CHANCE`): `skiers.hitBy` (an injury with cause
+`'vehicle'` if they are on a run) or `nearMiss`. Skiers also give a cat working their run room. A collision between
+skiers calls `shed`, which sets `sk.lostSkis` (1 or 2, never for a boarder) until they get up. A casualty nobody is
+sent to, and a guest missed by the night sweep, go through `skiers.freeze`, which leaves a `Snowman` in
+`game.snowmen` (saved, cleared by `openSeason`).
 
 ### Opening up each morning
 

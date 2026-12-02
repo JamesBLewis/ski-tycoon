@@ -285,7 +285,9 @@ describe('ski patrol', () => {
     for (let i = 0; i < (GIVE_UP_AFTER + 3) * 10; i++) game.tick(0.1);
     expect(game.patrol.abandonedToday).toBeGreaterThanOrEqual(1);
     expect(game.ledger.fines).toBeLessThanOrEqual(fines - FINE_ABANDONED);
-    expect(sk.state).not.toBe(St.Hurt);
+    // Nobody is lying there any more: only the snowman they left behind.
+    expect(sk.alive).toBe(false);
+    expect(game.snowmen.some((s) => s.name === sk.name)).toBe(true);
   }, 30000);
 
   it('sends a patroller, with a sled or a dog, to bring a casualty down', () => {

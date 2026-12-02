@@ -1,3 +1,5 @@
+import { SLED_CLEAR, SLED_HALF } from './groomers';
+import type { Skier } from './skiers';
 import { LOAD_AT } from './lifts';
 import { VILLAGE_DESK } from './tickets';
 import { VILLAGE, type Vec2 } from '../config';
@@ -35,6 +37,8 @@ export interface Sled {
   ox: number;
   oz: number;
   oHeading: number;
+  /** Guests it is touching right now (see `Groomers.brush`). */
+  contact: Set<number>;
   /** Where they work, and whether that is indoors (a shop or ticket office) and so out of sight. */
   wx: number;
   wz: number;
@@ -47,6 +51,7 @@ export const YARD_BEDS = 8;
 export const BASE_BEDS = 8;
 /** Game hours before first chair that the crew sets off. */
 export const CREW_LEAD = 1.2;
+const sledWay = { slow: 1, swing: 0, touching: [] as Skier[] };
 const SLED_SPEED = 26;
 const WALK_SPEED = 4.6;
 const key = (kind: string, id: number) => `${kind}:${id}`;
@@ -120,7 +125,7 @@ export class Crew {
     const want = Math.min(game.staff.operators, this.beds);
     while (this.sleds.length > want) this.sleds.pop();
     while (this.sleds.length < want) {
-      this.sleds.push({ id: this.nextId++, baseId: -1, x: 0, y: 0, z: 0, heading: Math.PI, state: 'home', post: null, path: [], duty: 'off', ox: 0, oz: 0, oHeading: 0, wx: 0, wz: 0, wFace: 0, inside: false });
+      this.sleds.push({ id: this.nextId++, baseId: -1, x: 0, y: 0, z: 0, heading: Math.PI, state: 'home', post: null, path: [], duty: 'off', ox: 0, oz: 0, oHeading: 0, wx: 0, wz: 0, wFace: 0, inside: false, contact: new Set<number>() });
     }
     // Fill the village yard first, then each staff base in turn.
     const bases = this.bases();
@@ -192,15 +197,15 @@ export class Crew {
     const goal = post.kind === 'lift' ? g.baseOf(post.id) ?? g.village : g.nearestUsable(post.x, post.z);
     const direct = Math.hypot(sled.x - post.x, sled.z - post.z);
     // Close by, or nothing built on the way: just ride straight there.
-    if (direct < 140) return [{ x: post.x, z: post.z }];
-    return this.game.groomers.route(sled, goal, { x: post.x, z: post.z });
+    if (direct < 140) return this.game.groomers.avoid(sled, [{ x: post.x, z: post.z }], SLED_CLEAR);
+    return this.game.groomers.route(sled, goal, { x: post.x, z: post.z }, SLED_CLEAR);
   }
 
   private sendHome(sled: Sled) {
     const slot = this.homeSlot(sled, Math.max(0, this.sleds.filter((s) => s.baseId === sled.baseId).indexOf(sled)));
     const g = this.game.dayGraph;
     const direct = Math.hypot(sled.x - slot.x, sled.z - slot.z);
-    sled.path = direct < 140 ? [slot] : this.game.groomers.route(sled, g.nearestUsable(slot.x, slot.z), slot);
+    sled.path = direct < 140 ? this.game.groomers.avoid(sled, [slot], SLED_CLEAR) : this.game.groomers.route(sled, g.nearestUsable(slot.x, slot.z), slot, SLED_CLEAR);
     sled.state = 'back';
     sled.post = null;
     // Anyone who had got off walks back to where they left the snowmobile before it goes anywhere.
@@ -295,7 +300,16 @@ export class Crew {
         continue;
       }
       if ((s.state !== 'out' && s.state !== 'back') || s.duty !== 'riding') continue;
-      let budget = SLED_SPEED * dt;
+      // Guests on foot or on skis in front: slow down and go round (the groomers' rules).
+      const skiers = this.game.skiers, cats = this.game.groomers;
+      skiers.inTheWay(s.x, s.z, s.heading, SLED_HALF, sledWay);
+      cats.brushWith(s, 'snowmobile', sledWay.touching);
+      if (sledWay.swing) {
+        const push = Math.max(-1, Math.min(1, sledWay.swing * 0.3)) * 7 * dt;
+        s.x += -Math.cos(s.heading) * push;
+        s.z += Math.sin(s.heading) * push;
+      }
+      let budget = SLED_SPEED * sledWay.slow * dt;
       while (s.path.length && budget > 0) {
         const wp = s.path[0];
         const dx = wp.x - s.x, dz = wp.z - s.z;

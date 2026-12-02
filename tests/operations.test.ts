@@ -117,7 +117,8 @@ describe('snow and grooming', () => {
     // A snowcat has to drive out from the shed and work the run pass by pass.
     expect(green.condition).toBeLessThan(30);
     let sawCat = false;
-    for (let i = 0; i < 6000 && (green.grooming || green.condition < 99); i++) {
+    // (Called out this late it is still at it when the day shift starts; it finishes the job overnight.)
+    for (let i = 0; i < 14000 && (green.grooming || green.condition < 99); i++) {
       game.tick(0.1);
       sawCat ||= green.grooming;
     }
