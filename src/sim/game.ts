@@ -1,7 +1,7 @@
 import { Rng, clamp } from '../core/rng';
 import { Avalanches } from './avalanche';
 import {
-  CLOSE_HOUR, DIFF_NAMES, DIFFICULTIES, GAME_MIN_PER_SEC, M_PER_UNIT, MAX_GUESTS, NIGHT_SPEEDUP, OPEN_HOUR, VILLAGE, VILLAGE_RADIUS, type Difficulty, type Vec2,
+  CLOSE_HOUR, DIFF_NAMES, DIFFICULTIES, GAME_MIN_PER_SEC, M_PER_UNIT, MAX_GUESTS, OPEN_HOUR, VILLAGE, VILLAGE_RADIUS, type Difficulty, type Vec2,
 } from '../config';
 import { Forest } from '../world/forest';
 import { Terrain } from '../world/terrain';
@@ -19,7 +19,7 @@ import { BUS_COST_PER_DAY, CAR_SEATS, GUESTS_PER_BUS, MAX_BUSES, PARKING_FEE, PA
 import { boxesOverlap, insideLot, Lot, lotCost, lotGrade, lotLayout, LOT_MAX_D, LOT_MAX_GRADE, LOT_MAX_W, LOT_MIN_D, LOT_MIN_W, LOT_ROAD_REACH, type LotData, type LotSpec } from './lots';
 import { footBox, type Box } from './snap';
 import { MAIN_ROAD, nearestOnNetwork, nearestOnPath, planRoad, Road, ROAD_WIDTH, type RoadData } from './roads';
-import { GLADE_KEEP, GLADE_TREE_GAP, MADE_SNOW_MAX, PARK_COST, Run, RUN_KINDS, SNOWMAKING_RATE, WINCH_COST, planRun, runCost, type RunData, type RunKind, type RunUpgrade } from './runs';
+import { GLADE_KEEP, GLADE_TREE_GAP, MADE_SNOW_MAX, PARK_COST, Run, RUN_KINDS, SNOWMAKING_RATE, WINCH_COST, planRun, runCost, type RunData, type RunKind, type RunUpgrade, newRunSample } from './runs';
 import { CLOSED_COVER, SEASON_DAYS, SKY_NAMES, Weather, type WeatherData } from './weather';
 import { SkierSystem, St, type Skier } from './skiers';
 
@@ -105,9 +105,40 @@ export const RED_DAYS = 3;
 export const AFTERNOON = 12.5;
 
 /** Why a guest was hurt. `conditions` is the one the resort could have prevented by looking after the snow. */
-export type InjuryCause = 'collision' | 'conditions' | 'terrain' | 'weather' | 'park' | 'lift' | 'avalanche';
-export const INJURY_CAUSES: InjuryCause[] = ['conditions', 'collision', 'terrain', 'weather', 'park', 'lift', 'avalanche'];
-const noInjuries = (): Record<InjuryCause, number> => ({ collision: 0, conditions: 0, terrain: 0, weather: 0, park: 0, lift: 0, avalanche: 0 });
+export type NoticeKind = 'info' | 'good' | 'bad';
+/** Something the player was told, kept for the inbox. `x`/`z` are where it happened, when it happened somewhere. */
+export interface Notice {
+  id: number;
+  /** Game minutes since the resort opened. */
+  time: number;
+  text: string;
+  kind: NoticeKind;
+  x?: number;
+  z?: number;
+}
+/** Slow zones: how far above the meeting with a green run the banners go, the longest a zone gets, and the sampling step. */
+export const SLOW_LEAD = 30;
+const SLOW_MAX = 45;
+const SLOW_STEP = 4;
+/** How much room a banner takes up on the piste, as an obstacle. */
+export const BANNER_RADIUS = 1.3;
+/** A guest nobody came for, frozen where they were left: a snowman in their hat and scarf until the season ends. */
+export interface Snowman {
+  x: number;
+  z: number;
+  /** Colours of the hat and jacket they were wearing. */
+  hat: number;
+  jacket: number;
+  name: string;
+  day: number;
+}
+/** How many snowmen the mountain keeps (the oldest melt first). */
+export const SNOWMEN_KEPT = 40;
+/** How many notices the inbox keeps. */
+export const NOTICES_KEPT = 60;
+export type InjuryCause = 'collision' | 'conditions' | 'terrain' | 'weather' | 'park' | 'lift' | 'avalanche' | 'vehicle';
+export const INJURY_CAUSES: InjuryCause[] = ['conditions', 'collision', 'terrain', 'weather', 'park', 'lift', 'avalanche', 'vehicle'];
+const noInjuries = (): Record<InjuryCause, number> => ({ collision: 0, conditions: 0, terrain: 0, weather: 0, park: 0, lift: 0, avalanche: 0, vehicle: 0 });
 /** Injuries per hundred guests that people shrug off as part of skiing; above it, word gets round. */
 export const SAFE_RATE = 1;
 
@@ -151,6 +182,7 @@ export interface SaveData {
   lots?: LotData[];
   loan?: number;
   inRed?: number;
+  /** From when a foreclosed resort could take a rescue package: old saves still carry it. */
   bailouts?: number;
   season?: SeasonStats;
   targets?: SeasonTargets;
@@ -163,6 +195,7 @@ export interface SaveData {
   injuryRate?: number;
   difficulty?: Difficulty;
   parkingFee?: number;
+  snowmen?: Snowman[];
 }
 
 const TREE_COST = 12;
@@ -174,7 +207,10 @@ const ARRIVE_LEAD = 1.3;
 export const SCULPT_RADIUS = 42;
 const SCULPT_STRENGTH = 3.2;
 const SCULPT_COST = 9;
-const REFUND = 0.3;
+/** Pulling something down costs this share of what it cost to build (a crew, a crane and a lot of trucks). */
+export const DEMOLISH_SHARE = 0.15;
+/** What it costs to demolish something that cost `built`. */
+export const demolitionCost = (built: number) => Math.max(100, Math.round((built * DEMOLISH_SHARE) / 100) * 100);
 const emptyLedger = (): Ledger => ({ tickets: 0, food: 0, lodging: 0, services: 0, parking: 0, rewards: 0, lifts: 0, wages: 0, energy: 0, upkeep: 0, grooming: 0, interest: 0, marketing: 0, fines: 0, construction: 0 });
 const emptySeason = (): SeasonStats => ({ guests: 0, profit: 0, ratingSum: 0, days: 0 });
 
@@ -184,8 +220,6 @@ export type Roster = Record<StaffRole, string[]>;
 /** Daily wage per member of staff. */
 export const WAGES: Staff = { groomers: 300, mechanics: 400, patrol: 300, operators: 150 };
 export const STAFF_MAX = 8;
-/** While the snowcats work, the empty night passes this much faster (slow enough to watch). */
-const GROOMING_SPEEDUP = 3;
 /** Unlit runs close at dusk and reopen at dawn. */
 export const DUSK = 18.4;
 export const DAWN = 7;
@@ -229,6 +263,11 @@ export class Game {
   readonly skiers: SkierSystem;
   readonly weather: Weather;
   readonly patrol: Patrol;
+  /** Guests left out overnight, or hurt and never fetched, this winter. */
+  snowmen: Snowman[] = [];
+  /** Everything the player has been told lately, oldest first (not saved). */
+  notices: Notice[] = [];
+  private nextNotice = 1;
   /** Slides coming down right now (and their debris), and today's tally. */
   readonly avalanches: Avalanches;
   staff: Staff = { groomers: 1, mechanics: 0, patrol: 1, operators: 3 };
@@ -291,9 +330,8 @@ export class Game {
   loan = 0;
   /** Day-ends in a row spent overdrawn with no credit left. */
   inRed = 0;
-  /** The bank has foreclosed: the clock stops until the player starts again or takes a bailout. */
+  /** Out of money with nobody left to borrow from: the resort has been sold, and the clock has stopped for good. */
   bankrupt = false;
-  bailouts = 0;
   /** Afternoon tickets and hotel guests' passes, as a percentage of the day ticket. */
   afternoonPct = 70;
   stayPct = 85;
@@ -356,9 +394,16 @@ export class Game {
   }
 
   /** The authorities (or the lawyers) want paying. */
-  fine(amount: number, why: string) {
+  fine(amount: number, why: string, at?: Vec2) {
     this.spend(amount, 'fines');
-    this.toast(`${why} Fined $${amount.toLocaleString()}.`, 'bad');
+    this.toast(`${why} Fined $${amount.toLocaleString()}.`, 'bad', at);
+  }
+
+  /** Leave a snowman where a guest was abandoned. */
+  addSnowman(s: Snowman) {
+    this.snowmen.push(s);
+    if (this.snowmen.length > SNOWMEN_KEPT) this.snowmen.shift();
+    this.emit('saveable');
   }
 
   setParkingFee(fee: number) {
@@ -376,8 +421,36 @@ export class Game {
   emit(event: string, ...args: any[]) {
     for (const fn of this.listeners.get(event) ?? []) fn(...args);
   }
-  toast(text: string, kind: 'info' | 'good' | 'bad' = 'info') {
-    this.emit('toast', text, kind);
+  /**
+   * Tell the player something. It pops up for a few seconds and is kept in `notices`, with the
+   * place it is about: `at` if the caller knows it, otherwise wherever the first lift, run,
+   * building or car park named in the text is.
+   */
+  toast(text: string, kind: NoticeKind = 'info', at?: Vec2) {
+    const where = at ?? this.locate(text);
+    const notice: Notice = { id: this.nextNotice++, time: this.time, text, kind, ...(where ? { x: where.x, z: where.z } : {}) };
+    this.notices.push(notice);
+    if (this.notices.length > NOTICES_KEPT) this.notices.shift();
+    this.emit('toast', text, kind, notice);
+  }
+
+  /** Where the thing a message talks about is: the earliest-mentioned lift, run, building or car park. */
+  locate(text: string): Vec2 | null {
+    let best: Vec2 | null = null, at = Infinity, len = 0;
+    const consider = (name: string, x: number, z: number) => {
+      if (name.length < 3) return;
+      const i = text.indexOf(name);
+      // The first name in the sentence wins; of two starting together, the longer ("Base Lodge ticket windows").
+      if (i < 0 || i > at || (i === at && name.length <= len)) return;
+      at = i;
+      len = name.length;
+      best = { x, z };
+    };
+    for (const r of this.runs) consider(r.name, r.plan.x[r.plan.n >> 1], r.plan.z[r.plan.n >> 1]);
+    for (const l of this.lifts) consider(l.name, l.a.x, l.a.z);
+    for (const b of this.buildings) consider(b.name, b.x, b.z);
+    for (const l of this.lots) consider(l.name, l.x, l.z);
+    return best;
   }
 
   // ---------------------------------------------------------------- clock
@@ -405,8 +478,8 @@ export class Game {
 
   tick(realDt: number) {
     if (this.speed === 0 || this.bankrupt) return;
+    // Only the player's own speed setting: the night does not race past by itself.
     let dt = Math.min(realDt, 0.25) * this.speed;
-    if (this.idle) dt *= this.groomers.active || this.patrol.active ? GROOMING_SPEEDUP : NIGHT_SPEEDUP;
     while (dt > 1e-6) {
       const h = Math.min(dt, 0.1);
       this.step(h);
@@ -577,6 +650,8 @@ export class Game {
 
   /** A summer has passed: the snow is new, the machinery has been serviced and a new winter opens. */
   private openSeason() {
+    // Last winter's snowmen went with the thaw.
+    this.snowmen = [];
     for (const r of this.runs) {
       r.madeSnow = 0;
       r.dusting = 0;
@@ -690,25 +765,12 @@ export class Game {
     this.inRed++;
     if (this.inRed >= RED_DAYS) {
       this.bankrupt = true;
-      this.toast('The bank has called in its loans. The resort is in receivership.', 'bad');
+      this.toast('Nobody will lend to you any more. The resort has been sold.', 'bad');
       this.emit('bankrupt');
     } else {
       const left = RED_DAYS - this.inRed;
-      this.toast(`Overdrawn, with no credit left. ${left} day${left === 1 ? '' : 's'} to get back in the black before the bank forecloses.`, 'bad');
+      this.toast(`Overdrawn, with no credit left. ${left} day${left === 1 ? '' : 's'} to get back in the black before the bank forces a sale.`, 'bad');
     }
-  }
-
-  /** A government rescue: the debts are written down and the lifts keep turning, at the cost of every star earned. */
-  bailout() {
-    if (!this.bankrupt) return;
-    this.bankrupt = false;
-    this.inRed = 0;
-    this.bailouts++;
-    this.stars = 0;
-    this.loan = Math.min(this.loan, Math.round(this.loanLimit / 2 / LOAN_STEP) * LOAN_STEP);
-    this.money = 15000;
-    this.toast('A state rescue package keeps the resort open. Spend it carefully.', 'info');
-    this.emit('saveable');
   }
 
   /** Buy advertising: more people want to come for the next few days. */
@@ -945,7 +1007,8 @@ export class Game {
     run.injuriesToday++;
     if (cause === 'conditions') this.ratingEma = Math.max(0, this.ratingEma - 0.2);
     // (Somebody hurt falling off a lift, or buried, is not a comment on the state of the run.)
-    if (run.injuriesToday === 3 && cause !== 'lift' && cause !== 'avalanche') {
+    if (cause === 'vehicle') this.ratingEma = Math.max(0, this.ratingEma - 1);
+    if (run.injuriesToday === 3 && cause !== 'lift' && cause !== 'avalanche' && cause !== 'vehicle') {
       const h = run.hazards();
       const why = h.moguls + h.ice > 0.5 ? 'It is skied out: send a snowcat, or close it.'
         : h.thin > 0.15 ? 'The cover is too thin: close it, or make snow.'
@@ -1072,7 +1135,7 @@ export class Game {
     const road = this.roadById(id);
     if (!road) return;
     this.roads = this.roads.filter((r) => r !== road);
-    this.earn(Math.round(road.cost * REFUND), 'construction');
+    this.spend(demolitionCost(road.cost), 'construction');
     this.changed();
   }
 
@@ -1177,8 +1240,8 @@ export class Game {
     Object.assign(lot, { x: spec.x, z: spec.z, rot: spec.rot, w: spec.w, d: spec.d });
     lot.relayout();
     this.forest.clearBox(lot, LOT_CLEARING);
+    // (Making one smaller costs nothing, and pays nothing back.)
     if (plan.cost > 0) this.spend(plan.cost, 'construction');
-    else if (lot.cost < before) this.earn(Math.round((before - lot.cost) * REFUND), 'construction');
     this.changed();
     return { ok: true, reason: '', item: lot };
   }
@@ -1187,7 +1250,7 @@ export class Game {
     const lot = this.lotById(id);
     if (!lot) return;
     this.lots = this.lots.filter((l) => l !== lot);
-    this.earn(Math.round(lot.cost * REFUND), 'construction');
+    this.spend(demolitionCost(lot.cost), 'construction');
     this.changed();
   }
 
@@ -1294,7 +1357,7 @@ export class Game {
     if (this.money < 0) this.spend(-this.money * OVERDRAFT_RATE, 'interest');
     const l = this.ledger;
     const earned = l.tickets + l.food + l.lodging + l.services + l.parking;
-    // Demolition refunds can leave construction net positive for the day: count that as income.
+    // Anything that leaves construction net positive for the day counts as income.
     const income = earned + l.rewards + Math.max(0, l.construction);
     const running = l.lifts + l.wages + l.energy + l.upkeep + l.grooming + l.interest + l.marketing + l.fines;
     const expenses = -(running + Math.min(0, l.construction));
@@ -1315,7 +1378,7 @@ export class Game {
     this.thoughts.clear();
     this.skiers.turnedAway = [0, 0, 0, 0];
     for (const lift of this.lifts) {
-      lift.ridersToday = lift.tumblesToday = 0;
+      lift.ridersToday = lift.tumblesToday = lift.sideRidersToday = 0;
       lift.costToday = 0;
     }
     for (const r of this.runs) r.visitsToday = r.fallsToday = r.injuriesToday = r.slidesToday = 0;
@@ -1528,7 +1591,7 @@ export class Game {
     }
     this.lifts = this.lifts.filter((l) => l !== lift);
     this.buildings = this.buildings.filter((b) => b.liftId !== id);
-    this.earn(Math.round(lift.plan.cost * REFUND), 'construction');
+    this.spend(demolitionCost(lift.plan.cost), 'construction');
     this.changed();
   }
 
@@ -1536,7 +1599,7 @@ export class Game {
     const run = this.runById(id);
     if (!run) return;
     this.runs = this.runs.filter((r) => r !== run);
-    this.earn(Math.round(runCost(run.plan, run.width, run.kind) * REFUND), 'construction');
+    this.spend(demolitionCost(runCost(run.plan, run.width, run.kind)), 'construction');
     this.changed();
   }
 
@@ -1553,8 +1616,17 @@ export class Game {
       owner.upgrades.delete('cafe');
       owner.version++;
     }
-    this.earn(Math.round(b.type.cost * REFUND), 'construction');
+    this.spend(demolitionCost(b.type.cost), 'construction');
     this.changed();
+  }
+
+  /** What demolishing something would cost, for the prompt before it is done. */
+  demolitionCostOf(kind: 'lift' | 'run' | 'building' | 'road' | 'lot', id: number): number {
+    const built = kind === 'lift' ? this.liftById(id)?.plan.cost
+      : kind === 'run' ? ((r) => (r ? runCost(r.plan, r.width, r.kind) : undefined))(this.runById(id))
+        : kind === 'building' ? this.buildingById(id)?.type.cost
+          : kind === 'road' ? this.roadById(id)?.cost : this.lotById(id)?.cost;
+    return built === undefined ? 0 : demolitionCost(built);
   }
 
   setLiftOpen(id: number, open: boolean) {
@@ -1577,12 +1649,58 @@ export class Game {
     for (const r of this.runs) if (r.kind === 'glade') r.setTrees(this.forest.treesAlong(planPoints(r.plan), r.width * 0.5 + 1));
     this.connectLots();
     this.markObstacles();
+    this.markSlowZones();
     this.traffic.syncLots();
     this.crew.sync();
     this.tickets.sync();
     this.rebuildGraph();
     this.version++;
     this.emit('structures');
+  }
+
+  /**
+   * Where a blue or black run crosses or runs out on to a green one, the faster run gets a slow
+   * zone leading into the meeting: two "SLOW" banners staggered across the middle of it, which
+   * skiers have to turn round, and a stretch where everyone eases off.
+   */
+  private markSlowZones() {
+    const sample = newRunSample();
+    for (const r of this.runs) {
+      r.slowZones = [];
+      r.banners = [];
+      if (r.difficulty < 1 || r.out) continue;
+      const zones: { from: number; to: number }[] = [];
+      for (const g of this.runs) {
+        if (g === r || g.difficulty !== 0 || g.out) continue;
+        let enter = -1;
+        for (let s = 0; s <= r.length + SLOW_STEP; s += SLOW_STEP) {
+          const at = Math.min(s, r.length);
+          r.at(at, sample);
+          const on = s <= r.length && g.nearest(sample.x, sample.z).dist < g.width * 0.5 + 2;
+          if (on && enter < 0) enter = at;
+          if (!on && enter >= 0) {
+            // (A run that sets off from a green one needs no warning: nobody is going fast yet.)
+            if (enter >= SLOW_LEAD + 12) zones.push({ from: enter - SLOW_LEAD, to: Math.min(r.length, Math.min(at, enter + SLOW_MAX)) });
+            enter = -1;
+          }
+        }
+      }
+      zones.sort((a, b) => a.from - b.from);
+      for (const z of zones) {
+        const last = r.slowZones[r.slowZones.length - 1];
+        if (last && z.from <= last.to + 20) {
+          last.to = Math.max(last.to, z.to);
+          continue;
+        }
+        r.slowZones.push(z);
+        // The banners: one either side of the centreline, a few metres apart down the hill.
+        const side = Math.min(5, r.width * 0.17);
+        r.banners.push({ s: z.from + 4, off: -side }, { s: z.from + 14, off: side });
+      }
+      // Something to ski round, not through (snowcats too).
+      for (const b of r.banners) r.obstacles.push({ s: b.s, off: b.off, r: BANNER_RADIUS });
+      if (r.banners.length) r.obstacles.sort((a, b) => a.s - b.s);
+    }
   }
 
   /**
@@ -1718,13 +1836,13 @@ export class Game {
 
   toSave(): SaveData {
     return {
-      v: 2, seed: this.seed, difficulty: this.difficulty, parkingFee: this.parkingFee, money: Math.round(this.money), ticketPrice: this.ticketPrice, time: Math.round(this.time),
+      v: 2, seed: this.seed, difficulty: this.difficulty, parkingFee: this.parkingFee, ...(this.snowmen.length ? { snowmen: this.snowmen.map((s) => ({ ...s, x: Math.round(s.x * 10) / 10, z: Math.round(s.z * 10) / 10 })) } : {}), money: Math.round(this.money), ticketPrice: this.ticketPrice, time: Math.round(this.time),
       ratingEma: Math.round(this.ratingEma), guestsTotal: this.guestsTotal, peakGuests: this.peakGuests, goalIndex: this.goalIndex,
       nextId: this.nextId, history: this.history,
       lifts: this.lifts.map((l) => l.toData()), runs: this.runs.map((r) => r.toData()), buildings: this.buildings.map((b) => b.toData()),
       staff: { ...this.staff }, roster: this.roster, weather: this.weather.toData(), roads: this.roads.map((r) => r.toData()), terrain: this.terrain.edits(), buses: this.buses,
       lots: this.lots.map((l) => l.toData()),
-      loan: this.loan, inRed: this.inRed, bailouts: this.bailouts, season: { ...this.season, profit: Math.round(this.season.profit), ratingSum: Math.round(this.season.ratingSum) },
+      loan: this.loan, inRed: this.inRed, season: { ...this.season, profit: Math.round(this.season.profit), ratingSum: Math.round(this.season.ratingSum) },
       injuryRate: Math.round(this.injuryRate * 100) / 100,
       targets: this.targets, seasonNo: this.seasonNo, stars: this.stars, reports: this.reports, afternoonPct: this.afternoonPct, stayPct: this.stayPct, campaign: this.campaign,
     };
@@ -1763,7 +1881,6 @@ export class Game {
     g.nextId = data.nextId;
     g.loan = data.loan ?? 0;
     g.inRed = data.inRed ?? 0;
-    g.bailouts = data.bailouts ?? 0;
     if (data.season) g.season = { ...data.season };
     g.seasonNo = data.seasonNo ?? 0;
     g.targets = data.targets ?? seasonTargets(g.seasonNo);
@@ -1780,6 +1897,7 @@ export class Game {
     if (data.staff?.operators === undefined) g.staff.operators = Math.min(g.crew.beds, g.crew.posts().length);
     if (data.buses !== undefined) g.buses = Math.min(MAX_BUSES, data.buses);
     g.parkingFee = data.parkingFee ?? PARKING_FEE;
+    g.snowmen = (data.snowmen ?? []).slice(-SNOWMEN_KEPT).map((s) => ({ ...s }));
     // An older save's ids start at 1, which is where a new game puts the base lodge: move it clear.
     if (!g.base) g.addBase();
     else if (!ownBase) g.base.id = g.nextId++;

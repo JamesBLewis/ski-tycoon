@@ -329,3 +329,21 @@ table.days th:first-child, table.days td:first-child { text-align: left; }
   .toasts { top: calc(max(10px, env(safe-area-inset-top)) + 160px); }
   .start h1 { font-size: 28px; }
 }
+
+/* Notification inbox */
+.bell { position: relative; font-size: 16px; }
+.bell .badge {
+  position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
+  background: var(--bad); color: #fff; font-size: 11px; font-weight: 800; line-height: 18px; text-align: center;
+}
+.inbox { display: flex; flex-direction: column; gap: 6px; }
+.notice {
+  display: flex; flex-direction: column; gap: 2px; text-align: left; width: 100%; padding: 8px 10px; border: 0; border-radius: 10px;
+  background: rgba(20, 30, 50, 0.06); color: var(--ink); font: inherit; font-size: 13px; border-left: 4px solid var(--ink-2);
+}
+.notice small { font-size: 11px; font-weight: 700; color: var(--ink-2); }
+.notice.good { border-left-color: var(--good); }
+.notice.bad { border-left-color: var(--bad); }
+.notice.there { cursor: pointer; }
+.notice.there:hover { background: rgba(20, 30, 50, 0.12); }
+.toast.there { cursor: pointer; pointer-events: auto; }

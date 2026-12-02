@@ -11,8 +11,11 @@ export interface Desk {
   /** Direction the queue stretches away from the window. */
   qx: number;
   qz: number;
+  /** Everyone here for a ticket, in order of arrival: the ones at the windows and the line behind them. */
   queue: number[];
-  timer: number;
+  /** Who is at each window (a guest id, or -1 while it is free) and how long their sale has taken so far. */
+  serving: number[];
+  progress: number[];
   staffed: boolean;
   soldToday: number;
   /** Sellers working at once. */
@@ -20,11 +23,17 @@ export interface Desk {
 }
 
 /**
- * Seconds one seller takes over one guest. Slow enough that a busload at two windows is a real
- * queue: that is what a second kiosk, or a bigger base lodge, is for.
+ * Seconds one seller takes over one guest, once that guest is standing at the window (about four
+ * minutes on the game's clock: a pass to print, a card to tap, a question about the weather).
+ * A busload at two windows is a long queue: that is what a second kiosk, or a bigger base lodge, is for.
  */
-export const SERVICE = 1.5;
+export const SERVICE = 2;
 const COLS = 4;
+/** Sellers stand this far apart, and the line forms this far back from the wall. */
+const WINDOW_GAP = 1.9;
+const LINE_BACK = 4;
+/** Roughly how long it takes to step up from the head of the line to a window. */
+const WALK_UP = 0.6;
 
 /** Where the village ticket office hands out passes: the south wall of the welcome centre, facing the bus stop. */
 export const VILLAGE_DESK = { x: VILLAGE.x + 23, z: VILLAGE.z + 60 };
@@ -46,9 +55,15 @@ export class Tickets {
   sync() {
     const old = new Map(this.desks.map((d) => [d.id, d]));
     const make = (id: number, name: string, x: number, z: number, qx: number, qz: number, windows: number): Desk => {
-      const d = old.get(id) ?? { id, name, x, z, qx, qz, queue: [], timer: 0, staffed: false, soldToday: 0, windows };
+      const d: Desk = old.get(id) ?? { id, name, x, z, qx, qz, queue: [], serving: [], progress: [], staffed: false, soldToday: 0, windows };
       old.delete(id);
       Object.assign(d, { name, x, z, qx, qz, windows });
+      // A window for every seller (the lodge may just have been extended).
+      d.serving.length = d.progress.length = windows;
+      for (let w = 0; w < windows; w++) {
+        d.serving[w] ??= -1;
+        d.progress[w] ??= 0;
+      }
       return d;
     };
     const desks: Desk[] = [];
@@ -72,7 +87,7 @@ export class Tickets {
     let best: Desk | null = null, bc = Infinity;
     for (const d of this.desks) {
       // A place in the queue is worth the ground a guest covers in the time it takes to serve it.
-      const cost = Math.hypot(d.x - x, d.z - z) + (d.queue.length * SERVICE * 5.5) / d.windows + (d.staffed ? 0 : 500);
+      const cost = Math.hypot(d.x - x, d.z - z) + (d.queue.length * (SERVICE + WALK_UP) * 5.5) / d.windows + (d.staffed ? 0 : 500);
       if (cost < bc) {
         bc = cost;
         best = d;
@@ -85,12 +100,37 @@ export class Tickets {
     return this.desks.find((d) => d.id === id);
   }
 
-  /** Where the i-th person in line stands. */
-  slot(d: Desk, i: number, out: Vec2): Vec2 {
+  /** Where a guest stands: at their window if they have been called to one, otherwise in the line behind. */
+  slot(d: Desk, id: number, out: Vec2): Vec2 {
+    const w = d.serving.indexOf(id);
+    if (w >= 0) {
+      const col = w - (d.windows - 1) / 2;
+      out.x = d.x + d.qx * 1.3 - d.qz * col * WINDOW_GAP;
+      out.z = d.z + d.qz * 1.3 + d.qx * col * WINDOW_GAP;
+      return out;
+    }
+    // Their place among the people still waiting (a newcomer goes on the end).
+    let i = 0;
+    for (const q of d.queue) {
+      if (q === id) break;
+      if (!d.serving.includes(q)) i++;
+    }
+    return this.lineSlot(d, i, out);
+  }
+
+  /** The i-th place in the line behind the windows. */
+  lineSlot(d: Desk, i: number, out: Vec2): Vec2 {
     const row = Math.floor(i / COLS), col = (i % COLS) - (COLS - 1) / 2;
-    out.x = d.x + d.qx * (2.2 + row * 1.6) - d.qz * col * 1.5;
-    out.z = d.z + d.qz * (2.2 + row * 1.6) + d.qx * col * 1.5;
+    out.x = d.x + d.qx * (LINE_BACK + row * 1.6) - d.qz * col * 1.5;
+    out.z = d.z + d.qz * (LINE_BACK + row * 1.6) + d.qx * col * 1.5;
     return out;
+  }
+
+  /** People waiting behind the windows at this desk. */
+  waiting(d: Desk): number {
+    let n = 0;
+    for (const q of d.queue) if (!d.serving.includes(q)) n++;
+    return n;
   }
 
   get queued(): number {
@@ -106,13 +146,23 @@ export class Tickets {
     for (const d of this.desks) {
       d.staffed = this.game.crew.isStaffed('desk', d.id);
       if (!d.staffed) continue;
-      d.timer = Math.min(d.timer + dt * d.windows, SERVICE * d.windows);
-      while (d.timer >= SERVICE && d.queue.length) {
-        // Only people who have actually reached the front get served.
-        const sk = skiers.get(d.queue[0]);
-        if (!skiers.atDesk(sk)) break;
-        d.timer -= SERVICE;
-        d.queue.shift();
+      for (let w = 0; w < d.windows; w++) {
+        // Whoever was at this window has gone (served, or given up): it is free again.
+        if (d.serving[w] >= 0 && !d.queue.includes(d.serving[w])) d.serving[w] = -1;
+        if (d.serving[w] < 0) {
+          // "Next, please."
+          const next = d.queue.find((q) => !d.serving.includes(q));
+          if (next === undefined) continue;
+          d.serving[w] = next;
+          d.progress[w] = 0;
+        }
+        // The sale starts when they are standing at the window, and takes as long as it takes.
+        const sk = skiers.get(d.serving[w]);
+        if (!skiers.atDesk(sk)) continue;
+        d.progress[w] += dt;
+        if (d.progress[w] < SERVICE) continue;
+        d.queue.splice(d.queue.indexOf(sk.id), 1);
+        d.serving[w] = -1;
         d.soldToday++;
         this.waitAvg += (sk.waited - this.waitAvg) * 0.06;
         skiers.sellTicket(sk);

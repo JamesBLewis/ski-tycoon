@@ -248,6 +248,12 @@ export class Wildlife {
         a.heading += Math.max(-5 * dt, Math.min(5 * dt, diff));
         a.x += (dx / d) * step;
         a.z += (dz / d) * step;
+        // However hard it is running, it goes round the village, never through the edge of it.
+        const vx = a.x - VILLAGE.x, vz = a.z - VILLAGE.z, vd = Math.hypot(vx, vz);
+        if (vd < VILLAGE_RADIUS - 8 && vd > 0.01) {
+          a.x = VILLAGE.x + (vx / vd) * (VILLAGE_RADIUS - 8);
+          a.z = VILLAGE.z + (vz / vd) * (VILLAGE_RADIUS - 8);
+        }
         a.gait += step;
         a.stride += step;
         if (a.stride >= TRACK_STEP[a.kind]) {

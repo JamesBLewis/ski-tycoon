@@ -649,7 +649,8 @@ function station(m: Model, lift: Lift, top: boolean) {
   }
 
   // Operator's hut, beside the loading or unloading point with a window on to it.
-  const hx = up * (leg + 3.4);
+  // (On a lift with singles and ski school lanes it stands further out, clear of where they come through.)
+  const hx = up * (leg + 3.4 + (!top && lift.sideLanes ? QUEUE_LANE_GAP * 2 : 0));
   b.box(hx, 0.4, -1.5, 3.6, 3.4, 3.6, PAL.wood, PAL.snow);
   b.box(hx, 3.8, -1.5, 4.2, 0.3, 4.2, lift.color, PAL.snow);
   w.box(hx - up * 1.85, 2, -1.5, 0.14, 1.2, 2.2, 0xffffff);
@@ -666,7 +667,7 @@ function station(m: Model, lift: Lift, top: boolean) {
   }
   if (!top) {
     // Where the deck stands above the snow, a ramp carries the queue up to it. On level ground it lies buried.
-    const x0 = g / 2 + 3.4, x1 = g / 2 - QUEUE_LANE_GAP * (QUEUE_FENCED_LANES + 1) - 1.5;
+    const x0 = g / 2 + 3.4 + (lift.sideLanes ? QUEUE_LANE_GAP * 2 : 0), x1 = g / 2 - QUEUE_LANE_GAP * (QUEUE_FENCED_LANES + 1) - 1.5;
     const rz0 = g / 2 + 1.2, rz1 = rz0 + 50, y1 = 0.4 - 50 * RAMP_GRADE;
     b.quad([x0, 0.4, rz0], [x1, 0.4, rz0], [x1, y1, rz1], [x0, y1, rz1], PAL.snow);
     b.quad([x1, 0.4, rz0], [x1, -12, rz0], [x1, -12, rz1], [x1, y1, rz1], 0xdfe6f0);
@@ -709,6 +710,17 @@ function loadArea(m: Model, lift: Lift) {
   // Side boards funnel riders from the gates to the board.
   for (const sx of [-1, 1]) {
     const fx = x + sx * (width / 2 + 0.6);
+    if (sx > 0 && lift.sideLanes) {
+      // Singles and ski school come in from this side: the board swings wide to let them through,
+      // and each lane has its own "wait here" line.
+      const wide = x + QUEUE_LANE_GAP * 2.5;
+      b.box(wide, 0.4, wait + 1.1, 0.16, 1.1, 0.16, PAL.steelDark);
+      b.box(fx, 0.4, -LOAD_AT - 0.8, 0.16, 1.1, 0.16, PAL.steelDark);
+      b.beam([wide, 1.3, wait + 1.1], [fx, 1.3, -LOAD_AT - 0.8], 0.11, 0xf2a03d);
+      b.box(x + QUEUE_LANE_GAP, 0.45, wait + 1.9, QUEUE_LANE_GAP - 0.8, 0.05, 0.36, 0xf2c94c);
+      b.box(x + QUEUE_LANE_GAP * 2, 0.45, wait + 1.9, QUEUE_LANE_GAP - 0.8, 0.05, 0.36, 0x3d7dd9);
+      continue;
+    }
     for (const fz of [wait - 0.4, (wait - LOAD_AT) / 2, -LOAD_AT - 0.8]) b.box(fx, 0.4, fz, 0.16, 1.1, 0.16, PAL.steelDark);
     b.beam([fx, 1.3, wait - 0.4], [fx, 1.3, -LOAD_AT - 0.8], 0.11, 0xf2a03d);
   }
@@ -844,19 +856,43 @@ function queueFences(b: MeshBuilder, lift: Lift, height: (x: number, z: number) 
     const x = lift.a.x - lift.dirX * back + sideX * side, z = lift.a.z - lift.dirZ * back + sideZ * side;
     return [x, height(x, z), z];
   };
-  // One fence either side of each lane; alternate ends are left open so the line can turn.
-  for (let k = 0; k <= QUEUE_FENCED_LANES; k++) {
-    const side = lift.gauge * 0.5 + QUEUE_LANE_GAP * 0.5 - k * QUEUE_LANE_GAP;
-    const inner = k > 0 && k < QUEUE_FENCED_LANES;
-    const from = inner && k % 2 === 0 ? near + 3.4 : near;
-    const to = inner && k % 2 === 1 ? far - 3.4 : far;
-    const posts = Math.max(2, Math.round((to - from) / 4.2));
+  const run = (back0: number, side0: number, back1: number, side1: number, rope = 0xf2a03d) => {
+    const posts = Math.max(1, Math.round(Math.hypot(back1 - back0, side1 - side0) / 4.2));
     let prev: [number, number, number] | null = null;
     for (let i = 0; i <= posts; i++) {
-      const p = at(from + ((to - from) * i) / posts, side);
-      b.box(p[0], p[1] - 1, p[2], 0.26, 2.5, 0.26, PAL.woodDark, 0xf2a03d);
-      if (prev) b.beam([prev[0], prev[1] + 1.25, prev[2]], [p[0], p[1] + 1.25, p[2]], 0.12, 0xf2a03d);
+      const p = at(back0 + ((back1 - back0) * i) / posts, side0 + ((side1 - side0) * i) / posts);
+      b.box(p[0], p[1] - 1, p[2], 0.26, 2.5, 0.26, PAL.woodDark, rope);
+      if (prev) b.beam([prev[0], prev[1] + 1.25, prev[2]], [p[0], p[1] + 1.25, p[2]], 0.12, rope);
       prev = p;
+    }
+  };
+  const fenceAt = (k: number) => lift.gauge * 0.5 + QUEUE_LANE_GAP * 0.5 - k * QUEUE_LANE_GAP;
+  // One fence either side of each lane. An inner fence stops short at the end the line turns round.
+  for (let k = 0; k <= QUEUE_FENCED_LANES; k++) {
+    const inner = k > 0 && k < QUEUE_FENCED_LANES;
+    run(inner && k % 2 === 0 ? near + 3.4 : near, fenceAt(k), inner && k % 2 === 1 ? far - 3.4 : far, fenceAt(k));
+  }
+  // Each turn is closed off across its end, so the maze is one fenced path from the turnstiles to
+  // the wait line: lanes 0 and 1 at the far end, 1 and 2 at the station end, and so on.
+  for (let k = 0; k + 2 <= QUEUE_FENCED_LANES; k++) {
+    const end = k % 2 === 0 ? far : near;
+    run(end, fenceAt(k), end, fenceAt(k + 2));
+  }
+  if (!lift.sideLanes) return;
+  // The singles lane and the ski school lane: straight, on the operator's side of the maze, each
+  // with its own colour of rope and a board over the way in.
+  const lanes: [number, number, number][] = [[-1, 0xf2c94c, 0x1d2433], [-2, 0x3d7dd9, 0xffffff]];
+  for (const [k, colour, ink] of lanes) {
+    run(near, fenceAt(k), far, fenceAt(k), colour);
+    const mid = (fenceAt(k) + fenceAt(k + 1)) / 2;
+    const l = at(far + 1.2, fenceAt(k + 1) - 0.3), r = at(far + 1.2, fenceAt(k) + 0.3), c = at(far + 1.2, mid);
+    for (const p of [l, r]) b.box(p[0], p[1] - 1, p[2], 0.3, 5.2, 0.3, PAL.steelDark);
+    b.beam([l[0], l[1] + 3.8, l[2]], [r[0], r[1] + 3.8, r[2]], 0.9, colour);
+    // (A stripe for the lettering: one bar for singles, two for a class.)
+    const bars = k === -1 ? 1 : 2;
+    for (let i = 0; i < bars; i++) {
+      const o = (i - (bars - 1) / 2) * 0.9;
+      b.box(c[0] + sideX * o - lift.dirX * 0.47, Math.max(l[1], r[1]) + 3.5, c[2] + sideZ * o - lift.dirZ * 0.47, 0.34, 0.6, 0.34, ink);
     }
   }
 }
@@ -1135,7 +1171,7 @@ export function treeGeometry(old: boolean): THREE.BufferGeometry {
 }
 
 /** Guests are drawn as four instanced parts so jackets and hats can be tinted per person. */
-export function skierParts(): Record<'jacket' | 'hat' | 'skis' | 'board' | 'skisCarried' | 'boardCarried', THREE.BufferGeometry> {
+export function skierParts(): Record<'jacket' | 'hat' | 'skis' | 'board' | 'skisCarried' | 'boardCarried' | 'bare' | 'oneSki', THREE.BufferGeometry> {
   const white = 0xffffff;
   const jacket = new MeshBuilder();
   jacket.box(0, 1.3, 0, 1.25, 1.5, 0.85, white);
@@ -1168,7 +1204,100 @@ export function skierParts(): Record<'jacket' | 'hat' | 'skis' | 'board' | 'skis
   const boardCarried = new MeshBuilder();
   body(boardCarried);
   boardCarried.box(1.12, 0.7, 0, 0.16, 2.9, 0.85, 0x3a3f8f);
-  return { jacket: jacket.build(), hat: hat.build(), skis: skis.build(), board: board.build(), skisCarried: skisCarried.build(), boardCarried: boardCarried.build() };
+  // After a crash: both skis gone, or one ski and one pole still attached.
+  const bare = new MeshBuilder();
+  body(bare);
+  const oneSki = new MeshBuilder();
+  body(oneSki);
+  oneSki.box(-0.32, 0, 0.25, 0.26, 0.1, 3.5, 0x39414f);
+  oneSki.beam([-0.95, 1.9, 0.3], [-1.05, 0.1, -0.5], 0.08, PAL.steelDark);
+  return {
+    jacket: jacket.build(), hat: hat.build(), skis: skis.build(), board: board.build(), skisCarried: skisCarried.build(), boardCarried: boardCarried.build(),
+    bare: bare.build(), oneSki: oneSki.build(),
+  };
+}
+
+/**
+ * A "SLOW" banner: yellow cloth between two red poles, a warning triangle above the word. It faces
+ * +Z (up the hill, once placed) and reads the same from behind.
+ */
+export function slowBanner(): THREE.BufferGeometry {
+  const b = new MeshBuilder();
+  const red = 0xd9342b, yellow = 0xf7d21e, ink = 0x2a2f3a;
+  for (const x of [-1.25, 1.25]) b.box(x, 0, 0, 0.12, 3.3, 0.12, red);
+  b.box(0, 0.9, 0, 2.4, 2.1, 0.06, yellow);
+  // Guy ropes to the snow.
+  b.beam([-1.25, 2.9, 0], [-2.1, 0, 0.5], 0.04, ink);
+  b.beam([1.25, 2.9, 0], [2.1, 0, 0.5], 0.04, ink);
+  // Five-row dot letters, and a triangle with an exclamation mark, on both faces.
+  const letters: Record<string, string[]> = {
+    S: ['111', '100', '111', '001', '111'],
+    L: ['100', '100', '100', '100', '111'],
+    O: ['111', '101', '101', '101', '111'],
+    W: ['10001', '10001', '10101', '10101', '01010'],
+  };
+  const px = 0.11;
+  for (const face of [1, -1]) {
+    const z = face * 0.04;
+    let x = -((3 + 3 + 3 + 5) * px + 3 * px * 1.2) / 2;
+    for (const ch of 'SLOW') {
+      const rows = letters[ch];
+      rows.forEach((row, r) => {
+        for (let c = 0; c < row.length; c++) {
+          if (row[c] === '1') b.box(face * (x + (c + 0.5) * px), 1.05 + (4 - r) * px, z, px, px, 0.03, ink);
+        }
+      });
+      x += (rows[0].length + 1.2) * px;
+    }
+    // The triangle, in three red bars, with its mark.
+    b.beam([-0.62, 1.82, z], [0.62, 1.82, z], 0.12, red);
+    b.beam([-0.62, 1.82, z], [0, 2.82, z], 0.12, red);
+    b.beam([0.62, 1.82, z], [0, 2.82, z], 0.12, red);
+    b.box(0, 2.12, z, 0.1, 0.36, 0.03, ink);
+    b.box(0, 1.94, z, 0.1, 0.1, 0.03, ink);
+  }
+  return b.build();
+}
+
+/**
+ * A snowman, for a guest nobody came for: three lumps of snow with coal eyes, a carrot and stick
+ * arms, their skis planted behind. The hat and the scarf are separate so that they can be tinted
+ * with what the guest was wearing.
+ */
+export function snowmanParts(): { body: THREE.BufferGeometry; hat: THREE.BufferGeometry; scarf: THREE.BufferGeometry } {
+  const snow = 0xf4f7fc, shade = 0xdfe6f0, coal = 0x1d2433;
+  const body = new MeshBuilder();
+  body.cyl(0, 0, 0, 1.15, 1.5, 7, shade, 0.9, snow);
+  body.cyl(0, 1.35, 0, 0.88, 1.15, 7, shade, 0.66, snow);
+  body.cyl(0, 2.35, 0, 0.6, 0.9, 7, shade, 0.46, snow);
+  // Face (looking down +Z), buttons and arms.
+  body.box(-0.22, 2.9, 0.56, 0.14, 0.14, 0.1, coal);
+  body.box(0.22, 2.9, 0.56, 0.14, 0.14, 0.1, coal);
+  body.beam([0, 2.72, 0.55], [0, 2.66, 1.15], 0.13, 0xf2893d);
+  for (const y of [1.65, 2.0]) body.box(0, y, 0.86, 0.14, 0.14, 0.1, coal);
+  body.beam([-0.8, 2.0, 0], [-1.9, 2.6, 0.2], 0.09, 0x6b4a2f);
+  body.beam([0.8, 2.0, 0], [1.9, 2.5, -0.1], 0.09, 0x6b4a2f);
+  // Their skis, stuck upright in the snow behind them, crossed.
+  body.beam([-0.5, 0, -1.1], [0.35, 3.6, -1.25], 0.22, 0x39414f);
+  body.beam([0.5, 0, -1.1], [-0.35, 3.6, -1.25], 0.22, 0x39414f);
+  const hat = new MeshBuilder();
+  hat.box(0, 3.2, 0, 0.9, 0.42, 0.9, 0xffffff);
+  hat.box(0, 3.62, 0, 0.32, 0.28, 0.32, 0xffffff);
+  const scarf = new MeshBuilder();
+  scarf.cyl(0, 2.22, 0, 0.74, 0.26, 7, 0xffffff);
+  scarf.box(0.45, 1.5, 0.62, 0.3, 0.8, 0.12, 0xffffff);
+  return { body: body.build(), hat: hat.build(), scarf: scarf.build() };
+}
+
+/** A ski and a pole on their own, lying flat with their length along +Z: what a crash leaves on the snow. */
+export function looseGear(): { ski: THREE.BufferGeometry; pole: THREE.BufferGeometry } {
+  const ski = new MeshBuilder();
+  ski.box(0, 0, 0, 0.26, 0.1, 3.5, 0x39414f);
+  ski.box(0, 0.1, -0.2, 0.22, 0.14, 0.5, 0x8a93a0);
+  const pole = new MeshBuilder();
+  pole.box(0, 0, 0, 0.09, 0.09, 2.3, PAL.steelDark);
+  pole.box(0, 0, 1.05, 0.3, 0.06, 0.3, 0x2b3038);
+  return { ski: ski.build(), pole: pole.build() };
 }
 
 /**

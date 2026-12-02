@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { DIFFICULTIES } from '../src/config';
 import { BASE_LEVELS } from '../src/sim/buildings';
 import { buildDemo, DEMO_SEED } from '../src/sim/demo';
-import { Game, SWEEP_AFTER, SWEEP_BY } from '../src/sim/game';
+import { BANNER_RADIUS, Game, SLOW_LEAD, SWEEP_AFTER, SWEEP_BY } from '../src/sim/game';
+import { newRunSample } from '../src/sim/runs';
 import { BRAVE, LIFT_TYPES, LOAD_AT, planLift, UNLOAD_AT, type Carrier } from '../src/sim/lifts';
 import { FINE_ABANDONED, FINE_NIGHT, GIVE_UP_AFTER } from '../src/sim/patrol';
 import { St } from '../src/sim/skiers';
@@ -285,7 +286,9 @@ describe('ski patrol', () => {
     for (let i = 0; i < (GIVE_UP_AFTER + 3) * 10; i++) game.tick(0.1);
     expect(game.patrol.abandonedToday).toBeGreaterThanOrEqual(1);
     expect(game.ledger.fines).toBeLessThanOrEqual(fines - FINE_ABANDONED);
-    expect(sk.state).not.toBe(St.Hurt);
+    // Nobody is lying there any more: only the snowman they left behind.
+    expect(sk.alive).toBe(false);
+    expect(game.snowmen.some((s) => s.name === sk.name)).toBe(true);
   }, 30000);
 
   it('sends a patroller, with a sled or a dog, to bring a casualty down', () => {
@@ -342,7 +345,8 @@ describe('runs that meet lifts', () => {
 
     // Take the lifts away and the run is clear again.
     for (const l of [...game.lifts]) game.removeLift(l.id);
-    expect(game.runs.every((r) => r.obstacles.length === 0)).toBe(true);
+    // (All that is left to steer round are the SLOW banners.)
+    expect(game.runs.every((r) => r.obstacles.every((o) => o.r === BANNER_RADIUS))).toBe(true);
   });
 
   it('keeps skiers out of the pads all day', () => {
@@ -422,4 +426,80 @@ describe('surface lifts on steep ground', () => {
     expect(built.lifts.every((l) => l.steep === 0)).toBe(true);
     expect(built.lifts.some((l) => l.type.key === 'carpet')).toBe(true);
   });
+});
+
+describe('where a faster run meets a green one', () => {
+  it('puts up SLOW banners above the meeting, on the faster run only', () => {
+    const game = demo();
+    const zoned = game.runs.filter((r) => r.slowZones.length > 0);
+    expect(zoned.length).toBeGreaterThan(1);
+    const greens = game.runs.filter((r) => r.difficulty === 0);
+    for (const g of greens) {
+      expect(g.slowZones).toEqual([]);
+      expect(g.banners).toEqual([]);
+    }
+    const sample = newRunSample();
+    const onGreen = (r: (typeof zoned)[number], s: number) => {
+      r.at(s, sample);
+      return greens.some((g) => g.nearest(sample.x, sample.z).dist < g.width * 0.5 + 2);
+    };
+    for (const r of zoned) {
+      expect(r.difficulty).toBeGreaterThanOrEqual(1);
+      expect(r.banners.length).toBe(r.slowZones.length * 2);
+      r.slowZones.forEach((z, i) => {
+        // The warning starts on clear snow, a little way above where the green comes in.
+        expect(z.to).toBeGreaterThan(z.from + SLOW_LEAD - 1);
+        expect(onGreen(r, z.from)).toBe(false);
+        expect(onGreen(r, z.from + SLOW_LEAD + 2)).toBe(true);
+        expect(r.slowAt(z.from + 1)).toBe(true);
+        expect(r.slowAt(z.from - 5)).toBe(false);
+        // Two banners at the top of it, one either side of the middle, staggered down the hill.
+        const [a, b] = r.banners.slice(i * 2, i * 2 + 2);
+        expect(a.off).toBeLessThan(0);
+        expect(b.off).toBeGreaterThan(0);
+        expect(Math.abs(a.off)).toBeLessThan(r.width * 0.25);
+        expect(a.s).toBeGreaterThanOrEqual(z.from);
+        expect(b.s).toBeGreaterThan(a.s + 5);
+        expect(b.s).toBeLessThan(z.from + SLOW_LEAD);
+        // They are there to be skied round.
+        for (const banner of [a, b]) {
+          expect(r.obstacles.some((o) => o.s === banner.s && o.off === banner.off && o.r === BANNER_RADIUS)).toBe(true);
+          expect(Math.abs(r.dodge(banner.s, banner.off, banner.off + 9) - banner.off)).toBeGreaterThan(BANNER_RADIUS);
+        }
+      });
+    }
+    // Rope the greens off and there is nothing left to warn about.
+    for (const g of greens) game.setRunShut(g.id, true);
+    expect(game.runs.every((r) => r.slowZones.length === 0 && r.banners.length === 0)).toBe(true);
+    expect(game.runs.every((r) => r.obstacles.every((o) => o.r !== BANNER_RADIUS))).toBe(true);
+  });
+
+  it('slows skiers down through it', () => {
+    const game = demo();
+    const zoned = game.runs.filter((r) => r.slowZones.length > 0);
+    let inside = 0, insideN = 0, above = 0, aboveN = 0, fastest = 0;
+    for (let i = 0; i < 400000 && game.hour < 15.5; i++) {
+      game.tick(0.1);
+      if (i % 5) continue;
+      for (const sk of game.skiers.pool) {
+        if (!sk.alive || sk.state !== St.Ski) continue;
+        const run = zoned.find((r) => r.id === sk.runId);
+        if (!run) continue;
+        const z = run.slowZones[0];
+        if (sk.s > z.from + 25 && sk.s < z.to) {
+          inside += sk.v;
+          insideN++;
+          fastest = Math.max(fastest, sk.v);
+        } else if (sk.s > z.from - 60 && sk.s < z.from - 10) {
+          above += sk.v;
+          aboveN++;
+        }
+      }
+    }
+    expect(insideN).toBeGreaterThan(30);
+    expect(aboveN).toBeGreaterThan(30);
+    expect(inside / insideN).toBeLessThan((above / aboveN) * 0.85);
+    // Nobody is still flat out once they are well into it.
+    expect(fastest).toBeLessThan(20);
+  }, 60000);
 });

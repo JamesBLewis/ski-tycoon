@@ -363,6 +363,18 @@ export class Run {
    * across, radius). Skiers steer round them. Set by `Game.changed`.
    */
   obstacles: { s: number; off: number; r: number }[] = [];
+  /**
+   * Stretches where this run comes down on to a green one: skiers are warned to slow down, by
+   * `banners` staggered across the middle of the piste just above each. Set by `Game.changed`.
+   */
+  slowZones: { from: number; to: number }[] = [];
+  banners: { s: number; off: number }[] = [];
+
+  /** Whether `s` down the run is inside a slow zone. */
+  slowAt(s: number): boolean {
+    for (const z of this.slowZones) if (s >= z.from && s <= z.to) return true;
+    return false;
+  }
   /** Ski patrol has skied it since the lifts closed: nobody is left on it, and the snowcats may start. */
   swept = false;
   /** A snowcat has been called out to it in the daytime: closed until the cat has finished. */
@@ -453,7 +465,7 @@ export class Run {
    * Steer a line round whatever is standing on the piste: a padded lift tower, or a terminal behind
    * its rope fence. Like `dodgeTrees`, but the berth depends on the size of the thing.
    */
-  dodge(s: number, off: number, from = off): number {
+  dodge(s: number, off: number, from = off, extra = 0): number {
     // The stretch of the run's width that is blocked around `off`. A terminal is a row of
     // overlapping circles, so the blocked stretches are merged: stepping out of one must not
     // mean stepping into the next.
@@ -461,10 +473,11 @@ export class Run {
     for (let grown = true; grown;) {
       grown = false;
       for (const o of this.obstacles) {
-        const reach = o.r + 10;
+        // (`extra`: more room for something wider than a skier, and more warning to swing out in.)
+        const reach = o.r + 10 + extra * 2;
         const ds = Math.abs(o.s - s);
         if (ds >= reach) continue;
-        const berth = (o.r + 1.4) * Math.sqrt(1 - ds / reach);
+        const berth = (o.r + 1.4 + extra) * Math.sqrt(1 - ds / reach);
         const lo = o.off - berth, hi = o.off + berth;
         if (lo < b && hi > a && (lo < a || hi > b)) {
           a = Math.min(a, lo);

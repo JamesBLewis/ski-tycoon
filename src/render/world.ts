@@ -16,6 +16,7 @@ import type { Lift, LiftPlan } from '../sim/lifts';
 import { ROCK_SHAPES } from '../world/rocks';
 import { MADE_SNOW_MAX, mogulSpots, newRunSample, type RunPlan } from '../sim/runs';
 import { DEBRIS_TIME } from '../sim/avalanche';
+import { SNOWMEN_KEPT } from '../sim/game';
 import { MOGUL_MAX_H, mogulProfile } from '../sim/moguls';
 import { St } from '../sim/skiers';
 import type { Terrain } from '../world/terrain';
@@ -23,7 +24,7 @@ import { GroundTexture } from './ground';
 import { MeshBuilder } from './meshkit';
 import {
   anchorGeometry, BAR_HINGE, barGeometry, birdGeometry, dogGeometry, DOOR_TRAVEL, doorGeometry, operatorGeometry, riderGeometry, gatePaddles, paddleGeometry, trackGeometry, type GatePaddle, HOOD_HINGE, hoodGeometry, lotProps, boxGeometry, buildingModel, busGeometry, emuGeometry, kangarooGeometry, wombatGeometry, carGeometry, carrierGeometry, snowmobileGeometry, floodlightGeometry, kickerGeometry, liftStructure, markerGeometry, PAL, rockGeometry,
-  patrolGeometry, railGeometry, skierParts, snowcatModel, snowGunGeometry, treeGeometry, villageModel, type Model,
+  looseGear, patrolGeometry, railGeometry, skierParts, slowBanner, snowmanParts, snowcatModel, snowGunGeometry, treeGeometry, villageModel, type Model,
 } from './models';
 
 interface LightKey {
@@ -70,6 +71,8 @@ export interface Ring {
 }
 
 /** Everything drawn in 3D: the mountain, structures, guests, lighting and build previews. */
+const LOOSE_GEAR = 48;
+const BANNERS = 64;
 const DEBRIS_LUMPS = 260;
 const CLOUD_PUFFS = 66;
 /** A steady pseudo-random number in 0..1 for a whole-number key (the same lump lands in the same place every frame). */
@@ -124,7 +127,16 @@ export class World {
   private markers: THREE.InstancedMesh | null = null;
   private jacketMesh!: THREE.InstancedMesh;
   private hatMesh!: THREE.InstancedMesh;
-  /** Lower-body and gear variants: skis on, board on, skis carried, board carried. */
+  /** "SLOW" banners where a faster run comes down on to a green one. */
+  private bannerMesh!: THREE.InstancedMesh;
+  private bannersShown = '';
+  /** Snowmen where guests were left out: body, and the hat and scarf in that guest's colours. */
+  private snowmanMeshes: THREE.InstancedMesh[] = [];
+  private snowmenShown = '';
+  /** Skis and poles knocked off in a crash, lying where they landed. */
+  private looseSkis!: THREE.InstancedMesh;
+  private loosePoles!: THREE.InstancedMesh;
+  /** Lower-body and gear variants: skis on, board on, skis carried, board carried, no skis, one ski. */
   private gearMeshes: THREE.InstancedMesh[] = [];
   private cats: THREE.Group[] = [];
   /** Each snowcat's headlamps, the pool they throw on the snow, and the beam at night. */
@@ -454,7 +466,30 @@ export class World {
     };
     this.jacketMesh = mk(parts.jacket);
     this.hatMesh = mk(parts.hat);
-    this.gearMeshes = [mk(parts.skis), mk(parts.board), mk(parts.skisCarried), mk(parts.boardCarried)];
+    this.gearMeshes = [mk(parts.skis), mk(parts.board), mk(parts.skisCarried), mk(parts.boardCarried), mk(parts.bare), mk(parts.oneSki)];
+    this.bannerMesh = new THREE.InstancedMesh(slowBanner(), this.structMat, BANNERS);
+    this.bannerMesh.frustumCulled = false;
+    this.bannerMesh.castShadow = true;
+    this.bannerMesh.count = 0;
+    this.scene.add(this.bannerMesh);
+    const sm = snowmanParts();
+    const tinted = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+    this.snowmanMeshes = [sm.body, sm.hat, sm.scarf].map((geo, k) => {
+      const m = new THREE.InstancedMesh(geo, k === 0 ? this.structMat : tinted, SNOWMEN_KEPT);
+      m.frustumCulled = false;
+      m.castShadow = true;
+      m.count = 0;
+      this.scene.add(m);
+      return m;
+    });
+    const loose = looseGear();
+    this.looseSkis = new THREE.InstancedMesh(loose.ski, this.structMat, LOOSE_GEAR);
+    this.loosePoles = new THREE.InstancedMesh(loose.pole, this.structMat, LOOSE_GEAR);
+    for (const m of [this.looseSkis, this.loosePoles]) {
+      m.frustumCulled = false;
+      m.count = 0;
+      this.scene.add(m);
+    }
     const pg = patrolGeometry();
     const mkPatrol = (geo: THREE.BufferGeometry) => {
       const m = new THREE.InstancedMesh(geo, this.structMat, 12);
@@ -890,6 +925,7 @@ export class World {
     // Guests.
     let colorDirty = false;
     const pool = game.skiers.pool;
+    let loose = 0;
     for (let i = 0; i < pool.length; i++) {
       const sk = pool[i];
       if (!sk.alive || sk.hidden) {
@@ -915,7 +951,14 @@ export class World {
       // (Somebody under an avalanche shows as an arm and a ski tip, if that.)
       d.position.set(sk.x, sk.y + (sk.buried ? -0.2 : fallen ? 0.5 : walking ? Math.abs(Math.sin(step)) * 0.26 : 0), sk.z);
       if (walking) d.rotation.set(0, sk.heading, Math.sin(step) * 0.07, 'YXZ');
-      else if (sk.boarder) d.rotation.set(sk.state === St.Ski ? sk.lean : 0, sk.heading - Math.PI / 2 + (sk.state === St.Ski ? 0 : Math.PI / 2), fallen ? 1.35 : 0, 'YXZ');
+      else if (sk.boarder) {
+        // A boarder stands side-on to the way the board is going: riding, and skating along the
+        // flat with one foot out too. Only on a chair (or flat on their back) do they face front.
+        const skating = sk.state === St.Queue || sk.state === St.Load || sk.state === St.Walk;
+        const push = skating ? Math.sin((sk.x + sk.z) * 1.7) : 0;
+        d.rotation.set(sk.state === St.Ski ? sk.lean : push * 0.09, sk.heading - (sk.state === St.Ski || skating ? Math.PI / 2 : 0), fallen ? 1.35 : 0, 'YXZ');
+        if (skating) d.position.y += Math.abs(push) * 0.1;
+      }
       else d.rotation.set(fallen ? -1.35 : 0, sk.heading, sk.lean, 'YXZ');
       if (sk.air >= 0 && sk.state === St.Ski && sk.airKind === 'kicker') {
         // Airborne off a kicker: boarders spin a 360, skiers tuck back into a grab.
@@ -926,9 +969,23 @@ export class World {
       d.updateMatrix();
       this.jacketMesh.setMatrixAt(i, d.matrix);
       this.hatMesh.setMatrixAt(i, d.matrix);
-      const gear = (walking ? 2 : 0) + (sk.boarder ? 1 : 0);
-      for (let g = 0; g < 4; g++) this.gearMeshes[g].setMatrixAt(i, g === gear ? d.matrix : this.zero);
+      const gear = !sk.boarder && sk.lostSkis && !walking ? (sk.lostSkis >= 2 ? 4 : 5) : (walking ? 2 : 0) + (sk.boarder ? 1 : 0);
+      for (let g = 0; g < this.gearMeshes.length; g++) this.gearMeshes[g].setMatrixAt(i, g === gear ? d.matrix : this.zero);
+      // What came off is scattered a few metres round them, wherever it happened to stop.
+      for (let k = 0; k < sk.lostSkis && loose < LOOSE_GEAR; k++, loose++) {
+        for (const [mesh, salt] of [[this.looseSkis, 3], [this.loosePoles, 11]] as const) {
+          const a = hash01(sk.id * 13 + k * 5 + salt) * Math.PI * 2, r = 2 + hash01(sk.id * 7 + k * 3 + salt) * 3.2;
+          const gx = sk.x + Math.cos(a) * r, gz = sk.z + Math.sin(a) * r;
+          d.position.set(gx, game.terrain.heightAt(gx, gz) + 0.08, gz);
+          d.rotation.set(0, hash01(sk.id * 3 + k + salt) * Math.PI * 2, 0);
+          d.scale.setScalar(1.22);
+          d.updateMatrix();
+          mesh.setMatrixAt(loose, d.matrix);
+        }
+      }
     }
+    this.looseSkis.count = this.loosePoles.count = loose;
+    if (loose) this.looseSkis.instanceMatrix.needsUpdate = this.loosePoles.instanceMatrix.needsUpdate = true;
     for (const m of [this.jacketMesh, this.hatMesh, ...this.gearMeshes]) m.instanceMatrix.needsUpdate = true;
     if (colorDirty) {
       this.jacketMesh.instanceColor!.needsUpdate = true;
@@ -1144,6 +1201,53 @@ export class World {
     this.sledMesh.count = sleds;
     this.dogMesh.count = dogs;
     for (const mesh of [this.patrolMesh, this.sledMesh, this.dogMesh]) mesh.instanceMatrix.needsUpdate = true;
+
+    // "SLOW" banners: rebuilt when the runs change.
+    let bkey = '';
+    for (const r of game.runs) if (r.banners.length) bkey += `${r.id}:${r.banners.map((b) => Math.round(b.s)).join(',')};`;
+    if (bkey !== this.bannersShown) {
+      this.bannersShown = bkey;
+      let n = 0;
+      const bs = this.slideSample;
+      for (const r of game.runs) {
+        for (const b of r.banners) {
+          if (n >= BANNERS) break;
+          r.at(b.s, bs);
+          const x = bs.x - bs.tz * b.off, z = bs.z + bs.tx * b.off;
+          d.position.set(x, game.terrain.heightAt(x, z), z);
+          // Square across the run, facing the skiers coming down.
+          d.rotation.set(0, Math.atan2(-bs.tx, -bs.tz), 0);
+          d.scale.setScalar(1.15);
+          d.updateMatrix();
+          this.bannerMesh.setMatrixAt(n++, d.matrix);
+        }
+      }
+      this.bannerMesh.count = n;
+      this.bannerMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    // Snowmen: they only change when somebody new is left out, or the season turns.
+    const key = `${game.snowmen.length}:${game.snowmen[0]?.name ?? ''}:${game.snowmen[game.snowmen.length - 1]?.name ?? ''}`;
+    if (key !== this.snowmenShown) {
+      this.snowmenShown = key;
+      const [body, hat, scarf] = this.snowmanMeshes;
+      game.snowmen.forEach((s, i) => {
+        d.position.set(s.x, game.terrain.heightAt(s.x, s.z), s.z);
+        // Each one faces its own way, looking down towards the village.
+        d.rotation.set(0, hash01(i * 5 + Math.round(s.x)) * 1.6 - 0.8, 0);
+        d.scale.setScalar(1.25);
+        d.updateMatrix();
+        for (const m of this.snowmanMeshes) m.setMatrixAt(i, d.matrix);
+        hat.setColorAt(i, this.tmpC.setHex(s.hat));
+        scarf.setColorAt(i, this.tmpC.setHex(s.jacket));
+      });
+      for (const m of this.snowmanMeshes) {
+        m.count = game.snowmen.length;
+        m.instanceMatrix.needsUpdate = true;
+        if (m.instanceColor) m.instanceColor.needsUpdate = true;
+      }
+      void body;
+    }
 
     // Avalanches: a boiling front coming down the run, and the lumps it leaves behind.
     let lumps = 0, puffs = 0;

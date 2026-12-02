@@ -57,7 +57,8 @@ bank will lend.
    sells them (and food, and has the toilets): tap it to **extend** it when the morning queue gets long, and put a
    kiosk wherever else guests arrive.
    Buildings snap to roads (facing them) and square up to their neighbours; turn **Snap** off to place them freely.
-7. Tap a lift for its hours, comfort score and **upgrades**. Tap a run for its snow, grooming and upgrades
+7. Tap a lift for its hours, comfort score and **upgrades**. A chair with three or more seats can have **singles and
+   ski school lanes**: singles fill the seats the main line leaves empty, and classes get every other chair. Tap a run for its snow, grooming and upgrades
    (snowmaking, floodlights, winch anchor, terrain park).
 8. Tap a guest to read their thoughts and see how well they ski. The **Guests** panel shows the most common
    thoughts, which tell you what to fix.
@@ -66,7 +67,8 @@ bank will lend.
 10. **Shape** moves earth: level a bench for a building, soften a pitch, or build a ramp.
 11. A winter is 14 days, June to October. The card under the goal shows the board's three targets for it: guests,
     operating profit and average rating. Each one met by the last day is a star and a cash bonus, and next winter
-    they ask for more. Stay overdrawn with no credit left for three days and the bank forecloses.
+    they ask for more. Stay overdrawn with no credit left for three days and the game is over: nobody will lend to
+    you, and the resort is sold.
 12. **Build → Ski Hire** and **Ski School** near where guests arrive; **Chalet** and **Hotel** anywhere a lift, a run
     or the village is a short walk away, including half way up the mountain.
 13. Keep the snow in order. A run left to turn to ice and moguls is still signed with its grade, guests of that
@@ -114,7 +116,8 @@ bank will lend.
   resort's safety record by cause; a poor record, above all one caused by neglected snow, costs reputation and
   keeps people away. A run can be roped off until the snowcats have been.
 - **Grooming**: snowcats leave the shed after closing, drive up the pistes and groom each booked run lane by lane,
-  once ski patrol has swept it. A run with a cat on it is closed. Too many runs for the fleet and some are not
+  once ski patrol has swept it. They swing round in a half-circle at the end of each lane, go round lift towers and
+  terminals, and slow down and steer round anybody still on the hill (with a small chance of clipping them). A run with a cat on it is closed. Too many runs for the fleet and some are not
   finished by morning.
 - **Ski patrol**: patrollers with a rescue toboggan or an avalanche dog (which runs ahead of them and rides the chair
   beside them). They ski to casualties and tow them down, and at closing they sweep the mountain, busiest runs first,
@@ -123,6 +126,15 @@ bank will lend.
 - **Avalanches**: a rescue under a surface lift built too steep can release the slope. The slide runs down the piste
   until the ground flattens, burying skiers and sweeping riders off the lift. Every guest buried is a fine, the debris
   wrecks the snow, and each of them is another risky rescue.
+- **Queues**: each ticket window serves one guest at a time and a sale takes a few minutes, so a busload at a
+  two-window lodge is a long line until you extend it or add a kiosk. Lift queues are a fenced switchback from the
+  turnstiles to the wait line, with a singles lane and a ski school lane beside it on lifts that have them.
+- **Slow zones**: where a blue or black run comes down on to a green one, two "SLOW" banners go up across the
+  middle of the faster run just above the meeting. Skiers turn round them and ease right off until they are through.
+- **Crashes**: a collision can knock a skier out of one or both skis, which lie in the snow with their poles until
+  they have been fetched. Snowboarders keep their boards on, and skate side-on through the lift queues.
+- **Snowmen**: a guest left out overnight, or hurt and never fetched, is remembered by a snowman in their hat and
+  scarf where they were left. It stays until the next winter.
 - **Lifts that behave**: restraint bars come down once a chair is away and go up for the top station, bubbles shut
   for the whole trip, gondola doors open only in the stations, and bubble chairs and cabins are run off the rope at
   night and fed back on one by one in the morning. A tower standing on a piste gets a yellow crash pad, a station
@@ -158,12 +170,14 @@ bank will lend.
   all of them snap to roads and to each other.
 - **Economy**: construction, lift running costs, wages, power, upkeep, the bus contract and fines; lift tickets (full
   day, afternoon and hotel passes), food, rooms, hire, lessons, parking and toilet takings; three difficulty levels; a bank that lends against the resort
-  and forecloses on one that stays overdrawn; radio and TV campaigns; a resort rating that drives demand; thirteen
+  and sells up a resort that stays overdrawn; radio and TV campaigns; a resort rating that drives demand; thirteen
   goals with cash rewards.
-- **Day and night**: moving sun, dusk, glowing windows and floodlit pistes, and a clock that fast-forwards when the
-  mountain is empty.
+- **Day and night**: moving sun, dusk, glowing windows and floodlit pistes. The clock only ever runs at the speed
+  you set (pause, 1, 2, 4 or 8 times; keys 1 to 4).
 - **Sound**: synthesised wind, lift machinery, carving skis and engines near the camera, and interface cues. Mute it in the menu.
-- **Tools**: slope-difficulty overlay, labels, inspector panels, demolish with partial refund, save to browser storage.
+- **Notifications**: everything the game tells you is kept behind the bell, newest first. Tap one (or the pop-up
+  itself) and the camera goes to the lift, run, building or spot it is about.
+- **Tools**: slope-difficulty overlay, labels, inspector panels, demolition (which costs money: think before you build), save to browser storage.
 - **Demo resort** to watch straight away, plus empty and random mountains.
 
 ## Code map

@@ -105,7 +105,8 @@ export class Avalanches {
     this.today++;
     run.slidesToday++;
     game.ratingEma = Math.max(0, game.ratingEma - 1.5);
-    game.toast(`Avalanche on ${run.name}! Ski patrol set it off digging out a casualty.`, 'bad');
+    run.at(s, tmp);
+    game.toast(`Avalanche on ${run.name}! Ski patrol set it off digging out a casualty.`, 'bad', { x: tmp.x, z: tmp.z });
     game.emit('avalanche', slide);
     return slide;
   }

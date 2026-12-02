@@ -53,7 +53,8 @@ each subsystem: `skiers`, `weather`, `patrol`, `groomers`, `crew`, `tickets`, `t
 All building and demolition goes through its methods (`addLift`, `addRun`, `addBuilding`, `addRoad`, `addLot`, `resizeLot`, `sculpt`,
 `setLiftUpgrade`, `setRunUpgrade`, ...), which validate, charge, and return `{ ok, reason, item }`.
 
-- `tick(realDt)` scales by game speed and by the idle fast-forward, then calls `step(dt)` in slices of at most 0.1 s.
+- `tick(realDt)` scales by the player's speed setting and nothing else (the night does not fast-forward by
+  itself), then calls `step(dt)` in slices of at most 0.1 s.
   Tests drive the game by calling `tick(0.1)` in a loop.
 - Time: `GAME_MIN_PER_SEC = 2`, so 30 real seconds is one game hour. `time` is in game minutes; `hour` and `day` derive from it.
   A new game starts at 06:36. Daily events fire inside `step` with `crossed(hour)`: weather at 05:00, crew dispatch
@@ -62,6 +63,10 @@ All building and demolition goes through its methods (`addLift`, `addRun`, `addB
 - Events (`game.on(name, fn)`): `structures` (something was built, removed or upgraded), `terrain`, `toast`, `goal`,
   `dayEnd`, `seasonEnd` (with a `SeasonReport`), `bankrupt`, `gate`, `avalanche`, `saveable`. The renderer and UI subscribe; the sim
   never calls them directly.
+- `game.toast(text, kind, at?)` is how the player is told anything. Each one is kept in `game.notices` (the inbox,
+  `NOTICES_KEPT`) with a place: `at` if given, otherwise `game.locate(text)`, which finds the first lift, run, building
+  or car park named in the message. `game.fine(amount, why, at?)` charges and toasts.
+- Demolition costs money: every `remove*` spends `demolitionCost(built)` (`DEMOLISH_SHARE` of the build price).
 - After any structural change call `game.changed()`. It re-syncs crew and ticket desks, rebuilds the graph, recomputes
   issues and the fair ticket price, and emits `structures`.
 
@@ -81,7 +86,8 @@ morning: there is no summer. `buildDemo` sets its own first-season targets becau
 
 Money can go negative. `closeDay` charges `LOAN_RATE` on `game.loan` and a steeper rate on an overdraft, then
 `checkSolvency` rolls the overdraft into the loan while `loanLimit` (a base facility plus a share of `assetValue`)
-allows; `RED_DAYS` day-ends overdrawn at the limit sets `bankrupt`, which stops `tick` until `bailout()` or a new game.
+allows; `RED_DAYS` day-ends overdrawn at the limit sets `bankrupt`, which stops `tick` for good: the game is over
+(the UI's card says the resort has been sold) and only a new game follows.
 
 ### The navigation graph (`sim/graph.ts`) is what guests and vehicles route on
 
@@ -119,7 +125,7 @@ Staying the night: `book` (in `spawn`) gives some arrivals `hotelId` and `nights
 `home`, and from any base walks straight to the door. `checkIn` charges the room and sets `St.Sleep` until `wakeAt`;
 before mid-afternoon it is only a rest (`napping`) and nothing is charged. `wake` resets their needs, charges
 `ticketFor(true)` and marks them `resident`, which is what lets `targetGuests` exceed the road's capacity.
-`skiers.awake` (not `count`) decides whether the night can fast-forward, and the end-of-day sweep puts booked guests
+`skiers.awake` (not `count`) is what "the mountain is empty" means (`game.idle`), and the end-of-day sweep puts booked guests
 to bed rather than removing them. Guests who are at a junction before the lifts open wait there (`early`).
 
 ### Run kinds
@@ -167,8 +173,10 @@ reputation directly. `closeDay` folds the day into `game.injuryRate` (per 100 gu
 Every game has one `fixed` building, `game.base` (`BUILDING_TYPES.base` at `BASE_SPOT`): ticket windows, a canteen and
 toilets. It cannot be demolished or shut; `upgradeBase()` raises `Building.level` through `BASE_LEVELS` (windows,
 capacity, cost), and `fromSave` gives one to saves from before it existed. `Tickets` builds its desks only from
-buildings with `type.tickets`; a desk serves `windows` guests every `SERVICE` seconds, which is what makes the
-morning queue. Things that count "extra" amenities (goals, fair price, demand) skip `type.fixed`.
+buildings with `type.tickets`. Each window serves one guest at a time (`desk.serving`): the next in line is called
+to a free window, walks up, and the sale takes `SERVICE` seconds once they are standing there (`skiers.atDesk`), which
+is what makes the morning queue. `desk.queue` holds everyone at the desk, served or waiting; `tickets.waiting(d)` is
+the line behind the windows. Things that count "extra" amenities (goals, fair price, demand) skip `type.fixed`.
 
 ### Ski patrol (`sim/patrol.ts`)
 
@@ -196,6 +204,22 @@ any surface lift in its path) into a buried casualty (`sk.buried`, `St.Hurt`, a 
 stops, the run takes `debris` and the resort is fined `FINE_BURIED` a head. Slides are not saved. None of this draws
 from `game.rng` unless a steep surface lift exists, so every other resort plays out as before.
 
+### Vehicles on the snow (`sim/groomers.ts`, `sim/crew.ts`)
+
+A grooming cat follows `run.laneOffset(lane)` up and down, but `Groomers.around` bends that line round anything in
+`run.obstacles` (`run.dodge` with `CAT_CLEAR` of extra room), keeping to one side of a cluster (`cat.side`) and to the
+piste where it can. At a lane end it drives a half-circle into the next lane (`cat.uturn`), and `steer` caps how fast
+it can shift sideways. Travelling (`drive`) it moves where its nose points and slows while turning, so corners are
+driven round. `route(..., clear)` samples extra points near obstacles on a piste and `avoid` bends any leg that would
+pass a lift tower; the crew's snowmobiles use both with `SLED_CLEAR`.
+
+People: `skiers.inTheWay(x, z, heading, half, out)` tells a vehicle how much to slow, which way to swing and whom it
+is touching; `Groomers.brush` judges each new touch once (`HIT_CHANCE`): `skiers.hitBy` (an injury with cause
+`'vehicle'` if they are on a run) or `nearMiss`. Skiers also give a cat working their run room. A collision between
+skiers calls `shed`, which sets `sk.lostSkis` (1 or 2, never for a boarder) until they get up. A casualty nobody is
+sent to, and a guest missed by the night sweep, go through `skiers.freeze`, which leaves a `Snowman` in
+`game.snowmen` (saved, cleared by `openSeason`).
+
 ### Opening up each morning
 
 A lift is `accepting` only if it is switched on, inside its hours, not broken, not on wind hold, and staffed. Staffing
@@ -218,6 +242,12 @@ and heading. Riders board at `LOAD_AT` and get off at `L - UNLOAD_AT`, so nobody
 queue (`St.Queue`, front row is the wait line) to load board (`St.Load`, `lift.loading`) to carrier (`St.Ride`). The queue
 is a path: `sk.qT` is the distance still to shuffle (`slotT`, `mazePoint`), entered at `mazeEntry` through the turnstiles,
 and only guests who have reached the wait line are let on to the board.
+A chair with three or more seats and the `lanes` upgrade (`lift.sideLanes`) has two straight lanes beside the maze on
+the operator's side: `lift.singles` and `lift.school` (`laneQueue`, `sidePoint`, `sk.qLane`). `pickLane` sends guests
+who have had a lesson to the class lane and one guest in three to singles when the maze has a queue. At the gate,
+classes get first call on every other chair (`schoolTurn`), then the main line, and whatever seats that leaves go to
+singles. Use `lift.waiting` and `lift.leaveQueue(id)` rather than `lift.queue` alone when counting or removing people.
+A guest who joins any lane from off to one side walks to its mouth first (`walkToMouth`), not through the fences.
 `speedAt(u)` is constant for fixed grips; detachable lifts and gondolas crawl inside `TERMINAL`, and carriers are kept an
 equal time apart (`respace`), which is what makes them bunch in stations. Upgrades can declare a prerequisite (`needs`).
 
@@ -226,6 +256,10 @@ renderer only reads them. A lift that `stows` (gondolas, and detachable chairs w
 `lift.turn(dt, wanted, soon)`, called from `skiers.updateLifts`: `stowing` parks each empty carrier as it comes home
 (`Carrier.parked`), `launching` puts one back on the rope every `loopTime / carriers.length`. Anything that walks
 `lift.carriers` must skip parked ones.
+
+`Game.markSlowZones` (in `changed`, after `markObstacles`) finds where a run of blue or harder meets a green one:
+`run.slowZones` (from `SLOW_LEAD` above the meeting to the end of it) and two `run.banners` at the top of each, which
+are also pushed into `run.obstacles`. `updateSki` caps speed through a zone (`SLOW_ZONE_SPEED`).
 
 `Game.markObstacles` (in `changed`) finds towers and terminals standing on a piste: `lift.pads` (tower indices that get
 a crash pad), `lift.fencedBase/fencedTop`, and `run.obstacles` in the run's `s`/`off` frame, which `run.dodge` steers
@@ -280,9 +314,10 @@ taps into previews and then `Game` calls.
   `buildDemo` places things by searching for valid spots rather than fixed coordinates, so terrain changes do not break it.
 - Tuning numbers live beside the code they affect (`sim/game.ts`, `sim/lifts.ts`, `sim/buildings.ts`, `sim/traffic.ts`,
   `sim/skiers.ts`, `sim/weather.ts`), not only in `config.ts`. Balance was last checked by simulating whole seasons of
-  the demo (about 4,750 guests and $125k operating profit a winter, left alone, down from $230k before the rebalance),
-  of one beginner chair with one or two green runs (about 1,100 guests and a loss of $200 to $400 a day: enough
-  pressure to build, not enough to sink a new player) and of two double chairs with five runs and no amenities (about
+  the demo (about 4,700 guests and $120k operating profit a winter, left alone, down from $230k before the rebalance),
+  of one beginner chair with one or two green runs (about 1,100 guests and a loss of $300 to $600 a day: enough
+  pressure to build, not enough to sink a new player; its two ticket windows give a morning wait of about an hour
+  on the game's clock, which a kiosk or a lodge extension fixes) and of two double chairs with five runs and no amenities (about
   break-even). The fair ticket price grows with the square root of lifts and runs, so a big resort earns through
   numbers: buses cap out at `MAX_BUSES * GUESTS_PER_BUS`, and after that it takes car parks.
   The demo's three patrollers sweep about six of its ten runs but, taking the busy ones first, rarely miss anybody.
