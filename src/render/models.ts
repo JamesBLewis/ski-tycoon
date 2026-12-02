@@ -649,7 +649,8 @@ function station(m: Model, lift: Lift, top: boolean) {
   }
 
   // Operator's hut, beside the loading or unloading point with a window on to it.
-  const hx = up * (leg + 3.4);
+  // (On a lift with singles and ski school lanes it stands further out, clear of where they come through.)
+  const hx = up * (leg + 3.4 + (!top && lift.sideLanes ? QUEUE_LANE_GAP * 2 : 0));
   b.box(hx, 0.4, -1.5, 3.6, 3.4, 3.6, PAL.wood, PAL.snow);
   b.box(hx, 3.8, -1.5, 4.2, 0.3, 4.2, lift.color, PAL.snow);
   w.box(hx - up * 1.85, 2, -1.5, 0.14, 1.2, 2.2, 0xffffff);
@@ -666,7 +667,7 @@ function station(m: Model, lift: Lift, top: boolean) {
   }
   if (!top) {
     // Where the deck stands above the snow, a ramp carries the queue up to it. On level ground it lies buried.
-    const x0 = g / 2 + 3.4, x1 = g / 2 - QUEUE_LANE_GAP * (QUEUE_FENCED_LANES + 1) - 1.5;
+    const x0 = g / 2 + 3.4 + (lift.sideLanes ? QUEUE_LANE_GAP * 2 : 0), x1 = g / 2 - QUEUE_LANE_GAP * (QUEUE_FENCED_LANES + 1) - 1.5;
     const rz0 = g / 2 + 1.2, rz1 = rz0 + 50, y1 = 0.4 - 50 * RAMP_GRADE;
     b.quad([x0, 0.4, rz0], [x1, 0.4, rz0], [x1, y1, rz1], [x0, y1, rz1], PAL.snow);
     b.quad([x1, 0.4, rz0], [x1, -12, rz0], [x1, -12, rz1], [x1, y1, rz1], 0xdfe6f0);
@@ -709,6 +710,17 @@ function loadArea(m: Model, lift: Lift) {
   // Side boards funnel riders from the gates to the board.
   for (const sx of [-1, 1]) {
     const fx = x + sx * (width / 2 + 0.6);
+    if (sx > 0 && lift.sideLanes) {
+      // Singles and ski school come in from this side: the board swings wide to let them through,
+      // and each lane has its own "wait here" line.
+      const wide = x + QUEUE_LANE_GAP * 2.5;
+      b.box(wide, 0.4, wait + 1.1, 0.16, 1.1, 0.16, PAL.steelDark);
+      b.box(fx, 0.4, -LOAD_AT - 0.8, 0.16, 1.1, 0.16, PAL.steelDark);
+      b.beam([wide, 1.3, wait + 1.1], [fx, 1.3, -LOAD_AT - 0.8], 0.11, 0xf2a03d);
+      b.box(x + QUEUE_LANE_GAP, 0.45, wait + 1.9, QUEUE_LANE_GAP - 0.8, 0.05, 0.36, 0xf2c94c);
+      b.box(x + QUEUE_LANE_GAP * 2, 0.45, wait + 1.9, QUEUE_LANE_GAP - 0.8, 0.05, 0.36, 0x3d7dd9);
+      continue;
+    }
     for (const fz of [wait - 0.4, (wait - LOAD_AT) / 2, -LOAD_AT - 0.8]) b.box(fx, 0.4, fz, 0.16, 1.1, 0.16, PAL.steelDark);
     b.beam([fx, 1.3, wait - 0.4], [fx, 1.3, -LOAD_AT - 0.8], 0.11, 0xf2a03d);
   }
@@ -844,19 +856,43 @@ function queueFences(b: MeshBuilder, lift: Lift, height: (x: number, z: number) 
     const x = lift.a.x - lift.dirX * back + sideX * side, z = lift.a.z - lift.dirZ * back + sideZ * side;
     return [x, height(x, z), z];
   };
-  // One fence either side of each lane; alternate ends are left open so the line can turn.
-  for (let k = 0; k <= QUEUE_FENCED_LANES; k++) {
-    const side = lift.gauge * 0.5 + QUEUE_LANE_GAP * 0.5 - k * QUEUE_LANE_GAP;
-    const inner = k > 0 && k < QUEUE_FENCED_LANES;
-    const from = inner && k % 2 === 0 ? near + 3.4 : near;
-    const to = inner && k % 2 === 1 ? far - 3.4 : far;
-    const posts = Math.max(2, Math.round((to - from) / 4.2));
+  const run = (back0: number, side0: number, back1: number, side1: number, rope = 0xf2a03d) => {
+    const posts = Math.max(1, Math.round(Math.hypot(back1 - back0, side1 - side0) / 4.2));
     let prev: [number, number, number] | null = null;
     for (let i = 0; i <= posts; i++) {
-      const p = at(from + ((to - from) * i) / posts, side);
-      b.box(p[0], p[1] - 1, p[2], 0.26, 2.5, 0.26, PAL.woodDark, 0xf2a03d);
-      if (prev) b.beam([prev[0], prev[1] + 1.25, prev[2]], [p[0], p[1] + 1.25, p[2]], 0.12, 0xf2a03d);
+      const p = at(back0 + ((back1 - back0) * i) / posts, side0 + ((side1 - side0) * i) / posts);
+      b.box(p[0], p[1] - 1, p[2], 0.26, 2.5, 0.26, PAL.woodDark, rope);
+      if (prev) b.beam([prev[0], prev[1] + 1.25, prev[2]], [p[0], p[1] + 1.25, p[2]], 0.12, rope);
       prev = p;
+    }
+  };
+  const fenceAt = (k: number) => lift.gauge * 0.5 + QUEUE_LANE_GAP * 0.5 - k * QUEUE_LANE_GAP;
+  // One fence either side of each lane. An inner fence stops short at the end the line turns round.
+  for (let k = 0; k <= QUEUE_FENCED_LANES; k++) {
+    const inner = k > 0 && k < QUEUE_FENCED_LANES;
+    run(inner && k % 2 === 0 ? near + 3.4 : near, fenceAt(k), inner && k % 2 === 1 ? far - 3.4 : far, fenceAt(k));
+  }
+  // Each turn is closed off across its end, so the maze is one fenced path from the turnstiles to
+  // the wait line: lanes 0 and 1 at the far end, 1 and 2 at the station end, and so on.
+  for (let k = 0; k + 2 <= QUEUE_FENCED_LANES; k++) {
+    const end = k % 2 === 0 ? far : near;
+    run(end, fenceAt(k), end, fenceAt(k + 2));
+  }
+  if (!lift.sideLanes) return;
+  // The singles lane and the ski school lane: straight, on the operator's side of the maze, each
+  // with its own colour of rope and a board over the way in.
+  const lanes: [number, number, number][] = [[-1, 0xf2c94c, 0x1d2433], [-2, 0x3d7dd9, 0xffffff]];
+  for (const [k, colour, ink] of lanes) {
+    run(near, fenceAt(k), far, fenceAt(k), colour);
+    const mid = (fenceAt(k) + fenceAt(k + 1)) / 2;
+    const l = at(far + 1.2, fenceAt(k + 1) - 0.3), r = at(far + 1.2, fenceAt(k) + 0.3), c = at(far + 1.2, mid);
+    for (const p of [l, r]) b.box(p[0], p[1] - 1, p[2], 0.3, 5.2, 0.3, PAL.steelDark);
+    b.beam([l[0], l[1] + 3.8, l[2]], [r[0], r[1] + 3.8, r[2]], 0.9, colour);
+    // (A stripe for the lettering: one bar for singles, two for a class.)
+    const bars = k === -1 ? 1 : 2;
+    for (let i = 0; i < bars; i++) {
+      const o = (i - (bars - 1) / 2) * 0.9;
+      b.box(c[0] + sideX * o - lift.dirX * 0.47, Math.max(l[1], r[1]) + 3.5, c[2] + sideZ * o - lift.dirZ * 0.47, 0.34, 0.6, 0.34, ink);
     }
   }
 }

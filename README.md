@@ -57,7 +57,8 @@ bank will lend.
    sells them (and food, and has the toilets): tap it to **extend** it when the morning queue gets long, and put a
    kiosk wherever else guests arrive.
    Buildings snap to roads (facing them) and square up to their neighbours; turn **Snap** off to place them freely.
-7. Tap a lift for its hours, comfort score and **upgrades**. Tap a run for its snow, grooming and upgrades
+7. Tap a lift for its hours, comfort score and **upgrades**. A chair with three or more seats can have **singles and
+   ski school lanes**: singles fill the seats the main line leaves empty, and classes get every other chair. Tap a run for its snow, grooming and upgrades
    (snowmaking, floodlights, winch anchor, terrain park).
 8. Tap a guest to read their thoughts and see how well they ski. The **Guests** panel shows the most common
    thoughts, which tell you what to fix.
@@ -123,6 +124,9 @@ bank will lend.
 - **Avalanches**: a rescue under a surface lift built too steep can release the slope. The slide runs down the piste
   until the ground flattens, burying skiers and sweeping riders off the lift. Every guest buried is a fine, the debris
   wrecks the snow, and each of them is another risky rescue.
+- **Queues**: each ticket window serves one guest at a time and a sale takes a few minutes, so a busload at a
+  two-window lodge is a long line until you extend it or add a kiosk. Lift queues are a fenced switchback from the
+  turnstiles to the wait line, with a singles lane and a ski school lane beside it on lifts that have them.
 - **Lifts that behave**: restraint bars come down once a chair is away and go up for the top station, bubbles shut
   for the whole trip, gondola doors open only in the stations, and bubble chairs and cabins are run off the rope at
   night and fed back on one by one in the morning. A tower standing on a piste gets a yellow crash pad, a station

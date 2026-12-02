@@ -527,7 +527,7 @@ export class UI {
             ['Running cost', () => `${$(l.runCost)}/hr`],
             ['Spent running it', () => $(l.costToday)],
             ['Riders', () => `${l.ridersToday}`],
-            ['In the queue', () => `${l.queue.length}`],
+            ['In the queue', () => (l.sideLanes ? `${l.queue.length} + ${l.singles.length} singles, ${l.school.length} ski school` : `${l.queue.length}`)],
             ['Typical wait', () => `${Math.round(l.waitAvg)} s`],
           ]),
           h('h3', 'The lift'),

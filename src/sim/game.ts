@@ -1315,7 +1315,7 @@ export class Game {
     this.thoughts.clear();
     this.skiers.turnedAway = [0, 0, 0, 0];
     for (const lift of this.lifts) {
-      lift.ridersToday = lift.tumblesToday = 0;
+      lift.ridersToday = lift.tumblesToday = lift.sideRidersToday = 0;
       lift.costToday = 0;
     }
     for (const r of this.runs) r.visitsToday = r.fallsToday = r.injuriesToday = r.slidesToday = 0;

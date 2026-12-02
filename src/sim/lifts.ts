@@ -76,7 +76,7 @@ export const BRAVE = 18;
 const PITCH_SLACK = 9;
 
 /** Things that can be bolted on to a lift after it is built. */
-export type LiftUpgrade = 'seats' | 'detachable' | 'bubble' | 'heated' | 'footrests' | 'loader' | 'tunnel' | 'cafe';
+export type LiftUpgrade = 'seats' | 'detachable' | 'bubble' | 'heated' | 'footrests' | 'loader' | 'lanes' | 'tunnel' | 'cafe';
 
 export interface LiftUpgradeDef {
   key: LiftUpgrade;
@@ -123,6 +123,12 @@ export const LIFT_UPGRADES: Record<LiftUpgrade, LiftUpgradeDef> = {
     blurb: 'A conveyor at the load board carries riders along with the chair, so a fixed-grip line can run 15% faster.',
     fits: (t) => t.family === 'chair', cost: () => 3800,
   },
+  lanes: {
+    key: 'lanes', name: () => 'Singles and ski school lanes',
+    blurb: 'Two extra lanes beside the queue. Singles fill the seats groups leave empty, so chairs go up full; ski school classes get every other chair. For chairs of three seats or more.',
+    fits: (t) => t.family === 'chair', cost: () => 2800,
+    needs: (l) => (l.seats >= 3 ? null : 'seats'),
+  },
   tunnel: {
     key: 'tunnel', name: () => 'Weather tunnel',
     blurb: 'A glazed gallery over the belt: warm and dry whatever the sky is doing.',
@@ -134,7 +140,7 @@ export const LIFT_UPGRADES: Record<LiftUpgrade, LiftUpgradeDef> = {
     fits: (t) => t.key !== 'carpet' && t.key !== 'rope', cost: () => 7000,
   },
 };
-export const LIFT_UPGRADE_ORDER: LiftUpgrade[] = ['seats', 'detachable', 'bubble', 'heated', 'footrests', 'loader', 'tunnel', 'cafe'];
+export const LIFT_UPGRADE_ORDER: LiftUpgrade[] = ['seats', 'detachable', 'bubble', 'heated', 'footrests', 'loader', 'lanes', 'tunnel', 'cafe'];
 
 export const LIFT_COLORS = [0xd94a3d, 0xf2a03d, 0x2f9c95, 0x7a5cc9, 0xe06c9f, 0x3d7dd9, 0x6aa84f, 0xf2c94c];
 
@@ -185,6 +191,12 @@ export const QUEUE_LANE_GAP = 3.6;
 /** Lanes that get rope fences (longer queues spill out past them). */
 export const QUEUE_FENCED_LANES = 3;
 
+/** The straight lanes beside the maze on a lift with singles and ski school lanes: which is which, how many they hold, and how far apart people stand. */
+export const SINGLES = 1;
+export const SCHOOL = 2;
+export type QueueLane = 0 | typeof SINGLES | typeof SCHOOL;
+export const SIDE_LANE_ROOM = 10;
+export const SIDE_LANE_GAP = 1.9;
 /** Length of one lane of the maze, and of one lane plus the turn into the next. */
 const LANE_LEN = (QUEUE_ROWS - 1) * QUEUE_ROW_GAP;
 const LANE_PITCH = LANE_LEN + QUEUE_LANE_GAP;
@@ -423,6 +435,11 @@ export class Lift {
   private timeAt: number[] = [0];
   carriers: Carrier[] = [];
   queue: number[] = [];
+  /** The singles lane and the ski school lane (lifts with that upgrade only), front first. */
+  singles: number[] = [];
+  school: number[] = [];
+  /** Ski school classes are given every other chair: true when the next one is theirs. */
+  schoolTurn = false;
   /** Riders who have been let through the gate and are standing on the load board for the next carrier. */
   loading: number[] = [];
   /** Seconds left before the timing gates at the wait line swing shut again. */
@@ -430,6 +447,8 @@ export class Lift {
   /** The same for each of the two ticket turnstiles at the mouth of the maze. */
   scan = [0, 0];
   ridersToday = 0;
+  /** Riders who boarded from the singles or the ski school lane today. */
+  sideRidersToday = 0;
   /** Riders who have fallen off today (a surface lift built steeper than it is meant for). */
   tumblesToday = 0;
   ridersTotal = 0;
@@ -816,7 +835,7 @@ export class Lift {
     if (along < term + 2 && along > -70) {
       if (along > -(half + 1.2)) {
         if (Math.abs(side) < half + 6.5) return s[0].ground + 0.4;
-      } else if (side < half + 3.4 && side > half - QUEUE_LANE_GAP * (QUEUE_FENCED_LANES + 1) - 1.5) {
+      } else if (side < half + 3.4 + (this.sideLanes ? QUEUE_LANE_GAP * 2 : 0) && side > half - QUEUE_LANE_GAP * (QUEUE_FENCED_LANES + 1) - 1.5) {
         // The ramp runs down from the back of the deck, under the queue maze.
         return s[0].ground + 0.4 + (along + half + 1.2) * RAMP_GRADE;
       }
@@ -837,6 +856,46 @@ export class Lift {
   slotT(i: number): number {
     const pair = Math.floor(i / 2);
     return Math.floor(pair / QUEUE_ROWS) * LANE_PITCH + (pair % QUEUE_ROWS) * QUEUE_ROW_GAP;
+  }
+
+  /** This lift has a singles lane and a ski school lane beside its queue. */
+  get sideLanes(): boolean {
+    return this.has('lanes') && this.seats >= 3;
+  }
+
+  /** The people queueing in one lane: the maze (0), singles or ski school. */
+  laneQueue(lane: QueueLane): number[] {
+    return lane === SINGLES ? this.singles : lane === SCHOOL ? this.school : this.queue;
+  }
+
+  /** Everybody waiting to ride, whichever lane they are in. */
+  get waiting(): number {
+    return this.queue.length + this.singles.length + this.school.length;
+  }
+
+  /** Take a guest out of whichever lane they are standing in. */
+  leaveQueue(id: number) {
+    for (const list of [this.queue, this.singles, this.school]) {
+      const i = list.indexOf(id);
+      if (i >= 0) list.splice(i, 1);
+    }
+  }
+
+  /** How far the mouth of a side lane is from its front: where guests walk to before joining it. */
+  get sideEntry(): number {
+    return LANE_LEN + 4;
+  }
+
+  /**
+   * The point `t` back from the front of a side lane. They run straight, beside lane 0 of the maze
+   * on the operator's side: singles next to it, ski school outside that.
+   */
+  sidePoint(lane: QueueLane, t: number, out: Vec2): Vec2 {
+    const back = this.queueStart + Math.max(0, t);
+    const side = this.gauge * 0.5 + lane * QUEUE_LANE_GAP;
+    out.x = this.a.x - this.dirX * back - this.dirZ * side;
+    out.z = this.a.z - this.dirZ * back + this.dirX * side;
+    return out;
   }
 
   /** Where the fenced lanes end. Anyone further back than this is standing in the open. */

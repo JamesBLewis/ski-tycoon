@@ -72,19 +72,26 @@ describe('a surface lift built too steep', () => {
     const lift = game.addLift('carpet', line.a, line.b).item!;
     expect(lift.steep).toBeGreaterThan(5);
     game.setStaff('operators', game.staff.operators + 1);
-    until(game, 16);
-    expect(lift.ridersToday).toBeGreaterThan(3);
-    expect(lift.tumblesToday).toBeGreaterThan(lift.ridersToday * 0.5);
-    expect(lift.tumblesToday).toBeLessThanOrEqual(lift.ridersToday);
-    expect(game.injuries.lift).toBeGreaterThan(0);
-    expect(game.injuries.lift).toBeLessThanOrEqual(lift.tumblesToday);
+    // It is a short lift half way down a black run, so not many try it: count three days of them.
+    let riders = 0, tumbles = 0, hurt = 0;
+    for (let d = 1; d <= 3; d++) {
+      until(game, 16.4, d);
+      expect(lift.tumblesToday).toBeLessThanOrEqual(lift.ridersToday);
+      expect(game.injuries.lift).toBeLessThanOrEqual(lift.tumblesToday);
+      // The lifts that are within their limits never drop anybody.
+      for (const l of game.lifts) if (l !== lift) expect(l.tumblesToday).toBe(0);
+      riders += lift.ridersToday;
+      tumbles += lift.tumblesToday;
+      hurt += game.injuries.lift;
+    }
+    expect(riders).toBeGreaterThan(8);
+    expect(tumbles).toBeGreaterThan(riders * 0.5);
+    expect(hurt).toBeGreaterThan(0);
     // They say so, and nobody is left attached to a carrier they fell off.
     expect(game.skiers.pool.some((s) => s.alive && s.thoughts.some((t) => /fell off|came off the lift/.test(t.text)))).toBe(true);
     for (const c of lift.carriers) for (const id of c.riders) expect(game.skiers.pool[id].state).toBe(St.Ride);
-    // The lifts that are within their limits never drop anybody.
-    for (const l of game.lifts) if (l !== lift) expect(l.tumblesToday).toBe(0);
     // The count starts again each morning.
-    until(game, 7, 2);
+    until(game, 7, 4);
     expect(lift.tumblesToday).toBe(0);
   }, 60000);
 

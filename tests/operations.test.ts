@@ -205,8 +205,8 @@ describe('lift upgrades', () => {
     const speed = quad.speed;
     expect(game.setLiftUpgrade(quad.id, 'loader').ok).toBe(true);
     expect(quad.speed).toBe(speed);
-    // Stopped for the night, bubble chairs are in the barn.
-    until(game, 22);
+    // Stopped for the night (once ski patrol has finished riding it for the sweep), bubble chairs are in the barn.
+    until(game, 3, 2);
     expect(quad.running).toBe(false);
     expect(quad.garaged).toBe(true);
 

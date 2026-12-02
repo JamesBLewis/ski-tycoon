@@ -167,8 +167,10 @@ reputation directly. `closeDay` folds the day into `game.injuryRate` (per 100 gu
 Every game has one `fixed` building, `game.base` (`BUILDING_TYPES.base` at `BASE_SPOT`): ticket windows, a canteen and
 toilets. It cannot be demolished or shut; `upgradeBase()` raises `Building.level` through `BASE_LEVELS` (windows,
 capacity, cost), and `fromSave` gives one to saves from before it existed. `Tickets` builds its desks only from
-buildings with `type.tickets`; a desk serves `windows` guests every `SERVICE` seconds, which is what makes the
-morning queue. Things that count "extra" amenities (goals, fair price, demand) skip `type.fixed`.
+buildings with `type.tickets`. Each window serves one guest at a time (`desk.serving`): the next in line is called
+to a free window, walks up, and the sale takes `SERVICE` seconds once they are standing there (`skiers.atDesk`), which
+is what makes the morning queue. `desk.queue` holds everyone at the desk, served or waiting; `tickets.waiting(d)` is
+the line behind the windows. Things that count "extra" amenities (goals, fair price, demand) skip `type.fixed`.
 
 ### Ski patrol (`sim/patrol.ts`)
 
@@ -218,6 +220,12 @@ and heading. Riders board at `LOAD_AT` and get off at `L - UNLOAD_AT`, so nobody
 queue (`St.Queue`, front row is the wait line) to load board (`St.Load`, `lift.loading`) to carrier (`St.Ride`). The queue
 is a path: `sk.qT` is the distance still to shuffle (`slotT`, `mazePoint`), entered at `mazeEntry` through the turnstiles,
 and only guests who have reached the wait line are let on to the board.
+A chair with three or more seats and the `lanes` upgrade (`lift.sideLanes`) has two straight lanes beside the maze on
+the operator's side: `lift.singles` and `lift.school` (`laneQueue`, `sidePoint`, `sk.qLane`). `pickLane` sends guests
+who have had a lesson to the class lane and one guest in three to singles when the maze has a queue. At the gate,
+classes get first call on every other chair (`schoolTurn`), then the main line, and whatever seats that leaves go to
+singles. Use `lift.waiting` and `lift.leaveQueue(id)` rather than `lift.queue` alone when counting or removing people.
+A guest who joins any lane from off to one side walks to its mouth first (`walkToMouth`), not through the fences.
 `speedAt(u)` is constant for fixed grips; detachable lifts and gondolas crawl inside `TERMINAL`, and carriers are kept an
 equal time apart (`respace`), which is what makes them bunch in stations. Upgrades can declare a prerequisite (`needs`).
 
@@ -280,9 +288,10 @@ taps into previews and then `Game` calls.
   `buildDemo` places things by searching for valid spots rather than fixed coordinates, so terrain changes do not break it.
 - Tuning numbers live beside the code they affect (`sim/game.ts`, `sim/lifts.ts`, `sim/buildings.ts`, `sim/traffic.ts`,
   `sim/skiers.ts`, `sim/weather.ts`), not only in `config.ts`. Balance was last checked by simulating whole seasons of
-  the demo (about 4,750 guests and $125k operating profit a winter, left alone, down from $230k before the rebalance),
-  of one beginner chair with one or two green runs (about 1,100 guests and a loss of $200 to $400 a day: enough
-  pressure to build, not enough to sink a new player) and of two double chairs with five runs and no amenities (about
+  the demo (about 4,700 guests and $120k operating profit a winter, left alone, down from $230k before the rebalance),
+  of one beginner chair with one or two green runs (about 1,100 guests and a loss of $300 to $600 a day: enough
+  pressure to build, not enough to sink a new player; its two ticket windows give a morning wait of about an hour
+  on the game's clock, which a kiosk or a lodge extension fixes) and of two double chairs with five runs and no amenities (about
   break-even). The fair ticket price grows with the square root of lifts and runs, so a big resort earns through
   numbers: buses cap out at `MAX_BUSES * GUESTS_PER_BUS`, and after that it takes car parks.
   The demo's three patrollers sweep about six of its ten runs but, taking the busy ones first, rarely miss anybody.

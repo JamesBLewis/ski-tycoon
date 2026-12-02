@@ -1,4 +1,4 @@
-import { GATE_OPEN, LOAD_AT, SCAN_OPEN, UNLOAD_AT, type Carrier, type Lift } from './lifts';
+import { GATE_OPEN, LOAD_AT, SCAN_OPEN, SCHOOL, SIDE_LANE_GAP, SIDE_LANE_ROOM, SINGLES, UNLOAD_AT, type Carrier, type Lift, type QueueLane } from './lifts';
 import { HIRE_SHARE, LESSON_GAIN, LESSON_SHARE, SERVICE_REACH, TOILET_FAIR, type Building } from './buildings';
 import { clamp, TAU } from '../core/rng';
 import { lotToWorld } from './lots';
@@ -168,6 +168,10 @@ export class Skier {
   tries = 0;
   hired = false;
   lessoned = false;
+  /** Which lane of a lift queue they are in: the maze (0), singles or ski school. */
+  qLane: QueueLane = 0;
+  /** In a ticket line: standing on their spot (rather than still shuffling up to it). */
+  atSlot = false;
 }
 
 const tmpSample = newRunSample();
@@ -339,8 +343,7 @@ export class SkierSystem {
     if (sk.state === St.Queue || sk.state === St.Ride) {
       const lift = game.liftById(sk.liftId);
       if (lift) {
-        const qi = lift.queue.indexOf(sk.id);
-        if (qi >= 0) lift.queue.splice(qi, 1);
+        lift.leaveQueue(sk.id);
         for (const c of lift.carriers) {
           const ri = c.riders.indexOf(sk.id);
           if (ri >= 0) c.riders.splice(ri, 1);
@@ -829,13 +832,14 @@ export class SkierSystem {
       return;
     }
     sk.deskId = desk.id;
-    this.game.tickets.slot(desk, desk.queue.length, tmpV);
+    sk.atSlot = false;
+    this.game.tickets.lineSlot(desk, this.game.tickets.waiting(desk), tmpV);
     this.walkTo(sk, tmpV.x, tmpV.z, 'ticket', true);
   }
 
-  /** Close enough to the front of the line to be served. */
+  /** Standing where they have been told to: at the window, if they have been called to one. */
   atDesk(sk: Skier): boolean {
-    return sk.alive && sk.state === St.Ticket;
+    return sk.alive && sk.state === St.Ticket && sk.atSlot;
   }
 
   private updateTicket(sk: Skier, dt: number) {
@@ -845,9 +849,10 @@ export class SkierSystem {
       this.buyTicket(sk);
       return;
     }
-    game.tickets.slot(desk, Math.max(0, desk.queue.indexOf(sk.id)), tmpV);
+    game.tickets.slot(desk, sk.id, tmpV);
     const dx = tmpV.x - sk.x, dz = tmpV.z - sk.z;
     const d = Math.hypot(dx, dz);
+    sk.atSlot = d <= 0.4;
     if (d > 0.15) {
       const stepLen = Math.min(d, 5.5 * dt);
       sk.x += (dx / d) * stepLen;
@@ -864,9 +869,10 @@ export class SkierSystem {
       this.leaveFrom(sk, game.graph.baseFor(sk.homeLot));
       return;
     }
-    if (sk.waited > 24) {
+    // Up to an hour in the ticket line is part of the morning; after that it starts to rankle.
+    if (sk.waited > 30) {
       this.joy(sk, -dt * 0.3);
-      if (sk.waited > 36 && sk.waited - dt <= 36) this.think(sk, 'The queue for tickets is ridiculous', -1);
+      if (sk.waited > 45 && sk.waited - dt <= 45) this.think(sk, 'The queue for tickets is ridiculous', -1);
     }
   }
 
@@ -951,14 +957,17 @@ export class SkierSystem {
     const lift = game.liftById(sk.liftId);
     if (!lift || !lift.open || lift.windHold) {
       if (lift) {
-        const qi = lift.queue.indexOf(sk.id);
-        if (qi >= 0) lift.queue.splice(qi, 1);
+        lift.leaveQueue(sk.id);
         if (lift.windHold) this.think(sk, `${lift.name} is shut for the wind`, -1);
       }
       this.strand(sk, null);
       return;
     }
     if (lift.broken && sk.waited > 6 && sk.waited - dt <= 6) this.think(sk, `${lift.name} has broken down`, -1);
+    if (sk.qLane) {
+      this.updateSideLane(sk, lift, dt);
+      return;
+    }
     const idx = Math.max(0, lift.queue.indexOf(sk.id));
     const target = lift.slotT(idx);
     sk.onFoot = false;
@@ -981,6 +990,10 @@ export class SkierSystem {
       if (sk.spilled) {
         sk.spilled = false;
         sk.qT = lift.mazeEntry;
+      }
+      if (sk.qT >= lift.mazeEntry - 0.01) {
+        lift.mazePoint(lift.mazeEntry, idx % 2, tmpV);
+        if (this.walkToMouth(sk, tmpV, dt)) return;
       }
       const before = sk.qT;
       sk.qT = Math.max(target, Math.min(sk.qT, lift.mazeEntry) - 9 * dt);
@@ -1009,6 +1022,62 @@ export class SkierSystem {
       this.joy(sk, -dt * 0.4);
       if (sk.waited > 22 && sk.waited - dt <= 22) this.think(sk, `The queue for ${lift.name} is far too long`, -1);
     }
+  }
+
+  /**
+   * Somebody who has joined a lift queue from off to one side (out of a chalet door, say) walks
+   * round to the mouth of their lane before going in, rather than through the fences. Returns
+   * true while they are still on their way there.
+   */
+  private walkToMouth(sk: Skier, mouth: Vec2, dt: number): boolean {
+    const dx = mouth.x - sk.x, dz = mouth.z - sk.z;
+    const d = Math.hypot(dx, dz);
+    if (d <= 1.5) return false;
+    const stepLen = Math.min(d, 9 * dt);
+    sk.x += (dx / d) * stepLen;
+    sk.z += (dz / d) * stepLen;
+    sk.y = this.game.surfaceAt(sk.x, sk.z);
+    sk.heading = Math.atan2(dx, dz);
+    sk.onFoot = false;
+    sk.waited += dt;
+    return true;
+  }
+
+  /** Shuffling up the singles or the ski school lane: single file, straight to the front. */
+  private updateSideLane(sk: Skier, lift: Lift, dt: number) {
+    const game = this.game;
+    const idx = Math.max(0, lift.laneQueue(sk.qLane).indexOf(sk.id));
+    const target = idx * SIDE_LANE_GAP;
+    sk.onFoot = false;
+    if (sk.qT >= lift.sideEntry - 0.01 && this.walkToMouth(sk, lift.sidePoint(sk.qLane, lift.sideEntry, tmpV), dt)) return;
+    sk.qT = Math.max(target, Math.min(sk.qT, lift.sideEntry) - 9 * dt);
+    lift.sidePoint(sk.qLane, sk.qT, tmpV);
+    const px = sk.x, pz = sk.z;
+    const ex = tmpV.x - sk.x, ez = tmpV.z - sk.z;
+    const e = Math.hypot(ex, ez);
+    const stepLen = Math.min(e, 11 * dt);
+    if (e > 1e-4) {
+      sk.x += (ex / e) * stepLen;
+      sk.z += (ez / e) * stepLen;
+    }
+    const mx = sk.x - px, mz = sk.z - pz;
+    if (mx * mx + mz * mz > 1e-5) sk.heading = Math.atan2(mx, mz);
+    else sk.heading = Math.atan2(lift.dirX, lift.dirZ);
+    sk.y = game.surfaceAt(sk.x, sk.z);
+    sk.waited += dt;
+    // A short lane is the whole point: people in it only mind when it stops moving altogether.
+    if (sk.waited > 22) this.joy(sk, -dt * 0.3);
+  }
+
+  /**
+   * Which lane of a lift's queue a guest joins. Anyone who has had a lesson goes with the class; the
+   * people skiing alone (one guest in three) take the singles lane when the maze has a queue in it.
+   */
+  private pickLane(sk: Skier, lift: Lift): QueueLane {
+    if (!lift.sideLanes) return 0;
+    if (sk.lessoned && lift.school.length < SIDE_LANE_ROOM) return SCHOOL;
+    if (sk.id % 3 === 0 && lift.singles.length < SIDE_LANE_ROOM && lift.queue.length >= lift.seats) return SINGLES;
+    return 0;
   }
 
   private updateSki(sk: Skier, dt: number) {
@@ -1636,11 +1705,13 @@ export class SkierSystem {
     if (edge.kind === 'lift') {
       const lift = game.liftById(edge.liftId);
       if (!lift || !lift.accepting) return this.strand(sk, node);
-      lift.queue.push(sk.id);
+      sk.qLane = this.pickLane(sk, lift);
+      lift.laneQueue(sk.qLane).push(sk.id);
       sk.liftId = lift.id;
       sk.waited = 0;
-      // They come in through the turnstiles and walk the lanes to the back of the line.
-      sk.qT = lift.mazeEntry;
+      // They come in through the turnstiles and walk the lanes to the back of the line
+      // (or straight up the singles or the ski school lane).
+      sk.qT = sk.qLane ? lift.sideEntry : lift.mazeEntry;
       sk.spilled = false;
       sk.state = St.Queue;
       return;
@@ -1652,8 +1723,11 @@ export class SkierSystem {
       const lift = game.liftById(to.liftId);
       if (lift) {
         // Head for the mouth of the queue maze, or the tail of the line if it has spilled out of it.
-        if (lift.slotT(lift.queue.length) >= lift.mazeEnd) lift.queueSlot(lift.queue.length, tmpV);
-        else lift.mazePoint(lift.mazeEntry, game.rng.next() < 0.5 ? 0 : 1, tmpV);
+        const col = game.rng.next() < 0.5 ? 0 : 1;
+        const lane = this.pickLane(sk, lift);
+        if (lane) lift.sidePoint(lane, lift.sideEntry, tmpV);
+        else if (lift.slotT(lift.queue.length) >= lift.mazeEnd) lift.queueSlot(lift.queue.length, tmpV);
+        else lift.mazePoint(lift.mazeEntry, col, tmpV);
         tx = tmpV.x;
         tz = tmpV.z;
       }
@@ -1819,7 +1893,7 @@ export class SkierSystem {
         continue;
       }
       const usable = lift.open && !lift.windHold && !lift.unstaffed;
-      const wanted = hasRiders || (lift.open && !lift.windHold && (lift.accepting || lift.queue.length > 0 || lift.loading.length > 0)) || (usable && lift.reserved > 0);
+      const wanted = hasRiders || (lift.open && !lift.windHold && (lift.accepting || lift.waiting > 0 || lift.loading.length > 0)) || (usable && lift.reserved > 0);
       // Carriers that spend the night in the barn are fed back on to the rope in the hour before opening.
       const soon = usable && game.hour >= lift.openHour - 1.2 && game.hour < lift.closeHour;
       lift.running = lift.turn(dt, wanted, soon);
@@ -1886,13 +1960,39 @@ export class SkierSystem {
           // ...and the gate lets the next row through behind it.
           if (lift.open && !lift.loading.length) {
             // Only people who have reached the wait line: anyone still walking the maze is not there yet.
+            let room = lift.seats;
+            // A side lane sends forward whoever has reached its front, as many as there are seats for.
+            const call = (lane: QueueLane): number[] => {
+              const list = lift.laneQueue(lane);
+              let n = 0;
+              while (n < room && n < list.length && this.pool[list[n]].qT <= n * SIDE_LANE_GAP + 0.5) n++;
+              room -= n;
+              return list.splice(0, n);
+            };
+            // Ski school classes get every other chair to themselves, as far as they fill it.
+            let side: number[] = [];
+            if (lift.sideLanes) {
+              lift.schoolTurn = !lift.schoolTurn;
+              if (lift.schoolTurn) side = call(SCHOOL);
+            }
             let next = 0;
-            while (next < lift.seats && next < lift.queue.length && this.pool[lift.queue[next]].qT <= lift.slotT(next) + 0.5) next++;
+            while (next < room && next < lift.queue.length && this.pool[lift.queue[next]].qT <= lift.slotT(next) + 0.5) next++;
+            room -= next;
             for (let k = 0; k < next; k++) {
               const sk = this.pool[lift.queue.shift()!];
               sk.state = St.Load;
               lift.loading.push(sk.id);
             }
+            // Whatever seats the main line leaves empty go to the singles, then to the class.
+            if (lift.sideLanes && room > 0) side = side.concat(call(SINGLES), call(SCHOOL));
+            for (const id of side) {
+              const sk = this.pool[id];
+              sk.state = St.Load;
+              sk.qLane = 0;
+              lift.loading.push(id);
+              lift.sideRidersToday++;
+            }
+            next += side.length;
             if (next > 0) {
               lift.gate = GATE_OPEN;
               if (!type.surface) game.emit('gate', lift, 'time');
