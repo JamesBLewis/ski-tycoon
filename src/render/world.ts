@@ -24,7 +24,7 @@ import { GroundTexture } from './ground';
 import { MeshBuilder } from './meshkit';
 import {
   anchorGeometry, BAR_HINGE, barGeometry, birdGeometry, dogGeometry, DOOR_TRAVEL, doorGeometry, operatorGeometry, riderGeometry, gatePaddles, paddleGeometry, trackGeometry, type GatePaddle, HOOD_HINGE, hoodGeometry, lotProps, boxGeometry, buildingModel, busGeometry, emuGeometry, kangarooGeometry, wombatGeometry, carGeometry, carrierGeometry, snowmobileGeometry, floodlightGeometry, kickerGeometry, liftStructure, markerGeometry, PAL, rockGeometry,
-  looseGear, patrolGeometry, railGeometry, skierParts, snowmanParts, snowcatModel, snowGunGeometry, treeGeometry, villageModel, type Model,
+  looseGear, patrolGeometry, railGeometry, skierParts, slowBanner, snowmanParts, snowcatModel, snowGunGeometry, treeGeometry, villageModel, type Model,
 } from './models';
 
 interface LightKey {
@@ -72,6 +72,7 @@ export interface Ring {
 
 /** Everything drawn in 3D: the mountain, structures, guests, lighting and build previews. */
 const LOOSE_GEAR = 48;
+const BANNERS = 64;
 const DEBRIS_LUMPS = 260;
 const CLOUD_PUFFS = 66;
 /** A steady pseudo-random number in 0..1 for a whole-number key (the same lump lands in the same place every frame). */
@@ -126,6 +127,9 @@ export class World {
   private markers: THREE.InstancedMesh | null = null;
   private jacketMesh!: THREE.InstancedMesh;
   private hatMesh!: THREE.InstancedMesh;
+  /** "SLOW" banners where a faster run comes down on to a green one. */
+  private bannerMesh!: THREE.InstancedMesh;
+  private bannersShown = '';
   /** Snowmen where guests were left out: body, and the hat and scarf in that guest's colours. */
   private snowmanMeshes: THREE.InstancedMesh[] = [];
   private snowmenShown = '';
@@ -463,6 +467,11 @@ export class World {
     this.jacketMesh = mk(parts.jacket);
     this.hatMesh = mk(parts.hat);
     this.gearMeshes = [mk(parts.skis), mk(parts.board), mk(parts.skisCarried), mk(parts.boardCarried), mk(parts.bare), mk(parts.oneSki)];
+    this.bannerMesh = new THREE.InstancedMesh(slowBanner(), this.structMat, BANNERS);
+    this.bannerMesh.frustumCulled = false;
+    this.bannerMesh.castShadow = true;
+    this.bannerMesh.count = 0;
+    this.scene.add(this.bannerMesh);
     const sm = snowmanParts();
     const tinted = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
     this.snowmanMeshes = [sm.body, sm.hat, sm.scarf].map((geo, k) => {
@@ -1192,6 +1201,30 @@ export class World {
     this.sledMesh.count = sleds;
     this.dogMesh.count = dogs;
     for (const mesh of [this.patrolMesh, this.sledMesh, this.dogMesh]) mesh.instanceMatrix.needsUpdate = true;
+
+    // "SLOW" banners: rebuilt when the runs change.
+    let bkey = '';
+    for (const r of game.runs) if (r.banners.length) bkey += `${r.id}:${r.banners.map((b) => Math.round(b.s)).join(',')};`;
+    if (bkey !== this.bannersShown) {
+      this.bannersShown = bkey;
+      let n = 0;
+      const bs = this.slideSample;
+      for (const r of game.runs) {
+        for (const b of r.banners) {
+          if (n >= BANNERS) break;
+          r.at(b.s, bs);
+          const x = bs.x - bs.tz * b.off, z = bs.z + bs.tx * b.off;
+          d.position.set(x, game.terrain.heightAt(x, z), z);
+          // Square across the run, facing the skiers coming down.
+          d.rotation.set(0, Math.atan2(-bs.tx, -bs.tz), 0);
+          d.scale.setScalar(1.15);
+          d.updateMatrix();
+          this.bannerMesh.setMatrixAt(n++, d.matrix);
+        }
+      }
+      this.bannerMesh.count = n;
+      this.bannerMesh.instanceMatrix.needsUpdate = true;
+    }
 
     // Snowmen: they only change when somebody new is left out, or the season turns.
     const key = `${game.snowmen.length}:${game.snowmen[0]?.name ?? ''}:${game.snowmen[game.snowmen.length - 1]?.name ?? ''}`;

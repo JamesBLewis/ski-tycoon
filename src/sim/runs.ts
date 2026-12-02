@@ -363,6 +363,18 @@ export class Run {
    * across, radius). Skiers steer round them. Set by `Game.changed`.
    */
   obstacles: { s: number; off: number; r: number }[] = [];
+  /**
+   * Stretches where this run comes down on to a green one: skiers are warned to slow down, by
+   * `banners` staggered across the middle of the piste just above each. Set by `Game.changed`.
+   */
+  slowZones: { from: number; to: number }[] = [];
+  banners: { s: number; off: number }[] = [];
+
+  /** Whether `s` down the run is inside a slow zone. */
+  slowAt(s: number): boolean {
+    for (const z of this.slowZones) if (s >= z.from && s <= z.to) return true;
+    return false;
+  }
   /** Ski patrol has skied it since the lifts closed: nobody is left on it, and the snowcats may start. */
   swept = false;
   /** A snowcat has been called out to it in the daytime: closed until the cat has finished. */

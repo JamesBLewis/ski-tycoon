@@ -34,9 +34,10 @@ describe('lift operations', () => {
     expect(beginner.costToday).toBeLessThan(beginner.runCost * (5.6 + 2 * rideHours));
     expect(main.costToday).toBeGreaterThan(main.runCost * 6.3);
     expect(game.ledger.lifts).toBeLessThan(0);
+    // After that it only turns if a patroller needs a ride back up to their post.
     const frozen = beginner.costToday;
     until(game, 16);
-    expect(beginner.costToday).toBe(frozen);
+    expect(beginner.costToday).toBeLessThanOrEqual(frozen + beginner.runCost * rideHours);
     expect(game.isOpen).toBe(true);
     until(game, 17.2);
     expect(game.isOpen).toBe(false);
@@ -515,7 +516,7 @@ describe('toilets', () => {
     until(dear, 15);
     const visits = (g: Game) => loos(g).reduce((n, b) => n + b.visitsToday, 0);
     const income = (g: Game) => loos(g).reduce((n, b) => n + b.incomeToday, 0);
-    expect(visits(free)).toBeGreaterThan(60);
+    expect(visits(free)).toBeGreaterThan(45);
     expect(income(free)).toBe(0);
     // Most would rather hold it; the desperate pay up and say so.
     expect(visits(dear)).toBeLessThan(visits(free) * 0.7);

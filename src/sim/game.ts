@@ -19,7 +19,7 @@ import { BUS_COST_PER_DAY, CAR_SEATS, GUESTS_PER_BUS, MAX_BUSES, PARKING_FEE, PA
 import { boxesOverlap, insideLot, Lot, lotCost, lotGrade, lotLayout, LOT_MAX_D, LOT_MAX_GRADE, LOT_MAX_W, LOT_MIN_D, LOT_MIN_W, LOT_ROAD_REACH, type LotData, type LotSpec } from './lots';
 import { footBox, type Box } from './snap';
 import { MAIN_ROAD, nearestOnNetwork, nearestOnPath, planRoad, Road, ROAD_WIDTH, type RoadData } from './roads';
-import { GLADE_KEEP, GLADE_TREE_GAP, MADE_SNOW_MAX, PARK_COST, Run, RUN_KINDS, SNOWMAKING_RATE, WINCH_COST, planRun, runCost, type RunData, type RunKind, type RunUpgrade } from './runs';
+import { GLADE_KEEP, GLADE_TREE_GAP, MADE_SNOW_MAX, PARK_COST, Run, RUN_KINDS, SNOWMAKING_RATE, WINCH_COST, planRun, runCost, type RunData, type RunKind, type RunUpgrade, newRunSample } from './runs';
 import { CLOSED_COVER, SEASON_DAYS, SKY_NAMES, Weather, type WeatherData } from './weather';
 import { SkierSystem, St, type Skier } from './skiers';
 
@@ -116,6 +116,12 @@ export interface Notice {
   x?: number;
   z?: number;
 }
+/** Slow zones: how far above the meeting with a green run the banners go, the longest a zone gets, and the sampling step. */
+export const SLOW_LEAD = 30;
+const SLOW_MAX = 45;
+const SLOW_STEP = 4;
+/** How much room a banner takes up on the piste, as an obstacle. */
+export const BANNER_RADIUS = 1.3;
 /** A guest nobody came for, frozen where they were left: a snowman in their hat and scarf until the season ends. */
 export interface Snowman {
   x: number;
@@ -176,6 +182,7 @@ export interface SaveData {
   lots?: LotData[];
   loan?: number;
   inRed?: number;
+  /** From when a foreclosed resort could take a rescue package: old saves still carry it. */
   bailouts?: number;
   season?: SeasonStats;
   targets?: SeasonTargets;
@@ -323,9 +330,8 @@ export class Game {
   loan = 0;
   /** Day-ends in a row spent overdrawn with no credit left. */
   inRed = 0;
-  /** The bank has foreclosed: the clock stops until the player starts again or takes a bailout. */
+  /** Out of money with nobody left to borrow from: the resort has been sold, and the clock has stopped for good. */
   bankrupt = false;
-  bailouts = 0;
   /** Afternoon tickets and hotel guests' passes, as a percentage of the day ticket. */
   afternoonPct = 70;
   stayPct = 85;
@@ -759,25 +765,12 @@ export class Game {
     this.inRed++;
     if (this.inRed >= RED_DAYS) {
       this.bankrupt = true;
-      this.toast('The bank has called in its loans. The resort is in receivership.', 'bad');
+      this.toast('Nobody will lend to you any more. The resort has been sold.', 'bad');
       this.emit('bankrupt');
     } else {
       const left = RED_DAYS - this.inRed;
-      this.toast(`Overdrawn, with no credit left. ${left} day${left === 1 ? '' : 's'} to get back in the black before the bank forecloses.`, 'bad');
+      this.toast(`Overdrawn, with no credit left. ${left} day${left === 1 ? '' : 's'} to get back in the black before the bank forces a sale.`, 'bad');
     }
-  }
-
-  /** A government rescue: the debts are written down and the lifts keep turning, at the cost of every star earned. */
-  bailout() {
-    if (!this.bankrupt) return;
-    this.bankrupt = false;
-    this.inRed = 0;
-    this.bailouts++;
-    this.stars = 0;
-    this.loan = Math.min(this.loan, Math.round(this.loanLimit / 2 / LOAN_STEP) * LOAN_STEP);
-    this.money = 15000;
-    this.toast('A state rescue package keeps the resort open. Spend it carefully.', 'info');
-    this.emit('saveable');
   }
 
   /** Buy advertising: more people want to come for the next few days. */
@@ -1656,12 +1649,58 @@ export class Game {
     for (const r of this.runs) if (r.kind === 'glade') r.setTrees(this.forest.treesAlong(planPoints(r.plan), r.width * 0.5 + 1));
     this.connectLots();
     this.markObstacles();
+    this.markSlowZones();
     this.traffic.syncLots();
     this.crew.sync();
     this.tickets.sync();
     this.rebuildGraph();
     this.version++;
     this.emit('structures');
+  }
+
+  /**
+   * Where a blue or black run crosses or runs out on to a green one, the faster run gets a slow
+   * zone leading into the meeting: two "SLOW" banners staggered across the middle of it, which
+   * skiers have to turn round, and a stretch where everyone eases off.
+   */
+  private markSlowZones() {
+    const sample = newRunSample();
+    for (const r of this.runs) {
+      r.slowZones = [];
+      r.banners = [];
+      if (r.difficulty < 1 || r.out) continue;
+      const zones: { from: number; to: number }[] = [];
+      for (const g of this.runs) {
+        if (g === r || g.difficulty !== 0 || g.out) continue;
+        let enter = -1;
+        for (let s = 0; s <= r.length + SLOW_STEP; s += SLOW_STEP) {
+          const at = Math.min(s, r.length);
+          r.at(at, sample);
+          const on = s <= r.length && g.nearest(sample.x, sample.z).dist < g.width * 0.5 + 2;
+          if (on && enter < 0) enter = at;
+          if (!on && enter >= 0) {
+            // (A run that sets off from a green one needs no warning: nobody is going fast yet.)
+            if (enter >= SLOW_LEAD + 12) zones.push({ from: enter - SLOW_LEAD, to: Math.min(r.length, Math.min(at, enter + SLOW_MAX)) });
+            enter = -1;
+          }
+        }
+      }
+      zones.sort((a, b) => a.from - b.from);
+      for (const z of zones) {
+        const last = r.slowZones[r.slowZones.length - 1];
+        if (last && z.from <= last.to + 20) {
+          last.to = Math.max(last.to, z.to);
+          continue;
+        }
+        r.slowZones.push(z);
+        // The banners: one either side of the centreline, a few metres apart down the hill.
+        const side = Math.min(5, r.width * 0.17);
+        r.banners.push({ s: z.from + 4, off: -side }, { s: z.from + 14, off: side });
+      }
+      // Something to ski round, not through (snowcats too).
+      for (const b of r.banners) r.obstacles.push({ s: b.s, off: b.off, r: BANNER_RADIUS });
+      if (r.banners.length) r.obstacles.sort((a, b) => a.s - b.s);
+    }
   }
 
   /**
@@ -1803,7 +1842,7 @@ export class Game {
       lifts: this.lifts.map((l) => l.toData()), runs: this.runs.map((r) => r.toData()), buildings: this.buildings.map((b) => b.toData()),
       staff: { ...this.staff }, roster: this.roster, weather: this.weather.toData(), roads: this.roads.map((r) => r.toData()), terrain: this.terrain.edits(), buses: this.buses,
       lots: this.lots.map((l) => l.toData()),
-      loan: this.loan, inRed: this.inRed, bailouts: this.bailouts, season: { ...this.season, profit: Math.round(this.season.profit), ratingSum: Math.round(this.season.ratingSum) },
+      loan: this.loan, inRed: this.inRed, season: { ...this.season, profit: Math.round(this.season.profit), ratingSum: Math.round(this.season.ratingSum) },
       injuryRate: Math.round(this.injuryRate * 100) / 100,
       targets: this.targets, seasonNo: this.seasonNo, stars: this.stars, reports: this.reports, afternoonPct: this.afternoonPct, stayPct: this.stayPct, campaign: this.campaign,
     };
@@ -1842,7 +1881,6 @@ export class Game {
     g.nextId = data.nextId;
     g.loan = data.loan ?? 0;
     g.inRed = data.inRed ?? 0;
-    g.bailouts = data.bailouts ?? 0;
     if (data.season) g.season = { ...data.season };
     g.seasonNo = data.seasonNo ?? 0;
     g.targets = data.targets ?? seasonTargets(g.seasonNo);

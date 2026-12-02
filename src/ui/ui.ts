@@ -187,18 +187,15 @@ export class UI {
     this.root.append(el);
   }
 
-  /** The bank has foreclosed. */
+  /** Out of money and out of credit: the game is over. */
   private showBankrupt() {
     const g = this.game;
     this.closeModal();
     const el = h('div.start.modal', h('div.box',
-      h('h1', { html: 'In <span>receivership</span>' }),
-      h('p', `The resort has been overdrawn for ${RED_DAYS} days with no credit left, and the bank has called in its loans. ${g.guestsTotal.toLocaleString()} guests skied here.`),
-      h('button.choice.primary', { onclick: () => {
-        this.closeModal();
-        g.bailout();
-      } }, h('b', 'Take the rescue package'), h('span', 'Half the debt is written off and you get $15,000 to trade out of it. Your stars are forfeit.')),
-      h('button.choice', { onclick: () => this.hooks.newGame('empty') }, h('b', 'Start again'), h('span', 'A new empty mountain')),
+      h('h1', { html: 'Sold to <span>Vail Resorts</span>' }),
+      h('p', `Nobody will lend to you any more. The resort has been overdrawn for ${RED_DAYS} days with every dollar of credit used, and you have been forced to sell to Vail Resorts.`),
+      h('p', `${g.guestsTotal.toLocaleString()} guests skied here over ${g.day} day${g.day === 1 ? '' : 's'}. Lift tickets have already gone up.`),
+      h('button.choice.primary', { onclick: () => this.hooks.newGame('empty') }, h('b', 'Start again'), h('span', 'A new empty mountain')),
       h('button.choice', { onclick: () => this.hooks.newGame('demo') }, h('b', 'Load the demo resort'), h('span', 'A small working resort to watch and expand'))));
     this.modal = el;
     this.root.append(el);

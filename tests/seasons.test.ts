@@ -160,7 +160,7 @@ describe('seasons', () => {
     const old = JSON.parse(JSON.stringify(game.toSave())) as SaveData;
     old.v = 1;
     old.goalIndex = 6;
-    for (const key of ['loan', 'inRed', 'bailouts', 'season', 'targets', 'seasonNo', 'stars', 'reports', 'afternoonPct', 'stayPct', 'campaign'] as const) delete old[key];
+    for (const key of ['loan', 'inRed', 'season', 'targets', 'seasonNo', 'stars', 'reports', 'afternoonPct', 'stayPct', 'campaign'] as const) delete old[key];
     const loaded = Game.fromSave(old);
     // Three goals were slotted in ahead of where this player had got to.
     expect(loaded.goalIndex).toBe(8);
@@ -222,15 +222,14 @@ describe('the bank', () => {
     const frozen = game.time;
     for (let i = 0; i < 50; i++) game.tick(0.1);
     expect(game.time).toBe(frozen);
-    // A rescue gets things moving again, at a price.
-    game.stars = 4;
-    game.bailout();
-    expect(game.bankrupt).toBe(false);
-    expect(game.stars).toBe(0);
-    expect(game.money).toBeGreaterThan(0);
-    expect(game.loan).toBeLessThan(game.loanLimit);
-    game.tick(0.1);
-    expect(game.time).toBeGreaterThan(frozen);
+    // And that is that: there is no rescue. Nothing the player does starts it again.
+    game.speed = 8;
+    game.money = 1e6;
+    for (let i = 0; i < 50; i++) game.tick(0.1);
+    expect(game.time).toBe(frozen);
+    expect(game.bankrupt).toBe(true);
+    expect('bailout' in game).toBe(false);
+    expect(game.notices[game.notices.length - 1].text).toMatch(/Nobody will lend to you any more/);
   });
 });
 

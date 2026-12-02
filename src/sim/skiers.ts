@@ -44,6 +44,8 @@ export const fallRate = (margin: number) => (margin > 0 ? 0.035 * Math.pow(margi
 /** The chance that a fall is an injury: worse the further out of their depth, and on rocks. */
 export const injuryChance = (margin: number, thinness: number) => Math.min(0.5, 0.025 + 0.05 * Math.max(0, margin) + 0.05 * thinness);
 /** Somebody skiing in control mostly misses the person in front; somebody who is not, does not. */
+/** The speed skiers come down to through a slow zone (the careful ones are already under it). */
+export const SLOW_ZONE_SPEED = 9;
 export const crashRate = (margin: number) => 0.7 + 1.6 * Math.min(1.5, Math.max(0, margin));
 /** The chance that each party to a collision is hurt, from how fast one ran into the other. */
 export const crashInjury = (closing: number) => Math.min(0.3, 0.04 + 0.012 * Math.max(0, closing - 4.5));
@@ -1100,6 +1102,8 @@ export class SkierSystem {
     if (sk.boarder) target *= 0.94;
     const bumpy = bumpMode(run.bumpiness);
     target *= 1 - bumpy * BUMP_SLOW[sk.skill]; // moguls slow everyone down, beginners most
+    // "SLOW": a green run is about to cross. Everybody eases off, the quick ones most.
+    if (run.slowZones.length && run.slowAt(sk.s)) target = Math.min(target, SLOW_ZONE_SPEED + Math.max(0, target - SLOW_ZONE_SPEED) * 0.2);
 
     // Look ahead: steer around anyone close in front, and ease off rather than run into them.
     sk.bias += (sk.lane - sk.bias) * Math.min(1, dt * 0.2);

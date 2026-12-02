@@ -86,7 +86,8 @@ morning: there is no summer. `buildDemo` sets its own first-season targets becau
 
 Money can go negative. `closeDay` charges `LOAN_RATE` on `game.loan` and a steeper rate on an overdraft, then
 `checkSolvency` rolls the overdraft into the loan while `loanLimit` (a base facility plus a share of `assetValue`)
-allows; `RED_DAYS` day-ends overdrawn at the limit sets `bankrupt`, which stops `tick` until `bailout()` or a new game.
+allows; `RED_DAYS` day-ends overdrawn at the limit sets `bankrupt`, which stops `tick` for good: the game is over
+(the UI's card says the resort has been sold) and only a new game follows.
 
 ### The navigation graph (`sim/graph.ts`) is what guests and vehicles route on
 
@@ -255,6 +256,10 @@ renderer only reads them. A lift that `stows` (gondolas, and detachable chairs w
 `lift.turn(dt, wanted, soon)`, called from `skiers.updateLifts`: `stowing` parks each empty carrier as it comes home
 (`Carrier.parked`), `launching` puts one back on the rope every `loopTime / carriers.length`. Anything that walks
 `lift.carriers` must skip parked ones.
+
+`Game.markSlowZones` (in `changed`, after `markObstacles`) finds where a run of blue or harder meets a green one:
+`run.slowZones` (from `SLOW_LEAD` above the meeting to the end of it) and two `run.banners` at the top of each, which
+are also pushed into `run.obstacles`. `updateSki` caps speed through a zone (`SLOW_ZONE_SPEED`).
 
 `Game.markObstacles` (in `changed`) finds towers and terminals standing on a piste: `lift.pads` (tower indices that get
 a crash pad), `lift.fencedBase/fencedTop`, and `run.obstacles` in the run's `s`/`off` frame, which `run.dodge` steers

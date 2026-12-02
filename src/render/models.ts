@@ -1218,6 +1218,48 @@ export function skierParts(): Record<'jacket' | 'hat' | 'skis' | 'board' | 'skis
 }
 
 /**
+ * A "SLOW" banner: yellow cloth between two red poles, a warning triangle above the word. It faces
+ * +Z (up the hill, once placed) and reads the same from behind.
+ */
+export function slowBanner(): THREE.BufferGeometry {
+  const b = new MeshBuilder();
+  const red = 0xd9342b, yellow = 0xf7d21e, ink = 0x2a2f3a;
+  for (const x of [-1.25, 1.25]) b.box(x, 0, 0, 0.12, 3.3, 0.12, red);
+  b.box(0, 0.9, 0, 2.4, 2.1, 0.06, yellow);
+  // Guy ropes to the snow.
+  b.beam([-1.25, 2.9, 0], [-2.1, 0, 0.5], 0.04, ink);
+  b.beam([1.25, 2.9, 0], [2.1, 0, 0.5], 0.04, ink);
+  // Five-row dot letters, and a triangle with an exclamation mark, on both faces.
+  const letters: Record<string, string[]> = {
+    S: ['111', '100', '111', '001', '111'],
+    L: ['100', '100', '100', '100', '111'],
+    O: ['111', '101', '101', '101', '111'],
+    W: ['10001', '10001', '10101', '10101', '01010'],
+  };
+  const px = 0.11;
+  for (const face of [1, -1]) {
+    const z = face * 0.04;
+    let x = -((3 + 3 + 3 + 5) * px + 3 * px * 1.2) / 2;
+    for (const ch of 'SLOW') {
+      const rows = letters[ch];
+      rows.forEach((row, r) => {
+        for (let c = 0; c < row.length; c++) {
+          if (row[c] === '1') b.box(face * (x + (c + 0.5) * px), 1.05 + (4 - r) * px, z, px, px, 0.03, ink);
+        }
+      });
+      x += (rows[0].length + 1.2) * px;
+    }
+    // The triangle, in three red bars, with its mark.
+    b.beam([-0.62, 1.82, z], [0.62, 1.82, z], 0.12, red);
+    b.beam([-0.62, 1.82, z], [0, 2.82, z], 0.12, red);
+    b.beam([0.62, 1.82, z], [0, 2.82, z], 0.12, red);
+    b.box(0, 2.12, z, 0.1, 0.36, 0.03, ink);
+    b.box(0, 1.94, z, 0.1, 0.1, 0.03, ink);
+  }
+  return b.build();
+}
+
+/**
  * A snowman, for a guest nobody came for: three lumps of snow with coal eyes, a carrot and stick
  * arms, their skis planted behind. The hat and the scarf are separate so that they can be tinted
  * with what the guest was wearing.

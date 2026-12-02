@@ -67,7 +67,8 @@ bank will lend.
 10. **Shape** moves earth: level a bench for a building, soften a pitch, or build a ramp.
 11. A winter is 14 days, June to October. The card under the goal shows the board's three targets for it: guests,
     operating profit and average rating. Each one met by the last day is a star and a cash bonus, and next winter
-    they ask for more. Stay overdrawn with no credit left for three days and the bank forecloses.
+    they ask for more. Stay overdrawn with no credit left for three days and the game is over: nobody will lend to
+    you, and the resort is sold.
 12. **Build → Ski Hire** and **Ski School** near where guests arrive; **Chalet** and **Hotel** anywhere a lift, a run
     or the village is a short walk away, including half way up the mountain.
 13. Keep the snow in order. A run left to turn to ice and moguls is still signed with its grade, guests of that
@@ -128,6 +129,8 @@ bank will lend.
 - **Queues**: each ticket window serves one guest at a time and a sale takes a few minutes, so a busload at a
   two-window lodge is a long line until you extend it or add a kiosk. Lift queues are a fenced switchback from the
   turnstiles to the wait line, with a singles lane and a ski school lane beside it on lifts that have them.
+- **Slow zones**: where a blue or black run comes down on to a green one, two "SLOW" banners go up across the
+  middle of the faster run just above the meeting. Skiers turn round them and ease right off until they are through.
 - **Crashes**: a collision can knock a skier out of one or both skis, which lie in the snow with their poles until
   they have been fetched. Snowboarders keep their boards on, and skate side-on through the lift queues.
 - **Snowmen**: a guest left out overnight, or hurt and never fetched, is remembered by a snowman in their hat and
@@ -167,7 +170,7 @@ bank will lend.
   all of them snap to roads and to each other.
 - **Economy**: construction, lift running costs, wages, power, upkeep, the bus contract and fines; lift tickets (full
   day, afternoon and hotel passes), food, rooms, hire, lessons, parking and toilet takings; three difficulty levels; a bank that lends against the resort
-  and forecloses on one that stays overdrawn; radio and TV campaigns; a resort rating that drives demand; thirteen
+  and sells up a resort that stays overdrawn; radio and TV campaigns; a resort rating that drives demand; thirteen
   goals with cash rewards.
 - **Day and night**: moving sun, dusk, glowing windows and floodlit pistes. The clock only ever runs at the speed
   you set (pause, 1, 2, 4 or 8 times; keys 1 to 4).
