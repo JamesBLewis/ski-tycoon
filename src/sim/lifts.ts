@@ -76,6 +76,10 @@ export const BRAVE = 18;
 const PITCH_SLACK = 9;
 
 /** Things that can be bolted on to a lift after it is built. */
+/** How far apart riders sit across a chair (and stand across a surface lift's carrier). */
+export const SEAT_GAP = 1.15;
+export const SURFACE_GAP = 1.5;
+
 export type LiftUpgrade = 'seats' | 'detachable' | 'bubble' | 'heated' | 'footrests' | 'loader' | 'lanes' | 'tunnel' | 'cafe';
 
 export interface LiftUpgradeDef {

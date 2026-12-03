@@ -109,7 +109,13 @@ export const KIOSK_WINDOWS = 2;
 /** Share of each skill level that turns up without their own gear. */
 export const HIRE_SHARE = [0.6, 0.35, 0.15, 0.05];
 /** Share of each skill level that wants a lesson, given the chance. */
-export const LESSON_SHARE = [0.32, 0.1, 0, 0];
+export const LESSON_SHARE = [0.32, 0.12, 0.05, 0];
+/** The classes a ski school runs, by the level of guest they take, and what each needs on the mountain. */
+export const SCHOOL_CLASSES = [
+  { name: 'First-timers', needs: 'a magic carpet and a green run' },
+  { name: 'Improvers', needs: 'a blue run' },
+  { name: 'Steeps clinic', needs: 'a black run' },
+] as const;
 /** What a lesson adds to a pupil's ability, in grades: enough to lift about seven in ten up a level. */
 export const LESSON_GAIN = [0.45, 1.0] as const;
 /** How far a guest will walk from where they arrived to the hire shop or the ski school. */

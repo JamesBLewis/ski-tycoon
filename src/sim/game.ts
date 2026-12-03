@@ -6,7 +6,7 @@ import {
 import { Forest } from '../world/forest';
 import { Terrain } from '../world/terrain';
 import type { SculptMode } from '../world/terrain';
-import { BASE_LEVELS, BASE_SPOT, Building, BUILDING_TYPES, planBuilding, type BuildingData } from './buildings';
+import { BASE_LEVELS, BASE_SPOT, Building, BUILDING_TYPES, planBuilding, SCHOOL_CLASSES, type BuildingData } from './buildings';
 import { DEPOT, Groomers } from './groomers';
 import { ResortGraph } from './graph';
 import { Lift, LIFT_CLOSE_RANGE, LIFT_COLORS, LIFT_OPEN_RANGE, LIFT_TYPES, LIFT_UPGRADES, planLift, type LiftData, type LiftUpgrade } from './lifts';
@@ -400,6 +400,21 @@ export class Game {
   fine(amount: number, why: string, at?: Vec2) {
     this.spend(amount, 'fines');
     this.toast(`${why} Fined $${amount.toLocaleString()}.`, 'bad', at);
+  }
+
+  /**
+   * Which classes a ski school can run right now, by guest level (see `SCHOOL_CLASSES`):
+   * first-timers need a magic carpet and a green run, improvers a blue, the steeps clinic a black.
+   * Whether a school has been built is a separate question.
+   */
+  get schoolClasses(): boolean[] {
+    const has = (d: number) => this.runs.some((r) => r.difficulty === d && !r.out);
+    return [this.lifts.some((l) => l.type.key === 'carpet' && l.open) && has(0), has(1), has(2)];
+  }
+
+  /** There is a class for guests of this level. */
+  teaches(skill: number): boolean {
+    return !!this.schoolClasses[skill];
   }
 
   /** Leave a snowman where a guest was abandoned. */
@@ -1577,6 +1592,10 @@ export class Game {
     for (const l of this.lifts) {
       if (Math.hypot(l.a.x - x, l.a.z - z) < type.radius + 9 || Math.hypot(l.b.x - x, l.b.z - z) < type.radius + 9) return { ok: false, reason: 'Too close to a lift station' };
     }
+    // A ski school with nowhere to teach is just a shed: it needs the nursery slope first.
+    if (type.school && !opts.data && !this.schoolClasses[0]) {
+      return this.refuse(`A ski school needs ${SCHOOL_CLASSES[0].needs} to teach beginners on. Build ${this.lifts.some((l) => l.type.key === 'carpet') ? 'a green run' : 'a magic carpet'} first`);
+    }
     if (!opts.free && type.cost > this.money) return { ok: false, reason: `Not enough money ($${type.cost.toLocaleString()} needed)` };
     const data: BuildingData = opts.data ?? {
       id: this.nextId++, type: typeKey, name: buildingName(typeKey, this.takenNames(), this.rng), x, z, rot, price: type.price, open: true,
@@ -1819,6 +1838,10 @@ export class Game {
     }
     for (const l of this.lots) {
       if (l.open && !l.connected) issues.push({ kind: 'lot', id: l.id, text: `${l.name}: no road reaches its driveways, so nobody can park here` });
+    }
+    // A school whose nursery slope has gone cannot take the people it is mostly there for.
+    if (!this.schoolClasses[0]) {
+      for (const b of this.buildings) if (b.type.school && b.open) issues.push({ kind: 'building', id: b.id, text: `${b.name}: no ${this.lifts.some((l) => l.type.key === 'carpet' && l.open) ? 'green run' : 'magic carpet'} to teach beginners on` });
     }
     for (const r of this.runs) {
       if (r.shut) continue;

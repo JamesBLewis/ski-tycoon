@@ -121,6 +121,11 @@ Errands (`planErrands` in `sellTicket`) are buildings to call at before the snow
 `SERVICE_REACH` for `HIRE_SHARE` of each skill level, then the ski school for `LESSON_SHARE`. They reuse the `'enter'`
 walk and `St.Inside`; a full shop means waiting by the door (`tries`), not skipping lunch. A lesson raises `sk.skill`.
 
+The school teaches by level (`SCHOOL_CLASSES`): `game.schoolClasses` says which classes have terrain right now
+(first-timers need an open magic carpet and a green run, improvers a blue, the steeps clinic a black) and
+`game.teaches(skill)` gates the lesson errand. `addBuilding` refuses a school with no first-timers' class (a saved
+one is restored regardless) and an open school that loses its nursery slope shows up in `game.issues`.
+
 Staying the night: `book` (in `spawn`) gives some arrivals `hotelId` and `nights` while a chalet or hotel has beds
 (`Building.booked`, recounted every frame). In `home` mode a booked guest follows `graph.bedField(hotelId, tol)`
 (a Dijkstra field to the junctions within `AMENITY_RADIUS` of that building, built lazily per graph) instead of
@@ -196,6 +201,12 @@ the least travel, skis it top to bottom and finds anyone within `FIND_WITHIN`. `
 `Groomers.dispatch` leaves a run alone until it is `swept` or `patrol.sweepOver`. Stuck guests do not count as
 `skiers.awake`, so they never hold up the night. A run is closed (`'shut'`) while `awaitingCat` or being groomed in
 opening hours.
+
+One casualty per patroller: `dispatch` first drops any call whose `patId` is not that patroller's current rescue job,
+so nobody is counted as on the way who is not. In `tow` the casualty is `sk.inSled`, placed `SLED_BACK` behind
+whoever is towing (`strapIn`); the renderer gives a dog handler a sled for the trip down. `patrol.dogSpot(p)` says
+where a handler's dog is (`lead`, `heel`, `seat` beside them on a chair wide enough and empty, `lap` otherwise,
+`alongside` a surface lift) and the renderer only reads it.
 
 ### Steep surface lifts and avalanches (`sim/avalanche.ts`)
 

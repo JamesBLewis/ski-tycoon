@@ -1,4 +1,4 @@
-import { TOILET_FAIR, TOILET_MAX } from '../sim/buildings';
+import { TOILET_FAIR, TOILET_MAX, SCHOOL_CLASSES } from '../sim/buildings';
 import { MAX_GUESTS } from '../config';
 import { ROAD_COST_PER_UNIT } from '../sim/roads';
 import { BUS_COST_PER_DAY, CAR_SEATS, GUESTS_PER_BUS, MAX_BUSES, PARKING_FAIR, PARKING_MAX } from '../sim/traffic';
@@ -654,6 +654,15 @@ export class UI {
         const b = g.buildingById(sel.id);
         if (!b) return;
         body.append(head(nameInput(b.name, (v) => (b.name = v)), `${b.type.name} · ${!b.open ? 'Closed' : b.staffed ? 'Open' : 'Waiting for staff'}`), h('div.hint', b.type.blurb));
+        if (b.type.school) {
+          // Which classes it can run depends on what there is to teach on.
+          const classes = h('div.hint');
+          this.panelLive.push(() => {
+            const ok = g.schoolClasses;
+            classes.textContent = SCHOOL_CLASSES.map((c, i) => `${ok[i] ? '✓' : '✗'} ${c.name}${ok[i] ? '' : ` (needs ${c.needs})`}`).join(' · ');
+          });
+          body.append(h('h3', 'Classes'), classes);
+        }
         if (b.type.fixed) {
           const desk = () => g.tickets.desk(b.id);
           const val = h('b.num', $(b.price));
