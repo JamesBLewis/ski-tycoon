@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { GAME_MIN_PER_SEC } from '../src/config';
 import { buildDemo, DEMO_SEED } from '../src/sim/demo';
-import { DEMOLISH_SHARE, demolitionCost, Game, NOTICES_KEPT, SNOWMEN_KEPT } from '../src/sim/game';
+import { DEMOLISH_SHARE, demolitionCost, EMPTY_NIGHT_PACE, Game, NOTICES_KEPT, SNOWMEN_KEPT, WORKING_NIGHT_PACE } from '../src/sim/game';
 import { CAT_CLEAR, CAT_HALF, SLED_CLEAR } from '../src/sim/groomers';
+import { DOG_SEAT, SLED_BACK } from '../src/sim/patrol';
+import { SEAT_GAP } from '../src/sim/lifts';
 import { runCost, type Run } from '../src/sim/runs';
 import { St, type Skier } from '../src/sim/skiers';
 
@@ -34,9 +36,10 @@ describe('snowcats and snowmobiles', () => {
     let groomNear = Infinity, travelNear = Infinity, sledNear = Infinity;
     let uturns = 0, sharpest = 0, sideways = 0, moving = 0, biggestStep = 0;
     const before = new Map<number, { x: number; z: number; heading: number; state: string; uturn: number; lane: number }>();
-    // Opening up in the morning, a whole day, and the night's grooming.
+    // Opening up in the morning, a whole day, and the night's grooming (one step of the sim at a
+    // time, whatever pace the clock is keeping).
     for (let i = 0; i < 3000000 && (game.day < 2 || game.hour < 7); i++) {
-      game.tick(0.1);
+      game.tick(0.1 / game.nightPace);
       for (const s of game.crew.sleds) {
         if (!s.path.length) continue;
         for (const t of towers) sledNear = Math.min(sledNear, Math.hypot(s.x - t.x, s.z - t.z));
@@ -196,16 +199,30 @@ describe('a crash', () => {
 });
 
 describe('the clock', () => {
-  it('runs at the speed the player set, however empty the mountain is', () => {
+  it('runs at the speed the player set by day, and only a little faster through an empty night', () => {
     const game = demo();
-    until(game, 2, 2);
-    expect(game.idle).toBe(true);
-    for (const speed of [1, 2, 8]) {
+    const pace = (speed: number) => {
       game.speed = speed;
       const t = game.time;
       for (let i = 0; i < 10; i++) game.tick(0.1);
-      expect(game.time - t).toBeCloseTo(speed * GAME_MIN_PER_SEC);
-    }
+      return (game.time - t) / (speed * GAME_MIN_PER_SEC);
+    };
+    until(game, 11);
+    expect(game.idle).toBe(false);
+    expect(game.nightPace).toBe(1);
+    for (const speed of [1, 2, 4]) expect(pace(speed)).toBeCloseTo(1);
+    // Small hours: nobody about, but the cats are still out, so it is only eased along.
+    until(game, 2, 2);
+    expect(game.idle).toBe(true);
+    expect(game.groomers.active).toBe(true);
+    expect(game.nightPace).toBe(WORKING_NIGHT_PACE);
+    expect(pace(1)).toBeCloseTo(WORKING_NIGHT_PACE);
+    expect(pace(2)).toBeCloseTo(WORKING_NIGHT_PACE);
+    expect(EMPTY_NIGHT_PACE).toBeLessThanOrEqual(4);
+    expect(WORKING_NIGHT_PACE).toBeLessThan(EMPTY_NIGHT_PACE);
+    // The moment the first operators set out, it is back to the player's own speed.
+    until(game, game.openHour - 0.2, 2);
+    expect(game.nightPace).toBe(1);
   }, 60000);
 });
 
@@ -332,4 +349,163 @@ describe('snowmen', () => {
     expect(game.snowmen.length).toBe(SNOWMEN_KEPT);
     expect(game.snowmen[game.snowmen.length - 1].name).toBe(`Guest ${SNOWMEN_KEPT + 4}`);
   }, 60000);
+});
+
+describe('a rescue', () => {
+  it('brings the casualty down in a sled, whichever patroller fetches them', () => {
+    for (const kit of ['sled', 'dog'] as const) {
+      const game = demo();
+      until(game, 11.5);
+      // Only the patroller with this kit is on today.
+      game.patrol.team = game.patrol.team.filter((p) => p.kit === kit).slice(0, 1);
+      game.staff.patrol = 1;
+      expect(game.patrol.team[0].kit).toBe(kit);
+      const sk = game.skiers.pool.find((s) => s.alive && s.state === St.Ski && s.runId >= 0 && s.s > 60 && !s.boarder)!;
+      (game.skiers as unknown as Inner).fall(sk, game.runById(sk.runId)!, 1, 'terrain');
+      (game.skiers as unknown as Inner).shed(sk, 1);
+      expect(sk.inSled).toBe(false);
+      const p = game.patrol.team[0];
+      let towed = 0;
+      for (let i = 0; i < 9000 && sk.alive; i++) {
+        game.tick(0.1);
+        if (p.state !== 'tow' || !sk.alive) continue;
+        towed++;
+        // Strapped in, their skis collected, lying in the tub behind the patroller.
+        expect(sk.inSled).toBe(true);
+        expect(sk.lostSkis).toBe(0);
+        expect(Math.hypot(sk.x - p.x, sk.z - p.z)).toBeCloseTo(SLED_BACK, 3);
+        const behind = (p.x - sk.x) * Math.sin(p.heading) + (p.z - sk.z) * Math.cos(p.heading);
+        expect(behind).toBeCloseTo(SLED_BACK, 3);
+      }
+      expect(towed).toBeGreaterThan(10);
+      expect(sk.alive).toBe(false);
+      expect(game.patrol.rescuedToday).toBeGreaterThanOrEqual(1);
+    }
+  }, 60000);
+
+  it('is one casualty per patroller: everyone else waits their turn', () => {
+    const game = demo();
+    game.setStaff('patrol', 2);
+    until(game, 11.5);
+    const inner = game.skiers as unknown as Inner;
+    const down = game.skiers.pool.filter((s) => s.alive && s.state === St.Ski && s.runId >= 0 && s.s > 50).slice(0, 7);
+    expect(down.length).toBe(7);
+    for (const sk of down) inner.fall(sk, game.runById(sk.runId)!, 1, 'terrain');
+    let busiest = 0, orphaned = 0, mostAssigned = 0;
+    for (let i = 0; i < 2500; i++) {
+      game.tick(0.1);
+      // Half way through, a lift stops under them: whoever was on their way has to think again.
+      if (i === 300) for (const l of game.lifts) l.broken = true;
+      if (i === 500) for (const l of game.lifts) l.broken = false;
+      const assigned = game.patrol.calls.filter((c) => c.patId >= 0);
+      mostAssigned = Math.max(mostAssigned, assigned.length);
+      for (const p of game.patrol.team) busiest = Math.max(busiest, assigned.filter((c) => c.patId === p.id).length);
+      // Nobody is counted as on the way to a casualty for long unless that is truly their job.
+      if (i % 10 === 9) {
+        for (const c of assigned) {
+          const p = game.patrol.team.find((t) => t.id === c.patId);
+          if (!p || p.job?.kind !== 'rescue' || p.job.skierId !== c.skierId) orphaned++;
+        }
+      }
+    }
+    expect(mostAssigned).toBeGreaterThanOrEqual(1);
+    expect(mostAssigned).toBeLessThanOrEqual(2);
+    expect(busiest).toBe(1);
+    expect(orphaned).toBeLessThanOrEqual(2);
+  }, 60000);
+});
+
+describe('the ski school', () => {
+  it('cannot be built until there is a magic carpet and a green run to teach on', () => {
+    const game = demo();
+    game.money = 1e6;
+    // The demo has one already: take it and the nursery away and start again.
+    const old = game.buildings.find((b) => b.type.school)!;
+    const spot = { x: old.x, z: old.z, rot: old.rot };
+    game.removeBuilding(old.id);
+    const carpet = game.lifts.find((l) => l.type.key === 'carpet')!;
+    const ends = { a: { ...carpet.a }, b: { ...carpet.b } };
+    game.removeLift(carpet.id);
+    expect(game.schoolClasses).toEqual([false, true, true]);
+    const refused = game.addBuilding('school', spot.x, spot.z, spot.rot);
+    expect(refused.ok).toBe(false);
+    expect(refused.reason).toMatch(/magic carpet/);
+    expect(game.buildings.some((b) => b.type.school)).toBe(false);
+    // With the carpet back it goes up.
+    expect(game.addLift('carpet', ends.a, ends.b).ok).toBe(true);
+    expect(game.schoolClasses).toEqual([true, true, true]);
+    const built = game.addBuilding('school', spot.x, spot.z, spot.rot);
+    expect(built.ok).toBe(true);
+    // A carpet with no green run to come down is not enough either.
+    const bare = new Game(DEMO_SEED);
+    expect(bare.schoolClasses).toEqual([false, false, false]);
+    expect(bare.teaches(0)).toBe(false);
+    // A saved resort that already has one keeps it, whatever has happened to the nursery since.
+    const carpet2 = game.lifts.find((l) => l.type.key === 'carpet')!;
+    game.removeLift(carpet2.id);
+    const loaded = Game.fromSave(JSON.parse(JSON.stringify(game.toSave())));
+    expect(loaded.buildings.some((b) => b.type.school)).toBe(true);
+    expect(loaded.issues.some((i) => /no magic carpet to teach beginners on/.test(i.text))).toBe(true);
+    expect(game.issues.some((i) => i.id === built.item!.id && /magic carpet/.test(i.text))).toBe(true);
+  });
+
+  it('only takes the levels it has terrain for', () => {
+    const lessons = (withCarpet: boolean) => {
+      const game = demo();
+      if (!withCarpet) game.removeLift(game.lifts.find((l) => l.type.key === 'carpet')!.id);
+      until(game, 14);
+      return {
+        school: game.buildings.find((b) => b.type.school)!.visitsToday,
+        taught: game.skiers.pool.filter((s) => s.alive && s.lessoned).length,
+      };
+    };
+    const full = lessons(true), noNursery = lessons(false);
+    expect(full.school).toBeGreaterThan(8);
+    // Most of its trade is first-timers: without the carpet only the improvers and the clinic are left.
+    expect(noNursery.school).toBeLessThan(full.school * 0.6);
+    expect(noNursery.school).toBeGreaterThan(0);
+  }, 60000);
+});
+
+describe("a handler's dog on a lift", () => {
+  it('has the seat beside them when one is spare, and their lap when it is not', () => {
+    const game = demo();
+    until(game, 10);
+    const p = game.patrol.team.find((t) => t.kit === 'dog')!;
+    const on = (key: string) => {
+      const lift = game.lifts.find((l) => l.type.key === key)!;
+      expect(lift, key).toBeTruthy();
+      p.state = 'ride';
+      p.liftId = lift.id;
+      // Somewhere up the line with nobody on the chairs either side of them.
+      p.u = lift.L * 0.5;
+      for (const c of lift.carriers) if (Math.abs(c.u - p.u) < 1.5) c.riders.length = 0;
+      return lift;
+    };
+    // A quad has room for a dog one seat along; the handler fills a double by themselves.
+    const quad = on('quad');
+    expect(quad.seats * SEAT_GAP * 0.5).toBeGreaterThan(DOG_SEAT + 0.4);
+    expect(game.patrol.dogSpot(p)).toBe('seat');
+    // Guests on the same chair: the dog gives up its seat.
+    const chair = quad.carriers.find((c) => !c.parked)!;
+    p.u = chair.u;
+    chair.riders.push(game.skiers.pool.find((s) => s.alive)!.id);
+    expect(game.patrol.dogSpot(p)).toBe('lap');
+    chair.riders.pop();
+    expect(game.patrol.dogSpot(p)).toBe('seat');
+    on('double');
+    expect(game.patrol.dogSpot(p)).toBe('lap');
+    // In a gondola cabin it is on their knees too; beside a carpet it trots up the hill.
+    if (game.lifts.some((l) => l.type.key === 'gondola')) {
+      on('gondola');
+      expect(game.patrol.dogSpot(p)).toBe('lap');
+    }
+    on('carpet');
+    expect(game.patrol.dogSpot(p)).toBe('alongside');
+    // Off the lift it leads when they are moving and sits at heel when they stop.
+    p.state = 'ski';
+    expect(game.patrol.dogSpot(p)).toBe('lead');
+    p.state = 'post';
+    expect(game.patrol.dogSpot(p)).toBe('heel');
+  });
 });

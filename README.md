@@ -70,7 +70,8 @@ bank will lend.
     they ask for more. Stay overdrawn with no credit left for three days and the game is over: nobody will lend to
     you, and the resort is sold.
 12. **Build → Ski Hire** and **Ski School** near where guests arrive; **Chalet** and **Hotel** anywhere a lift, a run
-    or the village is a short walk away, including half way up the mountain.
+    or the village is a short walk away, including half way up the mountain. A ski school needs somewhere to teach:
+    build a magic carpet and a green run first.
 13. Keep the snow in order. A run left to turn to ice and moguls is still signed with its grade, guests of that
     grade still ski it, and they get hurt. Tap a run for its **Hazard**; groom it, or **Close the run** until you can.
     The **Mountain** panel keeps the safety record.
@@ -119,15 +120,17 @@ bank will lend.
   once ski patrol has swept it. They swing round in a half-circle at the end of each lane, go round lift towers and
   terminals, and slow down and steer round anybody still on the hill (with a small chance of clipping them). A run with a cat on it is closed. Too many runs for the fleet and some are not
   finished by morning.
-- **Ski patrol**: patrollers with a rescue toboggan or an avalanche dog (which runs ahead of them and rides the chair
-  beside them). They ski to casualties and tow them down, and at closing they sweep the mountain, busiest runs first,
+- **Ski patrol**: patrollers with a rescue toboggan or an avalanche dog (which runs ahead of them, takes the seat
+  beside them on a chair with room to spare, and rides on their lap when there is none). They ski to casualties one
+  at a time and bring each down strapped into a sled, and at closing they sweep the mountain, busiest runs first,
   riding the lifts back up for the next one. Too few and somebody is left out overnight, or lies hurt until they give
   up: both are fines.
 - **Avalanches**: a rescue under a surface lift built too steep can release the slope. The slide runs down the piste
   until the ground flattens, burying skiers and sweeping riders off the lift. Every guest buried is a fine, the debris
   wrecks the snow, and each of them is another risky rescue.
 - **Queues**: each ticket window serves one guest at a time and a sale takes a few minutes, so a busload at a
-  two-window lodge is a long line until you extend it or add a kiosk. Lift queues are a fenced switchback from the
+  two-window lodge is a long line until you extend it or add a kiosk. The line stands in four files between two
+  ropes, each guest stepping forward in their own file. Lift queues are a fenced switchback from the
   turnstiles to the wait line, with a singles lane and a ski school lane beside it on lifts that have them.
 - **Slow zones**: where a blue or black run comes down on to a green one, two "SLOW" banners go up across the
   middle of the faster run just above the meeting. Skiers turn round them and ease right off until they are through.
@@ -163,8 +166,10 @@ bank will lend.
   first chair with a pass on the room bill: no drive, no parking space, no ticket queue. Worn out at lunchtime, they
   go back to the room for an hour and come out again. Beds let the resort hold more people than the road can bring.
 - **Ski hire and ski school**: a share of guests arrive without gear, most of them beginners, and call at the hire
-  shop on the way from the ticket window. Beginners book a lesson, and most come out a grade better and head for
-  runs they could not ski that morning. Overcharge and they go without.
+  shop on the way from the ticket window. The ski school runs three classes, each needing terrain to teach on:
+  first-timers (a magic carpet and a green run, without which it cannot be built), improvers (a blue run) and a
+  steeps clinic (a black run). Most come out a grade better and head for runs they could not ski that morning.
+  Overcharge and they go without.
 - **Buildings**: the base lodge every resort starts with (tickets, canteen and toilets, extendable twice), lodge, café,
   cocoa hut, toilets (free, or not: your call), lookout, ski hire, ski school, chalet, hotel, ticket kiosk, staff base;
   all of them snap to roads and to each other.
@@ -172,8 +177,8 @@ bank will lend.
   day, afternoon and hotel passes), food, rooms, hire, lessons, parking and toilet takings; three difficulty levels; a bank that lends against the resort
   and sells up a resort that stays overdrawn; radio and TV campaigns; a resort rating that drives demand; thirteen
   goals with cash rewards.
-- **Day and night**: moving sun, dusk, glowing windows and floodlit pistes. The clock only ever runs at the speed
-  you set (pause, 1, 2, 4 or 8 times; keys 1 to 4).
+- **Day and night**: moving sun, dusk, glowing windows and floodlit pistes. The clock runs at the speed you set
+  (pause, 1, 2 or 4 times; keys 1 to 3), and is eased along a little through the empty hours of the night.
 - **Sound**: synthesised wind, lift machinery, carving skis and engines near the camera, and interface cues. Mute it in the menu.
 - **Notifications**: everything the game tells you is kept behind the bell, newest first. Tap one (or the pop-up
   itself) and the camera goes to the lift, run, building or spot it is about.

@@ -1,4 +1,5 @@
-import { GATE_OPEN, LOAD_AT, SCAN_OPEN, SCHOOL, SIDE_LANE_GAP, SIDE_LANE_ROOM, SINGLES, UNLOAD_AT, type Carrier, type Lift, type QueueLane } from './lifts';
+import { TICKET_COLS } from './tickets';
+import { GATE_OPEN, LOAD_AT, SCAN_OPEN, SCHOOL, SIDE_LANE_GAP, SEAT_GAP, SIDE_LANE_ROOM, SINGLES, SURFACE_GAP, UNLOAD_AT, type Carrier, type Lift, type QueueLane } from './lifts';
 import { HIRE_SHARE, LESSON_GAIN, LESSON_SHARE, SERVICE_REACH, TOILET_FAIR, type Building } from './buildings';
 import { clamp, TAU } from '../core/rng';
 import { lotToWorld } from './lots';
@@ -78,6 +79,8 @@ export class Skier {
   wary = new Set<number>();
   /** Under an avalanche, waiting to be dug out. */
   buried = false;
+  /** Strapped into a rescue sled, on the way down behind a patroller. */
+  inSled = false;
   /** Skis knocked off in a crash (0, 1 or 2), lying in the snow with a pole each until they are collected. */
   lostSkis = 0;
   boarder = false;
@@ -174,6 +177,8 @@ export class Skier {
   lessoned = false;
   /** Which lane of a lift queue they are in: the maze (0), singles or ski school. */
   qLane: QueueLane = 0;
+  /** In a ticket line: which of the files across it they are standing in. */
+  file = 0;
   /** In a ticket line: standing on their spot (rather than still shuffling up to it). */
   atSlot = false;
 }
@@ -609,7 +614,8 @@ export class SkierSystem {
     const hire = sk.hired ? null : near((b) => b.type.hire);
     if (hire && game.rng.next() < HIRE_SHARE[sk.skill] * keen(hire)) sk.errands.push(hire.id);
     // Lessons are a morning thing: there has to be time left to use what was learned.
-    const school = sk.lessoned || LESSON_SHARE[sk.skill] <= 0 || game.hour > game.closeHour - 3 ? null : near((b) => b.type.school);
+    // (And the school has to have somewhere to teach their level: see `Game.schoolClasses`.)
+    const school = sk.lessoned || LESSON_SHARE[sk.skill] <= 0 || game.hour > game.closeHour - 3 || !game.teaches(sk.skill) ? null : near((b) => b.type.school);
     if (school && game.rng.next() < LESSON_SHARE[sk.skill] * keen(school)) sk.errands.push(school.id);
   }
 
@@ -677,6 +683,8 @@ export class SkierSystem {
         return;
       }
       sk.deskId = desk.id;
+      // The next file across: they stay in it until they are called to a window.
+      sk.file = desk.joined++ % TICKET_COLS;
       desk.queue.push(sk.id);
       sk.state = St.Ticket;
       sk.waited = 0;
@@ -760,7 +768,7 @@ export class SkierSystem {
         this.improve(sk, game.rng.range(LESSON_GAIN[0], LESSON_GAIN[1]));
         if (sk.skill > level) {
           this.joy(sk, pricey ? 2 : b.type.joy);
-          this.think(sk, sk.skill === 1 ? 'That lesson clicked: I can link my turns now!' : 'That lesson has me ready for steeper runs', 1);
+          this.think(sk, sk.skill === 1 ? 'That lesson clicked: I can link my turns now!' : sk.skill >= 3 ? 'That clinic was the making of me: bring on the steeps' : 'That lesson has me ready for steeper runs', 1);
         } else {
           this.joy(sk, pricey ? -2 : 2);
           this.think(sk, pricey ? `The lesson at ${b.name} was not worth the money` : 'A good lesson, but I need more practice', pricey ? -1 : 0);
@@ -838,7 +846,7 @@ export class SkierSystem {
     }
     sk.deskId = desk.id;
     sk.atSlot = false;
-    this.game.tickets.lineSlot(desk, this.game.tickets.waiting(desk), tmpV);
+    this.game.tickets.joinSlot(desk, tmpV);
     this.walkTo(sk, tmpV.x, tmpV.z, 'ticket', true);
   }
 
@@ -1427,6 +1435,7 @@ export class SkierSystem {
     this.joy(sk, -30);
     game.ratingEma = Math.max(0, game.ratingEma - 1.2);
     sk.buried = false;
+    sk.inSled = false;
     sk.lostSkis = 0;
     this.remove(sk);
   }
@@ -2027,7 +2036,7 @@ export class SkierSystem {
             if (type.key === 'rope') sk.energy = Math.max(0, sk.energy - 3);
             if (comfort < 28 && game.rng.next() < 0.3) this.think(sk, lift.shelter < 0.5 && game.weather.tempAt(game.hour) < -6 ? `I froze on ${lift.name}` : `${lift.name} is hard work`, -1);
             else if (comfort > 80 && game.rng.next() < 0.12) this.think(sk, `${lift.name} is such a comfy ride`, 1);
-            const off = (k - (n - 1) / 2) * (type.surface ? 1.5 : 1.15);
+            const off = (k - (n - 1) / 2) * (type.surface ? SURFACE_GAP : SEAT_GAP);
             sk.x = tmpP.x + sideX * off;
             sk.z = tmpP.z + sideZ * off;
             sk.y = game.surfaceAt(sk.x, sk.z);

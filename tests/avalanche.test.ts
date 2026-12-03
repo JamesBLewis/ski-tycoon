@@ -72,9 +72,9 @@ describe('a surface lift built too steep', () => {
     const lift = game.addLift('carpet', line.a, line.b).item!;
     expect(lift.steep).toBeGreaterThan(5);
     game.setStaff('operators', game.staff.operators + 1);
-    // It is a short lift half way down a black run, so not many try it: count three days of them.
+    // It is a short lift half way down a black run, so not many try it: count five days of them.
     let riders = 0, tumbles = 0, hurt = 0;
-    for (let d = 1; d <= 3; d++) {
+    for (let d = 1; d <= 5; d++) {
       until(game, 16.4, d);
       expect(lift.tumblesToday).toBeLessThanOrEqual(lift.ridersToday);
       expect(game.injuries.lift).toBeLessThanOrEqual(lift.tumblesToday);
@@ -91,7 +91,7 @@ describe('a surface lift built too steep', () => {
     expect(game.skiers.pool.some((s) => s.alive && s.thoughts.some((t) => /fell off|came off the lift/.test(t.text)))).toBe(true);
     for (const c of lift.carriers) for (const id of c.riders) expect(game.skiers.pool[id].state).toBe(St.Ride);
     // The count starts again each morning.
-    until(game, 7, 4);
+    until(game, 7, 6);
     expect(lift.tumblesToday).toBe(0);
   }, 60000);
 

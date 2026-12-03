@@ -2,6 +2,7 @@ import { Lot, type LotSpec } from '../sim/lots';
 import { disposeLotMesh, lotMesh } from './lots';
 import { TRACK_CAP, type BirdKind, type Species } from '../sim/wildlife';
 import { GATE_OPEN, SCAN_OPEN } from '../sim/lifts';
+import { DOG_SEAT } from '../sim/patrol';
 import { ROAD_WIDTH, type RoadPlan } from '../sim/roads';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -71,6 +72,10 @@ export interface Ring {
 }
 
 /** Everything drawn in 3D: the mountain, structures, guests, lighting and build previews. */
+/** A chair's seat pan above its riders' boots (see `carrierGeometry`), and where a dog across their knees is drawn from. */
+const SEAT_HEIGHT = 1.32, LAP_HEIGHT = 0.85;
+/** How far forward of the sled's middle a casualty's feet are drawn, so they lie within the tub. */
+const SLED_LIE = 2.3;
 const LOOSE_GEAR = 48;
 const BANNERS = 64;
 const DEBRIS_LUMPS = 260;
@@ -949,7 +954,7 @@ export class World {
       const walking = (sk.state === St.Walk && sk.onFoot) || sk.state === St.Ticket;
       const step = walking ? sk.stride * 1.45 : 0;
       // (Somebody under an avalanche shows as an arm and a ski tip, if that.)
-      d.position.set(sk.x, sk.y + (sk.buried ? -0.2 : fallen ? 0.5 : walking ? Math.abs(Math.sin(step)) * 0.26 : 0), sk.z);
+      d.position.set(sk.x, sk.y + (sk.inSled ? 1.45 : sk.buried ? -0.2 : fallen ? 0.5 : walking ? Math.abs(Math.sin(step)) * 0.26 : 0), sk.z);
       if (walking) d.rotation.set(0, sk.heading, Math.sin(step) * 0.07, 'YXZ');
       else if (sk.boarder) {
         // A boarder stands side-on to the way the board is going: riding, and skating along the
@@ -960,6 +965,12 @@ export class World {
         if (skating) d.position.y += Math.abs(push) * 0.1;
       }
       else d.rotation.set(fallen ? -1.35 : 0, sk.heading, sk.lean, 'YXZ');
+      if (sk.inSled) {
+        // Strapped into the rescue sled: flat on their back, feet first, lying along the tub.
+        d.position.x += Math.sin(sk.heading) * SLED_LIE;
+        d.position.z += Math.cos(sk.heading) * SLED_LIE;
+        d.rotation.set(-1.5, sk.heading, 0, 'YXZ');
+      }
       if (sk.air >= 0 && sk.state === St.Ski && sk.airKind === 'kicker') {
         // Airborne off a kicker: boarders spin a 360, skiers tuck back into a grab.
         if (sk.boarder) d.rotation.y += sk.air * Math.PI * 2;
@@ -969,7 +980,8 @@ export class World {
       d.updateMatrix();
       this.jacketMesh.setMatrixAt(i, d.matrix);
       this.hatMesh.setMatrixAt(i, d.matrix);
-      const gear = !sk.boarder && sk.lostSkis && !walking ? (sk.lostSkis >= 2 ? 4 : 5) : (walking ? 2 : 0) + (sk.boarder ? 1 : 0);
+      // (Their skis or board go down with the patroller, not on their feet.)
+      const gear = sk.inSled ? 4 : !sk.boarder && sk.lostSkis && !walking ? (sk.lostSkis >= 2 ? 4 : 5) : (walking ? 2 : 0) + (sk.boarder ? 1 : 0);
       for (let g = 0; g < this.gearMeshes.length; g++) this.gearMeshes[g].setMatrixAt(i, g === gear ? d.matrix : this.zero);
       // What came off is scattered a few metres round them, wherever it happened to stop.
       for (let k = 0; k < sk.lostSkis && loose < LOOSE_GEAR; k++, loose++) {
@@ -1181,18 +1193,23 @@ export class World {
       d.updateMatrix();
       this.patrolMesh.setMatrixAt(pats++, d.matrix);
       const fx = Math.sin(pt.heading), fz = Math.cos(pt.heading);
-      if (pt.kit === 'sled') {
-        // The sled hangs on the back of the chair for the ride up; otherwise it is always in tow.
-        if (!riding) this.sledMesh.setMatrixAt(sleds++, d.matrix);
-      } else {
+      // A patroller with a sled always has it in tow (it hangs on the back of the chair for the
+      // ride up); a dog handler gets theirs out when there is somebody to bring down.
+      if (pt.kit === 'sled' ? !riding : pt.state === 'tow') this.sledMesh.setMatrixAt(sleds++, d.matrix);
+      if (pt.kit === 'dog') {
         // The dog runs a few lengths ahead, sits at heel when they stop, and rides the chair beside them.
-        const moving = pt.state === 'ski' || pt.state === 'walk' || pt.state === 'tow';
-        const lead = moving ? 5.5 : 0, side = moving ? 0 : 2.1;
+        // On a chair it has the seat beside them if there is one going spare, and otherwise rides
+        // on their lap; beside a T-bar or a carpet it runs up the hill.
+        const spot = game.patrol.dogSpot(pt);
+        const moving = spot === 'lead' || spot === 'alongside';
+        const lap = spot === 'lap';
+        const lead = spot === 'lead' ? 5.5 : lap ? 0.95 : 0, side = spot === 'lead' || lap ? 0 : spot === 'seat' ? DOG_SEAT : 2.1;
         const dx = pt.x + fx * lead + fz * side, dz = pt.z + fz * lead - fx * side;
         const bound = moving ? Math.abs(Math.sin(now * 11 + pt.id)) : 0;
-        d.position.set(dx, (riding ? pt.y + 0.15 : game.surfaceAt(dx, dz)) + bound * 0.45, dz);
-        d.rotation.set(moving ? -0.25 + bound * 0.35 : riding || pt.state === "post" ? -0.28 : 0, pt.heading, 0, "YXZ");
-        d.scale.setScalar(1.25);
+        d.position.set(dx, (lap ? pt.y + LAP_HEIGHT : spot === 'seat' ? pt.y + SEAT_HEIGHT : game.surfaceAt(dx, dz)) + bound * 0.45, dz);
+        // (Across their knees it lies side-on, head over one arm.)
+        d.rotation.set(moving ? -0.25 + bound * 0.35 : spot === 'seat' || pt.state === "post" ? -0.28 : 0, pt.heading + (lap ? Math.PI / 2 : 0), 0, "YXZ");
+        d.scale.setScalar(lap ? 1.05 : spot === 'seat' ? 1.1 : 1.25);
         d.updateMatrix();
         this.dogMesh.setMatrixAt(dogs++, d.matrix);
       }

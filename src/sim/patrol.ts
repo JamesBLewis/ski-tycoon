@@ -2,7 +2,7 @@ import { avalancheChance } from './avalanche';
 import { VILLAGE, type Vec2 } from '../config';
 import type { Game } from './game';
 import type { GNode } from './graph';
-import { LOAD_AT, UNLOAD_AT, type Lift } from './lifts';
+import { LOAD_AT, SEAT_GAP, UNLOAD_AT, type Lift } from './lifts';
 import { newRunSample, type Run } from './runs';
 import { St, type Skier } from './skiers';
 
@@ -45,6 +45,15 @@ export interface Patroller {
   timer: number;
 }
 
+/**
+ * Where a handler's dog is. `lead`: running ahead of them. `heel`: sitting beside them. On a lift:
+ * `seat` on the chair next to them when there is a spare one, `lap` when there is not (a narrow
+ * chair, one shared with guests, a gondola cabin), `alongside` on foot beside a surface lift.
+ */
+export type DogSpot = 'lead' | 'heel' | 'seat' | 'lap' | 'alongside';
+/** A seated dog is this far along the chair from its handler, who sits in the middle. */
+export const DOG_SEAT = SEAT_GAP * 1.5;
+
 /** A guest lying hurt on a run, waiting for help. */
 interface Call {
   skierId: number;
@@ -65,6 +74,8 @@ export const FINE_NIGHT = 1500;
 const GLIDE = 11;
 /** Skinning straight up the hill, when no lift will take them: slow, but a stopped lift does not strand the patrol. */
 const CLIMB = 4.5;
+/** How far behind the patroller the casualty lies while being towed: the middle of the sled's tub. */
+export const SLED_BACK = 5.6;
 /** Extra seconds to dig a buried guest out, or to dig yourself out. */
 const DIG_TIME = 4;
 /** A sweep may start this far below the top of a run. */
@@ -319,6 +330,13 @@ export class Patrol {
 
   private dispatch() {
     const game = this.game;
+    // One casualty per patroller, and nobody counted as "on the way" who is not: a call whose
+    // patroller has been pulled off it (a stopped lift, the end of the sweep) goes back in the queue.
+    for (const c of this.calls) {
+      if (c.patId < 0) continue;
+      const p = this.team.find((t) => t.id === c.patId);
+      if (!p || p.job?.kind !== 'rescue' || p.job.skierId !== c.skierId) c.patId = -1;
+    }
     // Casualties first: the nearest free patroller, with a sled for preference.
     for (const c of this.calls) {
       if (c.patId >= 0) continue;
@@ -746,6 +764,8 @@ export class Patrol {
         if (p.timer > 0) return;
         if (p.job?.kind === 'rescue') {
           p.state = 'tow';
+          const sk = game.skiers.get(p.job.skierId);
+          if (sk?.alive && sk.state === St.Hurt) this.strapIn(p, sk);
           return;
         }
         // Back to the sweep.
@@ -757,19 +777,13 @@ export class Patrol {
         const run = game.runById(p.runId);
         const sk = job?.kind === 'rescue' ? game.skiers.get(job.skierId) : undefined;
         if (!run || !sk || !sk.alive || sk.state !== St.Hurt) {
+          if (sk) sk.inSled = false;
           this.release(p);
           return;
         }
         p.s += TOW_SPEED[p.kit] * dt;
         this.onRun(p, run, 0.05);
-        // The casualty rides the sled just behind.
-        const s = Math.max(0, p.s - 3.2);
-        run.at(Math.min(s, run.length), tmp);
-        sk.x = tmp.x;
-        sk.z = tmp.z;
-        sk.y = game.terrain.heightAt(sk.x, sk.z) + 0.5;
-        sk.heading = Math.atan2(tmp.tx, tmp.tz);
-        sk.s = s;
+        this.strapIn(p, sk);
         if (p.s >= run.length) {
           const call = this.calls.find((c) => c.skierId === sk.id);
           this.rescuedToday++;
@@ -781,6 +795,34 @@ export class Patrol {
         return;
       }
     }
+  }
+
+  /**
+   * The casualty rides in the sled, strapped in behind whoever is towing it (a dog handler unfolds
+   * theirs for the trip down), with whatever they dropped collected.
+   */
+  private strapIn(p: Patroller, sk: Skier) {
+    sk.inSled = true;
+    sk.lostSkis = 0;
+    sk.buried = false;
+    sk.x = p.x - Math.sin(p.heading) * SLED_BACK;
+    sk.z = p.z - Math.cos(p.heading) * SLED_BACK;
+    sk.y = this.game.terrain.heightAt(sk.x, sk.z);
+    sk.heading = p.heading;
+    sk.s = Math.max(0, p.s - SLED_BACK);
+  }
+
+  /** Where this handler's dog is right now: see `DogSpot`. */
+  dogSpot(p: Patroller): DogSpot {
+    if (p.state !== 'ride') return p.state === 'ski' || p.state === 'walk' || p.state === 'tow' ? 'lead' : 'heel';
+    const lift = this.game.liftById(p.liftId);
+    if (!lift) return 'heel';
+    if (lift.type.surface) return 'alongside';
+    // The handler sits in the middle of the chair: the dog gets a seat only if the chair is wide
+    // enough to have one clear of them, and nobody else got on.
+    if (lift.type.family !== 'chair' || lift.seats * SEAT_GAP * 0.5 < DOG_SEAT + 0.5) return 'lap';
+    const shared = lift.carriers.some((c) => !c.parked && c.riders.length > 0 && Math.abs(c.u - p.u) < 1.5);
+    return shared ? 'lap' : 'seat';
   }
 
   /** Stand a patroller on a run at their `s`, swinging gently from side to side as they ski. */
