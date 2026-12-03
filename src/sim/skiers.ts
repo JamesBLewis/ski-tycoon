@@ -1,3 +1,4 @@
+import { TICKET_COLS } from './tickets';
 import { GATE_OPEN, LOAD_AT, SCAN_OPEN, SCHOOL, SIDE_LANE_GAP, SIDE_LANE_ROOM, SINGLES, UNLOAD_AT, type Carrier, type Lift, type QueueLane } from './lifts';
 import { HIRE_SHARE, LESSON_GAIN, LESSON_SHARE, SERVICE_REACH, TOILET_FAIR, type Building } from './buildings';
 import { clamp, TAU } from '../core/rng';
@@ -174,6 +175,8 @@ export class Skier {
   lessoned = false;
   /** Which lane of a lift queue they are in: the maze (0), singles or ski school. */
   qLane: QueueLane = 0;
+  /** In a ticket line: which of the files across it they are standing in. */
+  file = 0;
   /** In a ticket line: standing on their spot (rather than still shuffling up to it). */
   atSlot = false;
 }
@@ -677,6 +680,8 @@ export class SkierSystem {
         return;
       }
       sk.deskId = desk.id;
+      // The next file across: they stay in it until they are called to a window.
+      sk.file = desk.joined++ % TICKET_COLS;
       desk.queue.push(sk.id);
       sk.state = St.Ticket;
       sk.waited = 0;
@@ -838,7 +843,7 @@ export class SkierSystem {
     }
     sk.deskId = desk.id;
     sk.atSlot = false;
-    this.game.tickets.lineSlot(desk, this.game.tickets.waiting(desk), tmpV);
+    this.game.tickets.joinSlot(desk, tmpV);
     this.walkTo(sk, tmpV.x, tmpV.z, 'ticket', true);
   }
 

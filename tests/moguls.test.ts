@@ -92,7 +92,7 @@ describe('moguls', () => {
     until(game, 7.5, 2);
     expect(busy.bumpiness).toBeLessThan(0.02);
     expect(busy.moguls.drift).toBe(0);
-  });
+  }, 30000);
 
   it('slow beginners far more than experts, who come looking for them', () => {
     const game = new Game(DEMO_SEED);

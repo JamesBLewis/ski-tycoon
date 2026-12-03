@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GAME_MIN_PER_SEC } from '../src/config';
 import { buildDemo, DEMO_SEED } from '../src/sim/demo';
-import { DEMOLISH_SHARE, demolitionCost, Game, NOTICES_KEPT, SNOWMEN_KEPT } from '../src/sim/game';
+import { DEMOLISH_SHARE, demolitionCost, EMPTY_NIGHT_PACE, Game, NOTICES_KEPT, SNOWMEN_KEPT, WORKING_NIGHT_PACE } from '../src/sim/game';
 import { CAT_CLEAR, CAT_HALF, SLED_CLEAR } from '../src/sim/groomers';
 import { runCost, type Run } from '../src/sim/runs';
 import { St, type Skier } from '../src/sim/skiers';
@@ -34,9 +34,10 @@ describe('snowcats and snowmobiles', () => {
     let groomNear = Infinity, travelNear = Infinity, sledNear = Infinity;
     let uturns = 0, sharpest = 0, sideways = 0, moving = 0, biggestStep = 0;
     const before = new Map<number, { x: number; z: number; heading: number; state: string; uturn: number; lane: number }>();
-    // Opening up in the morning, a whole day, and the night's grooming.
+    // Opening up in the morning, a whole day, and the night's grooming (one step of the sim at a
+    // time, whatever pace the clock is keeping).
     for (let i = 0; i < 3000000 && (game.day < 2 || game.hour < 7); i++) {
-      game.tick(0.1);
+      game.tick(0.1 / game.nightPace);
       for (const s of game.crew.sleds) {
         if (!s.path.length) continue;
         for (const t of towers) sledNear = Math.min(sledNear, Math.hypot(s.x - t.x, s.z - t.z));
@@ -196,16 +197,30 @@ describe('a crash', () => {
 });
 
 describe('the clock', () => {
-  it('runs at the speed the player set, however empty the mountain is', () => {
+  it('runs at the speed the player set by day, and only a little faster through an empty night', () => {
     const game = demo();
-    until(game, 2, 2);
-    expect(game.idle).toBe(true);
-    for (const speed of [1, 2, 8]) {
+    const pace = (speed: number) => {
       game.speed = speed;
       const t = game.time;
       for (let i = 0; i < 10; i++) game.tick(0.1);
-      expect(game.time - t).toBeCloseTo(speed * GAME_MIN_PER_SEC);
-    }
+      return (game.time - t) / (speed * GAME_MIN_PER_SEC);
+    };
+    until(game, 11);
+    expect(game.idle).toBe(false);
+    expect(game.nightPace).toBe(1);
+    for (const speed of [1, 2, 4]) expect(pace(speed)).toBeCloseTo(1);
+    // Small hours: nobody about, but the cats are still out, so it is only eased along.
+    until(game, 2, 2);
+    expect(game.idle).toBe(true);
+    expect(game.groomers.active).toBe(true);
+    expect(game.nightPace).toBe(WORKING_NIGHT_PACE);
+    expect(pace(1)).toBeCloseTo(WORKING_NIGHT_PACE);
+    expect(pace(2)).toBeCloseTo(WORKING_NIGHT_PACE);
+    expect(EMPTY_NIGHT_PACE).toBeLessThanOrEqual(4);
+    expect(WORKING_NIGHT_PACE).toBeLessThan(EMPTY_NIGHT_PACE);
+    // The moment the first operators set out, it is back to the player's own speed.
+    until(game, game.openHour - 0.2, 2);
+    expect(game.nightPace).toBe(1);
   }, 60000);
 });
 

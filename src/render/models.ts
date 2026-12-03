@@ -1,5 +1,7 @@
 import { lotToWorld, type Lot } from '../sim/lots';
 import * as THREE from 'three';
+import { BASE_LEVELS, BASE_SPOT } from '../sim/buildings';
+import { LINE_BACK, TICKET_COL_GAP, TICKET_COLS, TICKET_ROW_GAP, VILLAGE_DESK, WINDOW_GAP, WINDOW_STAND } from '../sim/tickets';
 import { QUEUE_FENCED_LANES, QUEUE_LANE_GAP, QUEUE_ROW_GAP, QUEUE_ROWS, type Lift, LOAD_AT, UNLOAD_AT, RAMP_GRADE } from '../sim/lifts';
 import { MeshBuilder } from './meshkit';
 
@@ -84,6 +86,9 @@ function firePit(m: Model, x: number, z: number) {
   m.glow.cyl(x, 0.5, z, 0.9, 2.2, 5, 0xffffff, 0);
 }
 
+/** How many rows of the ticket line the base lodge's ropes run beside (a longer line spills out of the back). */
+const TICKET_ROPED_ROWS = 7;
+
 function fence(b: MeshBuilder, x0: number, z0: number, x1: number, z1: number) {
   const n = Math.max(1, Math.round(Math.hypot(x1 - x0, z1 - z0) / 3.5));
   for (let i = 0; i <= n; i++) {
@@ -105,14 +110,27 @@ export function buildingModel(type: string, accent = 0xd94a3d, level = 1): Model
     b.box(0, 4.4, 6.3, 7, 1.4, 0.25, red);
     b.cyl(9.5, 0.9, 0, 0.2, 17, 5, PAL.steelDark);
     b.box(8, 15.6, 0, 3, 1.8, 0.12, red);
-    // Ticket windows under a striped awning, with rope lanes for the queue.
-    for (let i = 0; i < level * 2; i++) w.box(10.2 - i * 2.1, 2.1, -6.1, 1.5, 1.5, 0.16, 0xffffff);
-    const span = level * 4.2 + 0.6;
-    for (let i = 0; i < Math.ceil(span / 1.4); i++) b.box(10.9 - i * 1.4, 4, -7.2, 1.4, 0.22, 2.2, i % 2 ? PAL.snow : red);
-    b.box(11 - span / 2, 1.2, -6.4, span, 0.25, 0.7, PAL.woodLight);
-    for (const sx of [8.2, 11.4, 14.6]) {
-      for (const sz of [-9, -12, -15]) b.box(sx, -1, sz, 0.2, 2.3, 0.2, PAL.steelDark, red);
-      b.beam([sx, 1.15, -9], [sx, 1.15, -15], 0.1, red);
+    // Ticket windows under a striped awning: one for every seller, where the guests being served stand.
+    const n = BASE_LEVELS[Math.min(BASE_LEVELS.length, Math.max(1, level)) - 1].windows;
+    const cx = BASE_SPOT.x - VILLAGE_DESK.x, wall = -6.1;
+    for (let i = 0; i < n; i++) w.box(cx + (i - (n - 1) / 2) * WINDOW_GAP, 2.1, wall, 1.4, 1.5, 0.16, 0xffffff);
+    const span = n * WINDOW_GAP + 0.6;
+    const stripes = Math.ceil(span / 1.4);
+    for (let i = 0; i < stripes; i++) b.box(cx - span / 2 + (i + 0.5) * (span / stripes), 4, wall - 1.1, span / stripes, 0.22, 2.2, i % 2 ? PAL.snow : red);
+    b.box(cx, 1.2, wall - 0.3, span, 0.25, 0.7, PAL.woodLight);
+    // The line is roped off down both sides, from the windows out past where it forms up: wide
+    // enough at the wall for every window, narrowing to the four-abreast line behind.
+    const desk = BASE_SPOT.z - VILLAGE_DESK.z;
+    const front = desk - WINDOW_STAND + 1.1, neck = desk - LINE_BACK + 0.9, back = desk - LINE_BACK - TICKET_ROPED_ROWS * TICKET_ROW_GAP;
+    const lane = (TICKET_COLS * TICKET_COL_GAP) / 2 + 0.6, wide = Math.max(lane, (n * WINDOW_GAP) / 2 + 0.5);
+    for (const side of [-1, 1]) {
+      const pts: [number, number][] = [[cx + side * wide, front], [cx + side * wide, desk - WINDOW_STAND - 1], [cx + side * lane, neck]];
+      for (let z = neck - 3; z > back + 1; z -= 3) pts.push([cx + side * lane, z]);
+      pts.push([cx + side * lane, back]);
+      pts.forEach(([px, pz], i) => {
+        b.box(px, -1, pz, 0.2, 2.3, 0.2, PAL.steelDark, red);
+        if (i > 0) b.beam([pts[i - 1][0], 1.15, pts[i - 1][1]], [px, 1.15, pz], 0.1, red);
+      });
     }
     // Toilets round the side.
     for (const [sz, col] of [[-2.2, 0x3d7dd9], [2.2, 0xe06c9f]] as [number, number][]) {
@@ -776,7 +794,7 @@ export function gatePaddles(lift: Lift): GatePaddle[] {
   for (let i = 0; i < gates; i++) out.push(place(x - width / 2 + (i * width) / gates + 0.16, 1.25, wait, width / gates - 0.4, 'time', i));
   const ex = lift.gauge / 2 - (QUEUE_FENCED_LANES - 1) * QUEUE_LANE_GAP;
   const ez = lift.queueStart + (QUEUE_ROWS - 1) * QUEUE_ROW_GAP + 2.6;
-  for (let i = 0; i < 2; i++) out.push(place(ex - QUEUE_LANE_GAP / 2 + (i * QUEUE_LANE_GAP) / 2 + 0.2, 1.1, ez, QUEUE_LANE_GAP / 2 - 0.45, 'scan', 1 - i));
+  for (let i = 0; i < 2; i++) out.push(place(ex - QUEUE_LANE_GAP / 2 + (i * QUEUE_LANE_GAP) / 2 + 0.2, 1.1, ez, QUEUE_LANE_GAP / 2 - 0.45, 'scan', i));
   return out;
 }
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { gatePaddles } from '../src/render/models';
 import { buildDemo, DEMO_SEED } from '../src/sim/demo';
 import { Game } from '../src/sim/game';
 import { LIFT_UPGRADES, QUEUE_LANE_GAP, SCHOOL, SIDE_LANE_ROOM, SINGLES } from '../src/sim/lifts';
@@ -187,4 +188,61 @@ describe('singles and ski school lanes', () => {
     expect(quad.waiting).toBe(0);
     for (const id of ids) expect(game.skiers.get(id).state).not.toBe(St.Queue);
   }, 60000);
+});
+
+describe('the ticket line', () => {
+  it('is four files that only ever step forward', () => {
+    const game = demo();
+    const settled = new Map<number, { x: number; file: number; z: number }>();
+    let sideways = 0, backwards = 0, checked = 0, spread = 0;
+    for (let i = 0; i < 400000 && game.hour < 11.5; i++) {
+      game.tick(0.1);
+      const d = game.tickets.desks.find((k) => k.id === game.base!.id)!;
+      const files = [0, 0, 0, 0];
+      for (const id of d.queue) {
+        const sk = game.skiers.get(id);
+        if (d.serving.includes(id)) {
+          settled.delete(id);
+          continue;
+        }
+        files[sk.file]++;
+        const was = settled.get(id);
+        if (was) {
+          checked++;
+          // Same file, same line across the queue, never further from the windows than before.
+          expect(sk.file).toBe(was.file);
+          if (Math.abs(sk.x - was.x) > 0.2) sideways++;
+          if (sk.z > was.z + 0.05) backwards++;
+          was.z = Math.min(was.z, sk.z);
+        } else if (sk.atSlot) settled.set(id, { x: sk.x, file: sk.file, z: sk.z });
+      }
+      for (const id of [...settled.keys()]) if (!d.queue.includes(id)) settled.delete(id);
+      spread = Math.max(spread, Math.max(...files) - Math.min(...files));
+    }
+    expect(checked).toBeGreaterThan(2000);
+    expect(sideways).toBe(0);
+    expect(backwards).toBe(0);
+    // Joining file by file keeps them the same length, give or take whoever has just been called.
+    expect(spread).toBeLessThanOrEqual(3);
+  }, 60000);
+});
+
+describe('turnstiles', () => {
+  it('open the paddle in front of the guest going through', () => {
+    const game = demo();
+    const p = { x: 0, z: 0 };
+    for (const lift of game.lifts.filter((l) => !l.type.surface)) {
+      const paddles = gatePaddles(lift).filter((g) => g.kind === 'scan');
+      expect(paddles.map((g) => g.index).sort()).toEqual([0, 1]);
+      for (const col of [0, 1]) {
+        // Where someone in this column of the queue crosses the line of readers...
+        lift.mazePoint(lift.scanLine, col, p);
+        const mid = (g: (typeof paddles)[number]) => Math.hypot(g.x + (Math.cos(g.rot) * g.len) / 2 - p.x, g.z - (Math.sin(g.rot) * g.len) / 2 - p.z);
+        // ...the paddle across their path is the one their pass opens (`lift.scan[col]`).
+        const theirs = paddles.reduce((a, b) => (mid(a) < mid(b) ? a : b));
+        expect(theirs.index).toBe(col);
+        expect(mid(theirs)).toBeLessThan(0.8);
+      }
+    }
+  });
 });

@@ -116,6 +116,9 @@ export interface Notice {
   x?: number;
   z?: number;
 }
+/** How much faster an empty night passes, and one with snowcats or ski patrol still out. Gentle: it should not look like a jump. */
+export const EMPTY_NIGHT_PACE = 4;
+export const WORKING_NIGHT_PACE = 2;
 /** Slow zones: how far above the meeting with a green run the banners go, the longest a zone gets, and the sampling step. */
 export const SLOW_LEAD = 30;
 const SLOW_MAX = 45;
@@ -476,10 +479,18 @@ export class Game {
   /** Nothing to watch: the mountain is shut and empty, so the clock can race to morning. */
   get idle(): boolean { return this.skiers.awake === 0 && (this.hour >= this.closeHour + 0.25 || this.hour < this.openHour - CREW_LEAD - 0.05) && !this.traffic.inTransit; }
 
+  /**
+   * How much faster than the player's setting the clock runs just now: a little quicker through
+   * the empty hours, and less so while there are snowcats or patrollers out to watch. Never by day.
+   */
+  get nightPace(): number {
+    if (!this.idle) return 1;
+    return this.groomers.active || this.patrol.active ? WORKING_NIGHT_PACE : EMPTY_NIGHT_PACE;
+  }
+
   tick(realDt: number) {
     if (this.speed === 0 || this.bankrupt) return;
-    // Only the player's own speed setting: the night does not race past by itself.
-    let dt = Math.min(realDt, 0.25) * this.speed;
+    let dt = Math.min(realDt, 0.25) * this.speed * this.nightPace;
     while (dt > 1e-6) {
       const h = Math.min(dt, 0.1);
       this.step(h);

@@ -17,6 +17,8 @@ export interface Desk {
   serving: number[];
   progress: number[];
   staffed: boolean;
+  /** How many guests have ever joined this line: each takes the next file across, in turn. */
+  joined: number;
   soldToday: number;
   /** Sellers working at once. */
   windows: number;
@@ -28,15 +30,26 @@ export interface Desk {
  * A busload at two windows is a long queue: that is what a second kiosk, or a bigger base lodge, is for.
  */
 export const SERVICE = 2;
-const COLS = 4;
-/** Sellers stand this far apart, and the line forms this far back from the wall. */
-const WINDOW_GAP = 1.9;
-const LINE_BACK = 4;
+/**
+ * The shape of the line, shared with the model that ropes it off: people across the line and how far
+ * apart they stand, how far apart the sellers are, how far out from the wall a guest at a window
+ * stands, and how far back the line forms.
+ */
+export const TICKET_COLS = 4;
+export const TICKET_COL_GAP = 1.5;
+export const TICKET_ROW_GAP = 1.6;
+export const WINDOW_GAP = 1.9;
+export const WINDOW_STAND = 1.3;
+export const LINE_BACK = 4;
+const COLS = TICKET_COLS;
 /** Roughly how long it takes to step up from the head of the line to a window. */
 const WALK_UP = 0.6;
 
-/** Where the village ticket office hands out passes: the south wall of the welcome centre, facing the bus stop. */
-export const VILLAGE_DESK = { x: VILLAGE.x + 23, z: VILLAGE.z + 60 };
+/**
+ * Where the base lodge hands out passes: the middle of its row of windows on the south wall, facing
+ * the bus stop (far enough along the wall that six windows fit on it).
+ */
+export const VILLAGE_DESK = { x: VILLAGE.x + 29, z: VILLAGE.z + 60 };
 
 /**
  * Lift tickets. Every guest has to buy one at a ticket window before they can ride anything,
@@ -55,7 +68,7 @@ export class Tickets {
   sync() {
     const old = new Map(this.desks.map((d) => [d.id, d]));
     const make = (id: number, name: string, x: number, z: number, qx: number, qz: number, windows: number): Desk => {
-      const d: Desk = old.get(id) ?? { id, name, x, z, qx, qz, queue: [], serving: [], progress: [], staffed: false, soldToday: 0, windows };
+      const d: Desk = old.get(id) ?? { id, name, x, z, qx, qz, queue: [], serving: [], progress: [], staffed: false, joined: 0, soldToday: 0, windows };
       old.delete(id);
       Object.assign(d, { name, x, z, qx, qz, windows });
       // A window for every seller (the lodge may just have been extended).
@@ -105,24 +118,42 @@ export class Tickets {
     const w = d.serving.indexOf(id);
     if (w >= 0) {
       const col = w - (d.windows - 1) / 2;
-      out.x = d.x + d.qx * 1.3 - d.qz * col * WINDOW_GAP;
-      out.z = d.z + d.qz * 1.3 + d.qx * col * WINDOW_GAP;
+      out.x = d.x + d.qx * WINDOW_STAND - d.qz * col * WINDOW_GAP;
+      out.z = d.z + d.qz * WINDOW_STAND + d.qx * col * WINDOW_GAP;
       return out;
     }
-    // Their place among the people still waiting (a newcomer goes on the end).
-    let i = 0;
-    for (const q of d.queue) {
-      if (q === id) break;
-      if (!d.serving.includes(q)) i++;
-    }
-    return this.lineSlot(d, i, out);
+    // Their place in their own file: behind everyone ahead of them in it who is still waiting.
+    const file = this.game.skiers.get(id).file;
+    return this.lineSlot(d, this.fileLength(d, file, id), file, out);
   }
 
-  /** The i-th place in the line behind the windows. */
-  lineSlot(d: Desk, i: number, out: Vec2): Vec2 {
-    const row = Math.floor(i / COLS), col = (i % COLS) - (COLS - 1) / 2;
-    out.x = d.x + d.qx * (LINE_BACK + row * 1.6) - d.qz * col * 1.5;
-    out.z = d.z + d.qz * (LINE_BACK + row * 1.6) + d.qx * col * 1.5;
+  /**
+   * How many people are waiting in one file of the line (ahead of guest `before`, if given). The
+   * line is four files side by side: a guest joins the next one across and stays in it, stepping
+   * forward as the people in front are called to a window, so nobody shuffles sideways.
+   */
+  fileLength(d: Desk, file: number, before = -1): number {
+    const skiers = this.game.skiers;
+    let n = 0;
+    for (const q of d.queue) {
+      if (q === before) break;
+      if (!d.serving.includes(q) && skiers.get(q).file === file) n++;
+    }
+    return n;
+  }
+
+  /** Where the next guest to join this line will stand, and (returned) which file that is. */
+  joinSlot(d: Desk, out: Vec2): number {
+    const file = d.joined % COLS;
+    this.lineSlot(d, this.fileLength(d, file), file, out);
+    return file;
+  }
+
+  /** A place in the line behind the windows: `row` back, in file `file` (0 to TICKET_COLS - 1). */
+  lineSlot(d: Desk, row: number, file: number, out: Vec2): Vec2 {
+    const col = file - (COLS - 1) / 2;
+    out.x = d.x + d.qx * (LINE_BACK + row * TICKET_ROW_GAP) - d.qz * col * TICKET_COL_GAP;
+    out.z = d.z + d.qz * (LINE_BACK + row * TICKET_ROW_GAP) + d.qx * col * TICKET_COL_GAP;
     return out;
   }
 

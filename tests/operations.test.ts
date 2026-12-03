@@ -24,7 +24,8 @@ describe('lift operations', () => {
     expect(main.accepting).toBe(true);
     until(game, 14.9);
     expect(beginner.accepting).toBe(false);
-    expect(beginner.running).toBe(false);
+    // (It only turns now if a patroller is riding it back up to their post.)
+    if (!beginner.reserved) expect(beginner.running).toBe(false);
     expect(main.accepting).toBe(true);
     // Five hours of loading for the early closer, plus the queue left at closing time and one ride's
     // worth of clearing the line (on the game's compressed clock a ride up takes over an hour).

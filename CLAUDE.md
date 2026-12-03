@@ -53,8 +53,10 @@ each subsystem: `skiers`, `weather`, `patrol`, `groomers`, `crew`, `tickets`, `t
 All building and demolition goes through its methods (`addLift`, `addRun`, `addBuilding`, `addRoad`, `addLot`, `resizeLot`, `sculpt`,
 `setLiftUpgrade`, `setRunUpgrade`, ...), which validate, charge, and return `{ ok, reason, item }`.
 
-- `tick(realDt)` scales by the player's speed setting and nothing else (the night does not fast-forward by
-  itself), then calls `step(dt)` in slices of at most 0.1 s.
+- `tick(realDt)` scales by the player's speed setting and by `game.nightPace` (1 by day; `WORKING_NIGHT_PACE`
+  while the mountain is `idle` but cats or patrol are out; `EMPTY_NIGHT_PACE` when nothing is moving: gentle on
+  purpose), then calls `step(dt)` in slices of at most 0.1 s. A test that counts per-step changes at night should
+  call `tick(0.1 / game.nightPace)`.
   Tests drive the game by calling `tick(0.1)` in a loop.
 - Time: `GAME_MIN_PER_SEC = 2`, so 30 real seconds is one game hour. `time` is in game minutes; `hour` and `day` derive from it.
   A new game starts at 06:36. Daily events fire inside `step` with `crossed(hour)`: weather at 05:00, crew dispatch
@@ -176,7 +178,10 @@ capacity, cost), and `fromSave` gives one to saves from before it existed. `Tick
 buildings with `type.tickets`. Each window serves one guest at a time (`desk.serving`): the next in line is called
 to a free window, walks up, and the sale takes `SERVICE` seconds once they are standing there (`skiers.atDesk`), which
 is what makes the morning queue. `desk.queue` holds everyone at the desk, served or waiting; `tickets.waiting(d)` is
-the line behind the windows. Things that count "extra" amenities (goals, fair price, demand) skip `type.fixed`.
+the line behind the windows. The line is `TICKET_COLS` files: a guest takes the next file across when they join
+(`sk.file`, `desk.joined`) and their place is how many are waiting ahead of them in that file (`fileLength`), so
+nobody moves sideways when somebody is served. The base lodge's model reads the same constants (`VILLAGE_DESK`,
+`WINDOW_GAP`, `LINE_BACK`, ...) to put its windows and ropes where the queue stands; change them together. Things that count "extra" amenities (goals, fair price, demand) skip `type.fixed`.
 
 ### Ski patrol (`sim/patrol.ts`)
 
@@ -241,7 +246,8 @@ up the line, half a turn round the top bullwheel (`arc`), down, and round the bo
 and heading. Riders board at `LOAD_AT` and get off at `L - UNLOAD_AT`, so nobody rides round a wheel. Guests go
 queue (`St.Queue`, front row is the wait line) to load board (`St.Load`, `lift.loading`) to carrier (`St.Ride`). The queue
 is a path: `sk.qT` is the distance still to shuffle (`slotT`, `mazePoint`), entered at `mazeEntry` through the turnstiles,
-and only guests who have reached the wait line are let on to the board.
+and only guests who have reached the wait line are let on to the board. `lift.scan[col]` opens the turnstile
+paddle for that column of the queue (`gatePaddles` gives each paddle the column that walks through it).
 A chair with three or more seats and the `lanes` upgrade (`lift.sideLanes`) has two straight lanes beside the maze on
 the operator's side: `lift.singles` and `lift.school` (`laneQueue`, `sidePoint`, `sk.qLane`). `pickLane` sends guests
 who have had a lesson to the class lane and one guest in three to singles when the maze has a queue. At the gate,

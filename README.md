@@ -127,7 +127,8 @@ bank will lend.
   until the ground flattens, burying skiers and sweeping riders off the lift. Every guest buried is a fine, the debris
   wrecks the snow, and each of them is another risky rescue.
 - **Queues**: each ticket window serves one guest at a time and a sale takes a few minutes, so a busload at a
-  two-window lodge is a long line until you extend it or add a kiosk. Lift queues are a fenced switchback from the
+  two-window lodge is a long line until you extend it or add a kiosk. The line stands in four files between two
+  ropes, each guest stepping forward in their own file. Lift queues are a fenced switchback from the
   turnstiles to the wait line, with a singles lane and a ski school lane beside it on lifts that have them.
 - **Slow zones**: where a blue or black run comes down on to a green one, two "SLOW" banners go up across the
   middle of the faster run just above the meeting. Skiers turn round them and ease right off until they are through.
@@ -172,8 +173,8 @@ bank will lend.
   day, afternoon and hotel passes), food, rooms, hire, lessons, parking and toilet takings; three difficulty levels; a bank that lends against the resort
   and sells up a resort that stays overdrawn; radio and TV campaigns; a resort rating that drives demand; thirteen
   goals with cash rewards.
-- **Day and night**: moving sun, dusk, glowing windows and floodlit pistes. The clock only ever runs at the speed
-  you set (pause, 1, 2, 4 or 8 times; keys 1 to 4).
+- **Day and night**: moving sun, dusk, glowing windows and floodlit pistes. The clock runs at the speed you set
+  (pause, 1, 2 or 4 times; keys 1 to 3), and is eased along a little through the empty hours of the night.
 - **Sound**: synthesised wind, lift machinery, carving skis and engines near the camera, and interface cues. Mute it in the menu.
 - **Notifications**: everything the game tells you is kept behind the bell, newest first. Tap one (or the pop-up
   itself) and the camera goes to the lift, run, building or spot it is about.

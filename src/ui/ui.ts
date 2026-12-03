@@ -220,7 +220,7 @@ export class UI {
       meter.style.width = `${Math.round(g.rating)}%`;
       meter.style.background = g.rating > 66 ? 'var(--good)' : g.rating > 45 ? 'var(--warn)' : 'var(--bad)';
     });
-    const speeds: [number, string][] = [[0, '❚❚'], [1, '▶'], [2, '▶▶'], [4, '▶▶▶'], [8, '▶▶▶▶']];
+    const speeds: [number, string][] = [[0, '❚❚'], [1, '▶'], [2, '▶▶'], [4, '▶▶▶']];
     const speedBtns = speeds.map(([s, label]) => {
       const b = h(`button${s === 2 ? '.hide-s' : ''}`, { title: s ? `${s}x speed` : 'Pause', onclick: () => (g.speed = s) }, label);
       this.live.push(() => b.classList.toggle('on', g.speed === s));
