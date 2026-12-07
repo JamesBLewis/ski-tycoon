@@ -4,6 +4,7 @@ import { BASE_LEVELS, BASE_SPOT } from '../sim/buildings';
 import { LINE_BACK, TICKET_COL_GAP, TICKET_COLS, TICKET_ROW_GAP, VILLAGE_DESK, WINDOW_GAP, WINDOW_STAND } from '../sim/tickets';
 import { QUEUE_FENCED_LANES, QUEUE_LANE_GAP, QUEUE_ROW_GAP, QUEUE_ROWS, type Lift, LOAD_AT, UNLOAD_AT, RAMP_GRADE } from '../sim/lifts';
 import { MeshBuilder } from './meshkit';
+import { KICKER_HALF, KICKER_HEIGHT, KICKER_RUN_IN, kickerProfile } from '../sim/runs';
 
 export const PAL = {
   snow: 0xf4f8ff,
@@ -1387,15 +1388,48 @@ export function shedModel(): Model {
   return m;
 }
 
-/** Terrain-park features. Origin on the snow; +Z is the direction of travel. */
+/**
+ * Terrain-park features. Origin on the snow; +Z is the direction of travel, and the renderer tips
+ * each one forward to lie along the slope.
+ *
+ * A kicker is a pile of snow shaped into a take-off: the lip is at the origin, where guests leave
+ * it, and the ramp follows `kickerProfile` up to it. The skirt below its foot hides whatever the
+ * facets of the ground do underneath.
+ */
 export function kickerGeometry(): THREE.BufferGeometry {
+  type V3 = [number, number, number];
   const b = new MeshBuilder();
-  const w = 3.6, back = -6, lip = 3.2, h = 3.4, snow = PAL.snow, side = 0xcbdcf2;
-  b.quad([-w, 0, back], [w, 0, back], [w, h, lip], [-w, h, lip], snow); // the ramp
-  b.quad([w, 0, lip], [-w, 0, lip], [-w, h, lip], [w, h, lip], side); // the lip face
-  b.tri([-w, 0, back], [-w, h, lip], [-w, 0, lip], side);
-  b.tri([w, 0, back], [w, 0, lip], [w, h, lip], side);
-  b.box(0, h - 0.02, lip - 0.5, w * 2, 0.06, 0.5, 0x2d7dd2); // dye line on the take-off
+  const top = KICKER_HALF, skirt = 1.6, snow = PAL.snow, side = 0xcbdcf2, dye = 0x2d7dd2;
+  // Every face is turned to look away from the middle of the pile, whichever way it was listed.
+  const mid: V3 = [0, -skirt * 0.5, -KICKER_RUN_IN * 0.4];
+  const face = (color: number, ...p: V3[]) => {
+    const [a, q, c] = p;
+    const nx = (q[1] - a[1]) * (c[2] - a[2]) - (q[2] - a[2]) * (c[1] - a[1]);
+    const ny = (q[2] - a[2]) * (c[0] - a[0]) - (q[0] - a[0]) * (c[2] - a[2]);
+    const nz = (q[0] - a[0]) * (c[1] - a[1]) - (q[1] - a[1]) * (c[0] - a[0]);
+    const out = nx * (a[0] - mid[0]) + ny * (a[1] - mid[1]) + nz * (a[2] - mid[2]) >= 0;
+    const v = out ? p : [...p].reverse();
+    if (v.length === 3) b.tri(v[0], v[1], v[2], color);
+    else b.quad(v[0], v[1], v[2], v[3], color);
+  };
+  // Cross-sections up the take-off (closer together where it curves), the last one the lip.
+  const zs = [-KICKER_RUN_IN, -7, -5.2, -3.6, -2.2, -1, -0.45, 0];
+  const at = (z: number, x: number): V3 => [x * top, kickerProfile(z), z];
+  // (Piled snow stands at a slope, so the taller the pile the wider its foot.)
+  const foot = (z: number, x: number, h = kickerProfile(z)): V3 => [x * (top + 0.45 * (h + skirt)), -skirt, z];
+  for (let i = 0; i + 1 < zs.length; i++) {
+    const z0 = zs[i], z1 = zs[i + 1];
+    // The riding surface, with a line of dye across the lip so it can be seen in flat light.
+    face(z0 >= -0.5 ? dye : snow, at(z0, -1), at(z0, 1), at(z1, 1), at(z1, -1));
+    for (const x of [-1, 1]) face(side, at(z0, x), at(z1, x), foot(z1, x), foot(z0, x));
+    face(side, foot(z0, -1), foot(z0, 1), foot(z1, 1), foot(z1, -1)); // underneath, so it is a solid
+  }
+  // The front, falling away from the lip, and the buried top end.
+  const toe = 2.4;
+  face(side, at(0, -1), at(0, 1), foot(toe, 1, KICKER_HEIGHT), foot(toe, -1, KICKER_HEIGHT));
+  for (const x of [-1, 1]) face(side, at(0, x), foot(toe, x, KICKER_HEIGHT), foot(0, x, KICKER_HEIGHT));
+  face(side, foot(0, -1), foot(0, 1), foot(toe, 1, KICKER_HEIGHT), foot(toe, -1, KICKER_HEIGHT));
+  face(side, at(-KICKER_RUN_IN, -1), at(-KICKER_RUN_IN, 1), foot(-KICKER_RUN_IN, 1), foot(-KICKER_RUN_IN, -1));
   return b.build();
 }
 export function railGeometry(): THREE.BufferGeometry {

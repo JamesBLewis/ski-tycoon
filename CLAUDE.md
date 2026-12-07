@@ -139,7 +139,8 @@ to bed rather than removing them. Guests who are at a junction before the lifts 
 
 `Run.kind` (`RunKind`, `RUN_KINDS` in `sim/runs.ts`) is `piste`, `track` or `glade`, and `planRun` takes it: a cat track
 must be green (`TRACK_MAX_SLOPE`) but needs almost no drop; a glade grades one harder than its pitch, is never groomed
-(`run.groomable`), and thins the forest (`Forest.thinAlong`) instead of clearing it. `Game.changed` refreshes each
+(`run.groomable`), and thins the forest (`Forest.thinAlong`) instead of clearing it. Only a piste can `needsWinch`:
+a track is validated on its sustained pitch, so it may have one steep step, and the cats drive it regardless. `Game.changed` refreshes each
 glade's `run.trees` (standing trees in the run's own `s`/`off` frame), which `Run.dodgeTrees` steers guests round.
 On the ground texture, pistes have a soft shoulder and only get grade-coloured edges while building or on the slope overlay;
 glades get no fill at all, just a faint wash as they are skied out.
@@ -153,6 +154,15 @@ is deposited on the sites below it, so the field's mean height (`run.bumpiness`)
 form where people ski. Snowcats flatten the sites they pass over, including on any run they cross. `mogulProfile` is
 the lopsided bump shape, shared by the mesh and by `heightAt`, which guests ride over. In a field, guests ski by skill
 (`bumpMode` in `sim/skiers.ts`): experts follow the troughs, intermediates turn on the tops, beginners traverse.
+
+### Terrain parks
+
+`Run.park` lays out `run.features` (`layOutPark`: kickers, rails and boxes down alternate sides). A feature's `s` is
+where a guest leaves the snow: `ridePark` gives park rats `sk.air` (0 to 1 over `FEATURE_LENGTH`) from there, and on
+the way up a kicker `sk.rise`, read from `kickerProfile(d)`, so they ride the take-off rather than through it.
+`kickerGeometry` is built from the same profile with its lip at the origin; the renderer lays every feature along the
+slope between its two ends (`tilt`), so nothing is half buried or left hanging. Models must be closed and wound
+outwards (the material is single-sided): `tests/park.test.ts` checks the kicker.
 
 ### Skill, challenge and injuries
 

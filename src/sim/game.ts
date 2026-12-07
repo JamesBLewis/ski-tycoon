@@ -19,7 +19,7 @@ import { BUS_COST_PER_DAY, CAR_SEATS, GUESTS_PER_BUS, MAX_BUSES, PARKING_FEE, PA
 import { boxesOverlap, insideLot, Lot, lotCost, lotGrade, lotLayout, LOT_MAX_D, LOT_MAX_GRADE, LOT_MAX_W, LOT_MIN_D, LOT_MIN_W, LOT_ROAD_REACH, type LotData, type LotSpec } from './lots';
 import { footBox, type Box } from './snap';
 import { MAIN_ROAD, nearestOnNetwork, nearestOnPath, planRoad, Road, ROAD_WIDTH, type RoadData } from './roads';
-import { GLADE_KEEP, GLADE_TREE_GAP, MADE_SNOW_MAX, PARK_COST, Run, RUN_KINDS, SNOWMAKING_RATE, WINCH_COST, planRun, runCost, type RunData, type RunKind, type RunUpgrade, newRunSample } from './runs';
+import { GLADE_KEEP, GLADE_TREE_GAP, MADE_SNOW_MAX, PARK_COST, Run, RUN_KINDS, SNOWMAKING_RATE, WINCH_ABOVE, WINCH_COST, planRun, runCost, type RunData, type RunKind, type RunUpgrade, newRunSample } from './runs';
 import { CLOSED_COVER, SEASON_DAYS, SKY_NAMES, Weather, type WeatherData } from './weather';
 import { SkierSystem, St, type Skier } from './skiers';
 
@@ -1525,6 +1525,9 @@ export class Game {
     const run = new Run(data, this.terrain);
     // Too steep for a snowcat: it starts out as an ungroomed bumps run until it gets a winch anchor.
     if (!opts.data && run.needsWinch) run.groom = false;
+    // (A cat track with one steep step used to be switched off the same way, with no anchor to buy:
+    // a save from then gets its grooming back.)
+    if (opts.data && kind === 'track' && !run.groom && run.plan.maxSlope > WINCH_ABOVE) run.groom = true;
     if (kind === 'glade') this.forest.thinAlong(planPoints(run.plan), width * 0.5, GLADE_KEEP, GLADE_TREE_GAP);
     else this.forest.clearAlong(planPoints(run.plan), width * 0.5 + 3);
     if (!opts.free) this.spend(cost, 'construction');

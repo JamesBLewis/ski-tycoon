@@ -137,6 +137,19 @@ export interface ParkFeature {
 
 /** Distance a guest stays airborne (or on the rail) after hitting a feature. */
 export const FEATURE_LENGTH = 9;
+/** A kicker's take-off starts this far above the feature's spot, which is its lip, and is this high and half this wide there. */
+export const KICKER_RUN_IN = 9;
+export const KICKER_HEIGHT = 2.6;
+export const KICKER_HALF = 3.4;
+/**
+ * How high a kicker's take-off stands above the slope, `d` along the run from the lip (negative on
+ * the way up to it): a curve that steepens towards the lip. The model is built from it and guests
+ * ride up it, so nobody skis through the snow.
+ */
+export function kickerProfile(d: number): number {
+  if (d <= -KICKER_RUN_IN || d > 0) return 0;
+  return KICKER_HEIGHT * Math.pow(1 + d / KICKER_RUN_IN, 1.7);
+}
 export const PARK_COST = 4500;
 /** Floodlights: price per unit of run to install, and per unit per game hour to run. */
 const LIGHT_COST = 9;
@@ -527,8 +540,11 @@ export class Run {
   get lightCost(): number { return Math.round((this.length * LIGHT_COST) / 100) * 100; }
   /** Electricity per game hour while the floodlights are on. */
   get lightRunCost(): number { return this.length * LIGHT_RUN_COST; }
-  /** Too steep for a snowcat to hold on without a winch cable. */
-  get needsWinch(): boolean { return this.groomable && this.plan.maxSlope > WINCH_ABOVE; }
+  /**
+   * Too steep for a snowcat to hold on without a winch cable. Only ever a piste: a cat track is the
+   * road the cats cut for themselves, so they can drive all of it, steep step or not.
+   */
+  get needsWinch(): boolean { return this.kind === 'piste' && this.plan.maxSlope > WINCH_ABOVE; }
   get snowmakingCost(): number { return Math.round((this.length * 14) / 100) * 100; }
   /** Power and water per game hour while the guns are blowing. */
   get snowmakingRunCost(): number { return this.length * 0.07; }
