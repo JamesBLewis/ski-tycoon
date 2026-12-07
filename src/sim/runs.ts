@@ -83,6 +83,8 @@ export interface RunData {
   kind?: RunKind;
   /** Closed by the resort. */
   shut?: boolean;
+  /** Unsettled new snow on the start zone, in cm. */
+  load?: number;
 }
 
 /** How much a run's moguls take over how guests ski it: 0 on a smooth run, 1 in a full field. */
@@ -382,8 +384,15 @@ export class Run {
   /** Guests who have fallen, and who have been hurt, on the run today. */
   fallsToday = 0;
   injuriesToday = 0;
-  /** Avalanches down this run today: each one leaves less snow up there for the next. */
-  slidesToday = 0;
+  /**
+   * New snow lying on the run's start zone (cm) that has not yet bonded to the pack, slid, or been
+   * dealt with by ski patrol. Enough of it on a steep enough run is an avalanche waiting to happen:
+   * see `Avalanches.danger`.
+   */
+  load = 0;
+  private crownPlan: RunPlan | null = null;
+  private crownS = 0;
+  private slabS = 0;
   /** About to close for the night: guests stop relying on it to get home. */
   closingSoon = false;
   features: ParkFeature[] = [];
@@ -407,6 +416,7 @@ export class Run {
     this.snowmaking = data.snowmaking ?? false;
     this.winch = data.winch ?? false;
     this.shut = data.shut ?? false;
+    this.load = data.load ?? 0;
     this.rebuild(terrain);
     this.groomed = Math.min(this.groomLanes, Math.max(0, data.groomed ?? 0));
     this.moguls.drift = Math.max(0, data.mogulDrift ?? 0);
@@ -608,6 +618,34 @@ export class Run {
     this.restore(this.condition);
   }
 
+  /** Where a slide on this run would let go: the top of its steepest stretch, as a distance down it. */
+  get crown(): number {
+    this.findSlab();
+    return this.crownS;
+  }
+
+  /** The middle of that stretch: where a skier's weight is most likely to set it off. */
+  get slab(): number {
+    this.findSlab();
+    return this.slabS;
+  }
+
+  private findSlab() {
+    const p = this.plan;
+    if (this.crownPlan === p) return;
+    this.crownPlan = p;
+    let i = 0;
+    for (let k = 1; k < p.n; k++) if (p.slope[k] > p.slope[i]) i = k;
+    // The whole of that pitch goes, so the crown is where it first steepens.
+    let top = i, bottom = i;
+    while (top > 0 && p.slope[top - 1] >= p.maxSlope - 5) top--;
+    while (bottom < p.n - 1 && p.slope[bottom + 1] >= p.maxSlope - 5) bottom++;
+    const at = (k: number) => (k / Math.max(1, p.n - 1)) * p.length;
+    // (Never right at the top: there has to be somewhere to stand above it.)
+    this.crownS = Math.min(Math.max(10, at(top)), p.length * 0.8);
+    this.slabS = Math.min(Math.max(this.crownS + 8, (at(top) + at(bottom)) / 2), p.length - 2);
+  }
+
   get length() { return this.plan.length; }
   /** How bumped up the run is, 0 (smooth) to 1 (a full mogul field). */
   get bumpiness() { return this.moguls.mean; }
@@ -747,7 +785,7 @@ export class Run {
   }
 
   toData(): RunData {
-    return { id: this.id, name: this.name, pts: this.pts.map((p) => ({ x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 })), width: this.width, groom: this.groom, condition: Math.round(this.condition), park: this.park, lit: this.lit, madeSnow: Math.round(this.madeSnow), snowmaking: this.snowmaking, winch: this.winch, groomed: Math.round(this.groomed * 100) / 100, dusting: Math.round(this.dusting * 10) / 10, mogulDrift: Math.round(this.moguls.drift * 1000) / 1000, kind: this.kind, ...(this.shut ? { shut: true } : {}) };
+    return { id: this.id, name: this.name, pts: this.pts.map((p) => ({ x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 })), width: this.width, groom: this.groom, condition: Math.round(this.condition), park: this.park, lit: this.lit, madeSnow: Math.round(this.madeSnow), snowmaking: this.snowmaking, winch: this.winch, groomed: Math.round(this.groomed * 100) / 100, dusting: Math.round(this.dusting * 10) / 10, mogulDrift: Math.round(this.moguls.drift * 1000) / 1000, kind: this.kind, ...(this.shut ? { shut: true } : {}), ...(this.load > 0.5 ? { load: Math.round(this.load * 10) / 10 } : {}) };
   }
 }
 

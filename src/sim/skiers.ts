@@ -1152,6 +1152,8 @@ export class SkierSystem {
     const ds = sk.v * dt;
     sk.s += ds;
     sk.skiedOnRun += ds;
+    // New snow on a steep pitch that nobody has made safe: every skier across the top of it is a roll of the dice.
+    if (run.load > 0) game.avalanches.skierOn(run, sk, sk.s - ds);
     sk.phase += (ds * TAU) / WAVELENGTH[sk.skill];
     if (over > 0) sk.energy = Math.max(0, sk.energy - dt * over * 0.3);
     if (bumpy > 0) sk.energy = Math.max(0, sk.energy - dt * bumpy * BUMP_TIRE[sk.skill]);
@@ -1223,7 +1225,7 @@ export class SkierSystem {
           : cause === 'terrain' ? `${run.name} was beyond me, and now I'm hurt`
             : `I've hurt myself on ${run.name}`, -1);
       this.game.injured(run, cause);
-      this.game.patrol.report(sk, run.id, cause);
+      this.game.patrol.report(sk, run.id);
       return;
     }
     sk.state = St.Fallen;
@@ -1288,7 +1290,7 @@ export class SkierSystem {
     this.think(sk, `A ${what} hit me on ${run.name}`, -1);
     run.fallsToday++;
     game.injured(run, 'vehicle');
-    game.patrol.report(sk, run.id, 'vehicle');
+    game.patrol.report(sk, run.id);
     game.toast(`A ${what} has hit ${sk.name} on ${run.name}. Ski patrol is on the way.`, 'bad', { x: sk.x, z: sk.z });
     return true;
   }
@@ -1421,8 +1423,8 @@ export class SkierSystem {
     // Somebody already lying hurt has a patroller coming; everyone else needs one now.
     if (!wasHurt) {
       game.injured(run, 'avalanche');
-      game.patrol.report(sk, run.id, 'avalanche');
-    } else game.patrol.endanger(sk);
+      game.patrol.report(sk, run.id);
+    }
   }
 
   /**

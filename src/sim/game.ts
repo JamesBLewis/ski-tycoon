@@ -535,6 +535,7 @@ export class Game {
     if (after >= Math.min(23.5, close + 1) && this.crew.working && (!this.staff.patrol || !this.patrol.sweeping || after >= SWEEP_BY + 0.05)) this.crew.endDay();
     this.weather.update(hours, after);
     const fall = this.weather.rate(after) * hours;
+    this.avalanches.snow(fall, hours);
     const melt = this.weather.tempAt(after) > 0 ? this.weather.meltRate(after) * hours : 0;
     let resurfaced = false;
     for (const r of this.runs) {
@@ -640,7 +641,9 @@ export class Game {
       const noSnow = r.closed === 'snow' ? r.depth < CLOSED_COVER + 3 : r.depth < CLOSED_COVER;
       // A run with a snowcat on it (or on its way, in the daytime) is closed to guests.
       const cat = r.awaitingCat || (r.grooming && this.isOpen);
-      const closed = noSnow ? 'snow' : r.shut || cat ? 'shut' : dark && !r.lit ? 'dark' : '';
+      // So is one loaded with new snow, until ski patrol has made it safe.
+      const control = this.avalanches.closedForControl(r);
+      const closed = noSnow ? 'snow' : r.shut || cat || control ? 'shut' : dark && !r.lit ? 'dark' : '';
       const soon = !r.lit && !dark && h >= DUSK - 0.75;
       if (closed !== r.closed) {
         if (closed === 'snow') this.toast(`${r.name} has closed: only ${Math.round(r.depth)} cm of snow left`, 'bad');
@@ -664,6 +667,8 @@ export class Game {
       this.campaign = null;
     }
     if (w.overnight > 0) for (const r of this.runs) r.restore(r.condition + w.overnight * 1.2);
+    // The night's fall is lying on the steep ground too, and it has not had time to settle.
+    if (this.weather.seasonDay !== 0) this.avalanches.snow(w.overnight, 0);
     const temp = `${w.temp > 0 ? '+' : ''}${w.temp}°C`;
     if (this.weather.seasonDay === 0) { /* the opening has its own announcement */ }
     else if (w.sky === 'rain') this.toast(`Rain today (${temp}). It eats the snow and keeps guests at home.`, 'bad');
@@ -681,6 +686,7 @@ export class Game {
     for (const r of this.runs) {
       r.madeSnow = 0;
       r.dusting = 0;
+      r.load = 0;
       r.moguls.clear();
       r.restore(100);
       // A cat still out on last winter's final night is finishing a run that is already new snow.
@@ -1407,7 +1413,7 @@ export class Game {
       lift.ridersToday = lift.tumblesToday = lift.sideRidersToday = 0;
       lift.costToday = 0;
     }
-    for (const r of this.runs) r.visitsToday = r.fallsToday = r.injuriesToday = r.slidesToday = 0;
+    for (const r of this.runs) r.visitsToday = r.fallsToday = r.injuriesToday = 0;
     this.avalanches.newDay();
     this.patrol.newDay();
     for (const b of this.buildings) {
@@ -1787,6 +1793,11 @@ export class Game {
     this.findIssues();
   }
 
+  /** Something a warning depends on has changed without anything being built. */
+  checkIssues() {
+    this.findIssues();
+  }
+
   /** Static checks on the network so the player hears about dead ends before guests do. */
   private findIssues() {
     // Judge the network as it is with every switched-on lift running, so a resort does not
@@ -1855,6 +1866,9 @@ export class Game {
     }
     for (const r of this.runs) {
       if (r.closed === 'snow') issues.push({ kind: 'run', id: r.id, text: `${r.name}: closed, not enough snow. ${r.snowmaking ? 'Its snow guns need a cold night' : 'Snowmaking would rebuild the cover'}` });
+    }
+    if (!this.staff.patrol) {
+      for (const r of this.runs) if (!r.shut && r.closed !== 'snow' && this.avalanches.danger(r) > 0) issues.push({ kind: 'run', id: r.id, text: `${r.name}: loaded with new snow and no ski patrol to make it safe. Shut it, or a skier may set off an avalanche` });
     }
     for (const r of this.runs) {
       if (r.injuriesToday >= 3) issues.push({ kind: 'run', id: r.id, text: `${r.name}: ${r.injuriesToday} guests hurt here today. Groom it, thin the crowd, or close it` });

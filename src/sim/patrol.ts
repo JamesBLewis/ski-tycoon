@@ -1,4 +1,3 @@
-import { avalancheChance } from './avalanche';
 import { VILLAGE, type Vec2 } from '../config';
 import type { Game } from './game';
 import type { GNode } from './graph';
@@ -18,6 +17,7 @@ type Leg =
 type Job =
   | { kind: 'rescue'; skierId: number; runId: number }
   | { kind: 'sweep'; runId: number }
+  | { kind: 'control'; runId: number; cut: boolean }
   | { kind: 'post' }
   | { kind: 'home' };
 
@@ -62,8 +62,6 @@ interface Call {
   waited: number;
   /** The patroller on their way, or -1 while everybody is busy. */
   patId: number;
-  /** Lying on a slope that could go: under a lift too steep to ride, or in avalanche debris. */
-  risky: boolean;
 }
 
 /** How long an injured guest lies there with nobody even on the way before they give up. */
@@ -78,6 +76,8 @@ const CLIMB = 4.5;
 export const SLED_BACK = 5.6;
 /** Extra seconds to dig a buried guest out, or to dig yourself out. */
 const DIG_TIME = 4;
+/** Avalanche control starts this many hours before opening, as soon as the crew has a lift turning. */
+const CONTROL_LEAD = 1.1;
 /** A sweep may start this far below the top of a run. */
 const SWEEP_FROM = 40;
 const SKI = 27;
@@ -166,15 +166,14 @@ export class Patrol {
   get sweptCount(): number { return this.sweepable().filter((r) => r.swept).length; }
   get sweepTotal(): number { return this.sweepable().length; }
 
-  /** A guest has been injured on a run. (`_cause` is for the books; the rescue is the same.) */
-  report(sk: Skier, runId: number, cause?: string) {
-    this.calls.push({ skierId: sk.id, runId, at: sk.s, waited: 0, patId: -1, risky: cause === 'lift' || cause === 'avalanche' });
+  /** A guest has been injured on a run. */
+  report(sk: Skier, runId: number) {
+    this.calls.push({ skierId: sk.id, runId, at: sk.s, waited: 0, patId: -1 });
   }
 
-  /** A casualty already waiting has been buried where they lie: the rescue is now a risky one. */
-  endanger(sk: Skier) {
-    const call = this.calls.find((c) => c.skierId === sk.id);
-    if (call) call.risky = true;
+  /** Somebody is on this run doing avalanche control: it stays shut until they reach the bottom. */
+  controlling(runId: number): boolean {
+    return this.team.some((p) => p.job?.kind === 'control' && p.job.runId === runId);
   }
 
   // ---------------------------------------------------------------- the evening sweep
@@ -357,6 +356,35 @@ export class Patrol {
       if (best && plan) {
         c.patId = best.id;
         this.setOff(best, { kind: 'rescue', skierId: c.skierId, runId: c.runId }, plan);
+      }
+    }
+    // Then avalanche control, while the mountain is open or about to be: a run loaded with new snow
+    // stays shut until somebody has skied it. The most dangerous first, for the least travel.
+    if (game.hour >= game.openHour - CONTROL_LEAD && game.hour < game.closeHour && !this.sweeping) {
+      const loaded = game.avalanches.loaded;
+      if (loaded.length) {
+        const taken = new Set(this.team.filter((p) => p.job?.kind === 'control').map((p) => (p.job as { runId: number }).runId));
+        for (const p of this.team) {
+          if (!this.free(p)) continue;
+          let pick: Run | null = null, plan: Leg[] | null = null, bs = Infinity;
+          for (const r of loaded) {
+            if (taken.has(r.id)) continue;
+            const route = this.routeToRun(p, r, r.length, true);
+            if (!route) continue;
+            // Before the lifts are turning the only way up is on foot: wait for a chair unless it is already late.
+            if (game.hour < game.openHour && route.legs.some((l) => l.kind === 'walk' && l.climb)) continue;
+            const score = (route.cost + 4) / (0.5 + game.avalanches.danger(r));
+            if (score < bs) {
+              bs = score;
+              pick = r;
+              plan = route.legs;
+            }
+          }
+          if (pick && plan) {
+            taken.add(pick.id);
+            this.setOff(p, { kind: 'control', runId: pick.id, cut: false }, plan);
+          }
+        }
       }
     }
     // Then the sweep: each free patroller takes the run that is busiest for the least travel.
@@ -630,23 +658,21 @@ export class Patrol {
       if (run) run.swept = true;
       p.job = null;
       p.state = 'walk';
+    } else if (job.kind === 'control') {
+      const run = game.runById(job.runId);
+      p.job = null;
+      p.state = 'walk';
+      if (run) {
+        if (!job.cut) game.avalanches.skiCut(run);
+        game.avalanches.controlled(run);
+      }
     } else {
       // With the casualty: strap them in, then down to the bottom of the run.
       p.state = 'attend';
       p.timer = LOAD_TIME[p.kit];
       const sk = game.skiers.get(job.skierId);
-      const call = this.calls.find((c) => c.skierId === job.skierId);
-      const run = game.runById(job.runId);
       // Digging somebody out of debris takes longer than strapping them to a sled.
       if (sk.buried) p.timer += DIG_TIME;
-      if (call?.risky && run && !game.avalanches.running(run.id)) {
-        // Working on a loaded slope: every so often the whole thing lets go.
-        call.risky = false;
-        if (game.rng.chance(avalancheChance(game.terrain.slopeAt(sk.x, sk.z), game.weather.fresh, run.slidesToday))) {
-          game.avalanches.trigger(run, sk.s);
-          p.timer += DIG_TIME;
-        }
-      }
     }
   }
 
@@ -686,8 +712,21 @@ export class Patrol {
           return;
         }
         const sweep = p.job?.kind === 'sweep' && p.job.runId === run.id;
-        p.s = Math.min(leg.to, p.s + (sweep ? SWEEP_SPEED[p.kit] : SKI) * dt);
-        this.onRun(p, run, sweep ? 0.32 : 0.16);
+        // (Only the last leg is the control work: on the way up they may well ski the bottom of the same run.)
+        const control = p.job?.kind === 'control' && p.job.runId === run.id && p.legs.length === 1 ? p.job : null;
+        p.s = Math.min(leg.to, p.s + (sweep || control ? SWEEP_SPEED[p.kit] : SKI) * dt);
+        this.onRun(p, run, sweep || control ? 0.32 : 0.16);
+        if (control && !control.cut && p.s >= run.crown) {
+          // Across the top of the steep pitch, hard, to see whether it will go. If it does they
+          // stand and watch it run before following it down.
+          control.cut = true;
+          const slide = game.avalanches.skiCut(run);
+          if (slide) {
+            p.state = 'attend';
+            p.timer = game.avalanches.duration(slide) + 1.5;
+            return;
+          }
+        }
         if (sweep) {
           // Anyone sitting in the snow near the line gets picked up.
           for (const sk of game.skiers.pool) {
@@ -768,7 +807,7 @@ export class Patrol {
           if (sk?.alive && sk.state === St.Hurt) this.strapIn(p, sk);
           return;
         }
-        // Back to the sweep.
+        // Back to the sweep, or on down the run they are making safe.
         p.state = 'ski';
         return;
       }

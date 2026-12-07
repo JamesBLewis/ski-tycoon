@@ -38,8 +38,7 @@ bank will lend.
 
 1. **Lifts**: pick a type, tap the base station, tap the top station, then **Build**. A magic carpet, rope tow or
    T-bar can go up a slope steeper than it is meant for: the game warns you, and leaves the choice to you and your guests.
-   Most of them will fall off it. Some are hurt, ski patrol has to fetch them, and digging about under a lift like that
-   can set off an avalanche that buries everyone below, each of whom needs fetching too.
+   Most of them will fall off it, some are hurt, and ski patrol has to fetch every one.
 2. **Runs**: pick a piste, cat track or glade, tap the top of the run (beside a lift's top station), tap more points
    down the hill, then **Finish run**. A run is rated green, blue, black or double black from its steepest sustained pitch.
 3. Everything has to connect: a lift needs a run leading down from its top, and a run needs to end at a
@@ -125,9 +124,11 @@ bank will lend.
   at a time and bring each down strapped into a sled, and at closing they sweep the mountain, busiest runs first,
   riding the lifts back up for the next one. Too few and somebody is left out overnight, or lies hurt until they give
   up: both are fines.
-- **Avalanches**: a rescue under a surface lift built too steep can release the slope. The slide runs down the piste
-  until the ground flattens, burying skiers and sweeping riders off the lift. Every guest buried is a fine, the debris
-  wrecks the snow, and each of them is another risky rescue.
+- **Avalanches**: they come from the weather. A heavy fall of new snow (a storm, once or twice a winter) loads any
+  run with a pitch of 28° or more, and a loaded run stays shut until ski patrol has skied it, which they start on before
+  the lifts open. Sometimes that brings the snow down, on to an empty run, which is the point. With no patrol on the
+  payroll the run opens as it is: rope it off yourself or a skier may set it off, and every guest buried is a fine and
+  a rescue. Left alone, the new snow settles in about a day.
 - **Queues**: each ticket window serves one guest at a time and a sale takes a few minutes, so a busload at a
   two-window lodge is a long line until you extend it or add a kiosk. The line stands in four files between two
   ropes, each guest stepping forward in their own file. Lift queues are a fenced switchback from the
@@ -210,7 +211,7 @@ src/
     crew.ts          Operators and their snowmobiles
     groomers.ts      Snowcat fleet and route finding over the pistes
     patrol.ts        Ski patrol: posts, rescues, the evening sweep, fines
-    avalanche.ts     Falling off lifts that are too steep, and the avalanches that follow
+    avalanche.ts     Falling off lifts that are too steep; avalanches after heavy snow, and patrol's control work
     weather.ts       Seasons, forecast, snowfall, rain, temperature
     wildlife.ts      Wombats, kangaroos, emus and birds
     demo.ts          The demo resort

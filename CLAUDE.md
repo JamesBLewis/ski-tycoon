@@ -202,6 +202,12 @@ the least travel, skis it top to bottom and finds anyone within `FIND_WITHIN`. `
 `skiers.awake`, so they never hold up the night. A run is closed (`'shut'`) while `awaitingCat` or being groomed in
 opening hours.
 
+Avalanche control is a third kind of job (`control`, after rescues and before the sweep): from `CONTROL_LEAD` hours
+before opening until last chair, each free patroller takes one of `avalanches.loaded` (most dangerous for the least
+travel), rides up and skis it from the top. Only the last leg counts as the work: at `run.crown` they call
+`avalanches.skiCut(run)` and, if it releases, stand and watch it run; at the bottom `avalanches.controlled(run)`.
+`patrol.controlling(runId)` keeps the run shut until then.
+
 One casualty per patroller: `dispatch` first drops any call whose `patId` is not that patroller's current rescue job,
 so nobody is counted as on the way who is not. In `tow` the casualty is `sk.inSled`, placed `SLED_BACK` behind
 whoever is towing (`strapIn`); the renderer gives a dog handler a sled for the trip down. `patrol.dogSpot(p)` says
@@ -210,15 +216,30 @@ where a handler's dog is (`lead`, `heel`, `seat` beside them on a chair wide eno
 
 ### Steep surface lifts and avalanches (`sim/avalanche.ts`)
 
-A surface lift with `lift.steep > 0` throws riders off: `skiers.updateLifts` rolls `tumbleRate(steep, ability)` per
-unit of line travelled, and `tumble` puts the rider on the nearest open run (`putOnRun`) and calls `fall` with
-`tumbleInjury(steep)` and cause `'lift'` (or strands them if no run is near). `Patrol` marks calls caused by `'lift'` or
-`'avalanche'` as `risky`; when a patroller reaches a risky casualty it rolls `avalancheChance(slope, fresh, run.slidesToday)`
-once and may call `game.avalanches.trigger(run, s)`. A `Slide` releases a little above that point and its `front`
-travels at `SLIDE_SPEED` until the pitch eases; `skiers.bury` turns everyone it reaches on that run (and riders on
-any surface lift in its path) into a buried casualty (`sk.buried`, `St.Hurt`, a risky call of their own). When it
-stops, the run takes `debris` and the resort is fined `FINE_BURIED` a head. Slides are not saved. None of this draws
-from `game.rng` unless a steep surface lift exists, so every other resort plays out as before.
+Two separate things. A surface lift with `lift.steep > 0` throws riders off: `skiers.updateLifts` rolls
+`tumbleRate(steep, ability)` per unit of line travelled, and `tumble` puts the rider on the nearest open run
+(`putOnRun`) and calls `fall` with `tumbleInjury(steep)` and cause `'lift'` (or strands them if no run is near). That
+draws from `game.rng` only when such a lift exists. A rescue never sets off a slide.
+
+Avalanches come from the weather. `Run.load` is the unsettled new snow on a run's start zone (cm, saved, cleared by
+`openSeason`): `avalanches.snow(cm, hours)` adds the overnight fall (`newWeatherDay`) and the daytime rate (`step`) to
+every run and settles it over `SETTLE_HOURS`. `loading(maxSlope, load)` is the danger, 0 to 1: nothing below
+`START_PITCH` degrees or `LOADING_SNOW` cm, and never a cat track. On the demo that means the three runs with a pitch
+of 28° or more, about six times in four winters.
+
+`avalanches.closedForControl(run)` (read by `refreshStates`, so the run is `'shut'`) is true while a slide is running
+or, with any patrol on the payroll, while the run is loaded or a patroller is still on it doing control. `skiCut`
+rolls `controlRelease(danger)` unless anybody is below (`below`), and zeroes the load either way; a slide with cause
+`'control'` buries nobody and leaves less debris. With no patrol the run opens loaded (an entry in `game.issues`,
+refreshed by `game.checkIssues()`): each guest crossing `run.slab` (the middle of the steepest stretch; `run.crown` is
+its top) rolls `skierTrigger(danger)` in `skierOn`. That is about one real avalanche in four winters of the demo with
+nobody hired, and none with one patroller or more.
+
+A `Slide` releases a little above the skier (or just below the patroller) and its `front` travels at `SLIDE_SPEED`
+until the pitch eases; `skiers.bury` turns everyone it reaches on that run (and riders on any surface lift in its
+path) into a buried casualty (`sk.buried`, `St.Hurt`, an ordinary patrol call). When it stops, the run takes `debris`
+and the resort is fined `FINE_BURIED` a head. Slides are not saved. `Avalanches` rolls its own `Rng`, never
+`game.rng`, so a winter without one plays out exactly as it would have.
 
 ### Vehicles on the snow (`sim/groomers.ts`, `sim/crew.ts`)
 
