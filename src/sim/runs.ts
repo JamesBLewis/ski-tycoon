@@ -540,8 +540,11 @@ export class Run {
   get lightCost(): number { return Math.round((this.length * LIGHT_COST) / 100) * 100; }
   /** Electricity per game hour while the floodlights are on. */
   get lightRunCost(): number { return this.length * LIGHT_RUN_COST; }
-  /** Too steep for a snowcat to hold on without a winch cable. */
-  get needsWinch(): boolean { return this.groomable && this.plan.maxSlope > WINCH_ABOVE; }
+  /**
+   * Too steep for a snowcat to hold on without a winch cable. Only ever a piste: a cat track is the
+   * road the cats cut for themselves, so they can drive all of it, steep step or not.
+   */
+  get needsWinch(): boolean { return this.kind === 'piste' && this.plan.maxSlope > WINCH_ABOVE; }
   get snowmakingCost(): number { return Math.round((this.length * 14) / 100) * 100; }
   /** Power and water per game hour while the guns are blowing. */
   get snowmakingRunCost(): number { return this.length * 0.07; }
