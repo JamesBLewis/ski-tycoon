@@ -355,7 +355,7 @@ export function planLift(type: LiftType, a: Vec2, b: Vec2, terrain: Terrain, det
     // Past what it is meant for, the line can still be built. It is the guests' choice to ride it.
     plan.steep = Math.max(0, plan.grade - type.maxSlope, steepest - type.maxSlope - PITCH_SLACK);
     if (plan.steep > 0) {
-      plan.warning = `${Math.round(Math.max(plan.grade, steepest - PITCH_SLACK))}°: steeper than a ${type.name} is meant for (${type.maxSlope}°). Most riders will fall off, and rescues there risk an avalanche`;
+      plan.warning = `${Math.round(Math.max(plan.grade, steepest - PITCH_SLACK))}°: steeper than a ${type.name} is meant for (${type.maxSlope}°). Most riders will fall off`;
     }
   }
   return plan;

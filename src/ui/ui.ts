@@ -506,7 +506,7 @@ export class UI {
           comfortBar.className = c > 60 ? '' : c > 35 ? 'mid' : 'low';
           comfortVal.textContent = String(c);
           const exposed = l.shelter < 0.5 && c < l.comfort() - 6;
-          comfortText.textContent = l.steep > 0 ? `Built ${Math.round(l.steep)}° steeper than a ${l.type.name} is meant for. ${l.tumblesToday ? `${l.tumblesToday} of today's ${l.ridersToday} riders fell off.` : 'Most riders will fall off.'} Rescuing the injured from under it can set off an avalanche.`
+          comfortText.textContent = l.steep > 0 ? `Built ${Math.round(l.steep)}° steeper than a ${l.type.name} is meant for. ${l.tumblesToday ? `${l.tumblesToday} of today's ${l.ridersToday} riders fell off.` : 'Most riders will fall off.'}`
             : exposed ? 'Riders are out in the cold. Bubbles would shelter them.'
             : c > 75 ? 'A ride guests look forward to.'
               : c > 45 ? 'A decent ride up.'
@@ -566,6 +566,8 @@ export class UI {
           snowText.textContent = r.closed === 'snow' ? 'Closed: there is not enough snow to ski on.'
             : r.shut ? 'Roped off. Nobody skis it until you reopen it.'
             : r.awaitingCat || (r.grooming && g.isOpen) ? 'Closed to guests while the snowcat works on it.'
+            : g.avalanches.closedForControl(r) ? (g.avalanches.running(r.id) ? 'Closed: an avalanche is coming down it.' : `Closed for avalanche control: ${Math.round(r.load)} cm of new snow is lying on its steepest pitch. It opens once ski patrol has skied it.`)
+            : g.avalanches.danger(r) > 0 ? `Loaded with ${Math.round(r.load)} cm of new snow and open, with no ski patrol to make it safe. A skier could set off an avalanche: rope it off.`
             : r.grooming ? 'A snowcat is grooming it now.'
               : r.rough ? (r.groomable ? `Skied into moguls: it skis like a ${DIFF_NAMES[r.rating]} run until it is groomed.` : 'Skied into moguls. The next good snowfall will fill them in.')
                 : r.depth < THIN_COVER ? 'Thin cover: rocks are showing and the snow wears fast.'
@@ -995,7 +997,7 @@ export class UI {
         const sweep = pt.sweeping ? `Sweeping now: ${pt.sweptCount} of ${pt.sweepTotal} runs clear.`
           : pt.sweepTotal && g.hour >= g.closeHour ? `Tonight's sweep: ${pt.sweptCount} of ${pt.sweepTotal} runs skied${pt.sweptCount < pt.sweepTotal ? ', the rest unchecked' : ''}.`
             : 'After last chair they ski every run, busiest first, looking for anyone left behind.';
-        patrolNote.textContent = `${kit.length ? `${kit.filter((k) => k === 'sled').length} with a rescue sled, ${kit.filter((k) => k === 'dog').length} with a dog. ` : 'Nobody to sweep the runs or bring the injured down. '}Today: ${pt.rescuedToday} rescued, ${pt.abandonedToday} left without help (${$(FINE_ABANDONED)} fine each). ${sweep} ${pt.foundToday ? `${pt.foundToday} found on the sweep. ` : ''}${pt.missedToday ? `${pt.missedToday} missed. ` : ''}A guest left out overnight is a ${$(FINE_NIGHT)} fine.${g.avalanches.today ? ` ${g.avalanches.today} avalanche${g.avalanches.today === 1 ? '' : 's'} today buried ${g.avalanches.buriedToday} (${$(FINE_BURIED)} fine each).` : ''}`;
+        patrolNote.textContent = `${kit.length ? `${kit.filter((k) => k === 'sled').length} with a rescue sled, ${kit.filter((k) => k === 'dog').length} with a dog. ` : 'Nobody to sweep the runs or bring the injured down. '}Today: ${pt.rescuedToday} rescued, ${pt.abandonedToday} left without help (${$(FINE_ABANDONED)} fine each). ${sweep} ${pt.foundToday ? `${pt.foundToday} found on the sweep. ` : ''}${pt.missedToday ? `${pt.missedToday} missed. ` : ''}A guest left out overnight is a ${$(FINE_NIGHT)} fine.${g.avalanches.loaded.length ? ` ${g.avalanches.loaded.length === 1 ? 'One run is' : `${g.avalanches.loaded.length} runs are`} loaded with new snow${kit.length ? ' and shut until patrol has skied ' + (g.avalanches.loaded.length === 1 ? 'it' : 'them') : ': with no patrol, nobody can make ' + (g.avalanches.loaded.length === 1 ? 'it' : 'them') + ' safe'}.` : ''}${g.avalanches.controlledToday ? ` ${g.avalanches.controlledToday} made safe after new snow today.` : ''}${g.avalanches.buriedToday ? ` An avalanche buried ${g.avalanches.buriedToday} today (${$(FINE_BURIED)} fine each).` : ''}`;
         const guns = g.runs.filter((r) => r.snowmaking).length;
         const thin = g.runs.filter((r) => r.depth < THIN_COVER).length;
         snowNote.textContent = `Natural base ${Math.round(g.weather.base)} cm (lower runs hold less). ${thin ? `${thin} run${thin > 1 ? 's have' : ' has'} thin cover. ` : ''}${guns ? `Snow guns on ${guns} run${guns > 1 ? 's' : ''}${g.snowmakingOn ? ', running now.' : ', waiting for a cold night.'}` : 'No runs have snowmaking yet.'}`;
