@@ -154,6 +154,15 @@ form where people ski. Snowcats flatten the sites they pass over, including on a
 the lopsided bump shape, shared by the mesh and by `heightAt`, which guests ride over. In a field, guests ski by skill
 (`bumpMode` in `sim/skiers.ts`): experts follow the troughs, intermediates turn on the tops, beginners traverse.
 
+### Terrain parks
+
+`Run.park` lays out `run.features` (`layOutPark`: kickers, rails and boxes down alternate sides). A feature's `s` is
+where a guest leaves the snow: `ridePark` gives park rats `sk.air` (0 to 1 over `FEATURE_LENGTH`) from there, and on
+the way up a kicker `sk.rise`, read from `kickerProfile(d)`, so they ride the take-off rather than through it.
+`kickerGeometry` is built from the same profile with its lip at the origin; the renderer lays every feature along the
+slope between its two ends (`tilt`), so nothing is half buried or left hanging. Models must be closed and wound
+outwards (the material is single-sided): `tests/park.test.ts` checks the kicker.
+
 ### Skill, challenge and injuries
 
 Ability and difficulty share one scale: 0 to 1 green, 1 to 2 blue, 2 to 3 black, 3 up double black (`slopeGrade`

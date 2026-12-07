@@ -8,7 +8,7 @@ import { tumbleInjury, tumbleRate } from './avalanche';
 import type { Game, InjuryCause } from './game';
 import { PREF, type GEdge, type GNode, type NodeKind } from './graph';
 import { guestName } from './names';
-import { bumpMode, FEATURE_LENGTH, newRunSample, type Run } from './runs';
+import { bumpMode, FEATURE_LENGTH, KICKER_HALF, KICKER_HEIGHT, kickerProfile, newRunSample, type Run } from './runs';
 import { SEASON_DAYS, THIN_COVER } from './weather';
 
 export const enum St { Walk, Queue, Ride, Ski, Inside, Fallen, Hurt, Ticket, Load, Sleep, Stuck }
@@ -135,6 +135,8 @@ export class Skier {
   parkRat = false;
   /** Progress through a jump or along a rail, 0..1, or -1 when on the snow. */
   air = -1;
+  /** Height above the snow while riding up a kicker's take-off. */
+  rise = 0;
   airKind: 'kicker' | 'rail' | 'box' = 'kicker';
   /** Seconds spent stuck on a stopped lift. */
   stuck = 0;
@@ -1468,6 +1470,7 @@ export class SkierSystem {
 
   /** Terrain park behaviour: line up for the next feature, then jump it or slide it. */
   private ridePark(sk: Skier, run: Run, ds: number) {
+    sk.rise = 0;
     if (!run.park) {
       sk.air = -1;
       return;
@@ -1487,6 +1490,8 @@ export class SkierSystem {
         sk.bias += (f.off / half - sk.bias) * Math.min(1, ds * 0.16);
         sk.phase += (Math.round(sk.phase / Math.PI) * Math.PI - sk.phase) * Math.min(1, ds * 0.2);
         sk.air = -1;
+        // Up the take-off, which is shaped on the slope.
+        if (f.kind === 'kicker' && Math.abs(sk.off - f.off) < KICKER_HALF) sk.rise = kickerProfile(d);
         return;
       }
       if (sk.air < 0) {
@@ -1555,7 +1560,8 @@ export class SkierSystem {
     // Over the moguls: up the faces and down into the troughs, exactly where the bumps are.
     const bumps = run.moguls.heightAt(Math.min(sk.s, run.length), off);
     // In a park: a parabola off a kicker, or a short hop onto a rail or box.
-    const lift = sk.air < 0 ? 0 : sk.airKind === 'kicker' ? 4.6 * 4 * sk.air * (1 - sk.air) + 1.2 * (1 - sk.air) : 1.9;
+    // (They leave the lip at its height and come down to the snow at the far end.)
+    const lift = sk.air < 0 ? sk.rise : sk.airKind === 'kicker' ? 3.4 * 4 * sk.air * (1 - sk.air) + KICKER_HEIGHT * (1 - sk.air) : 1.9;
     if (sk.air >= 0) sk.lean = 0;
     sk.y = this.game.terrain.heightAt(x, z) + bumps + lift;
   }

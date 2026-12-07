@@ -15,7 +15,7 @@ import { BUILDING_TYPES } from '../sim/buildings';
 import type { Game } from '../sim/game';
 import type { Lift, LiftPlan } from '../sim/lifts';
 import { ROCK_SHAPES } from '../world/rocks';
-import { MADE_SNOW_MAX, mogulSpots, newRunSample, type RunPlan } from '../sim/runs';
+import { KICKER_RUN_IN, MADE_SNOW_MAX, mogulSpots, newRunSample, type RunPlan } from '../sim/runs';
 import { DEBRIS_TIME } from '../sim/avalanche';
 import { SNOWMEN_KEPT } from '../sim/game';
 import { MOGUL_MAX_H, mogulProfile } from '../sim/moguls';
@@ -727,13 +727,19 @@ export class World {
       (child as THREE.InstancedMesh).dispose?.();
     }
     this.plumes = null;
-    type Spot = { x: number; z: number; rot: number };
+    type Spot = { x: number; z: number; rot: number; y?: number; tilt?: number };
     const kickers: Spot[] = [], rails: Spot[] = [], boxes: Spot[] = [], lights: Spot[] = [], guns: Spot[] = [], anchors: Spot[] = [];
     const smp = newRunSample();
     for (const run of this.game.runs) {
       for (const f of run.features) {
         run.at(f.s, smp);
-        const spot = { x: smp.x - smp.tz * f.off, z: smp.z + smp.tx * f.off, rot: Math.atan2(smp.tx, smp.tz) };
+        const spot: Spot = { x: smp.x - smp.tz * f.off, z: smp.z + smp.tx * f.off, rot: Math.atan2(smp.tx, smp.tz) };
+        // A feature is shaped on the slope, not level: lay it along the snow between its two ends
+        // (a kicker from the foot of its take-off to the lip, a rail or box from end to end).
+        const from = f.kind === 'kicker' ? -KICKER_RUN_IN : -4.2, to = f.kind === 'kicker' ? 0 : 4.2;
+        const ha = this.terrain.heightAt(spot.x + smp.tx * from, spot.z + smp.tz * from), hb = this.terrain.heightAt(spot.x + smp.tx * to, spot.z + smp.tz * to);
+        spot.tilt = Math.atan2(ha - hb, to - from);
+        spot.y = ha + ((hb - ha) * -from) / (to - from);
         (f.kind === 'kicker' ? kickers : f.kind === 'rail' ? rails : boxes).push(spot);
       }
       const edge = run.width * 0.5 + 2.5;
@@ -762,12 +768,14 @@ export class World {
       m.castShadow = shadow;
       m.receiveShadow = shadow;
       spots.forEach((sp, i) => {
-        this.dummy.position.set(sp.x, this.terrain.heightAt(sp.x, sp.z), sp.z);
-        this.dummy.rotation.set(0, sp.rot, 0);
+        this.dummy.position.set(sp.x, sp.y ?? this.terrain.heightAt(sp.x, sp.z), sp.z);
+        // (Turned to face down the run first, then tipped forward with the slope.)
+        this.dummy.rotation.set(sp.tilt ?? 0, sp.rot, 0, 'YXZ');
         this.dummy.scale.set(1, 1, 1);
         this.dummy.updateMatrix();
         m.setMatrixAt(i, this.dummy.matrix);
       });
+      this.dummy.rotation.set(0, 0, 0, 'XYZ');
       m.computeBoundingSphere();
       this.runProps.add(m);
       return m;
